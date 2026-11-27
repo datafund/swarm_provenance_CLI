@@ -1258,6 +1258,49 @@ class TestStampsPoolCommands:
         assert "Can upload: No" in result.stdout
         assert "EXPIRED" in result.stdout
 
+    def test_stamps_check_shows_the_gateways_suggestions(self, requests_mock):
+        """Each issue of the gateway's answer has a `suggestion`: it is shown under the issue."""
+        gw = "https://provenance-gateway.datafund.io"
+        expired = "Purchase a new stamp with POST /api/v1/stamps/ or extend an existing one."
+        nearly_full = "Consider purchasing a new stamp soon to avoid upload failures."
+        requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}/check", json={
+            "stamp_id": DUMMY_STAMP,
+            "can_upload": False,
+            "errors": [{
+                "code": "EXPIRED",
+                "message": "Stamp has expired (TTL is 0 or negative). It can no longer be used for uploads.",
+                "suggestion": expired,
+            }],
+            "warnings": [{"code": "NEARLY_FULL", "message": "Stamp is 82% utilized.", "suggestion": nearly_full}],
+            "status": {"exists": True, "local": True, "usable": True, "utilizationPercent": 82.5,
+                       "utilizationStatus": "warning", "batchTTL": 0, "expectedExpiration": "2026-01-12-17-30",
+                       "secondsSincePurchase": None, "estimatedReadyAt": None, "propagationStatus": "ready"},
+        })
+
+        result = runner.invoke(app, ["stamps", "check", DUMMY_STAMP])
+
+        assert result.exit_code == 1
+        assert "[EXPIRED] Stamp has expired" in result.output
+        assert f"Suggestion: {expired}" in result.output
+        assert "[NEARLY_FULL] Stamp is 82% utilized." in result.output
+        assert f"Suggestion: {nearly_full}" in result.output
+
+    def test_stamps_check_without_a_suggestion_prints_none(self, mocker):
+        from swarm_provenance_uploader.models import StampHealthCheckResponse, StampHealthIssue
+
+        mock_client = mocker.MagicMock()
+        mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
+            stamp_id="a" * 64, can_upload=True, errors=[],
+            warnings=[StampHealthIssue(code="LOW_TTL", message="TTL is below 24 hours")],
+        )
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+
+        result = runner.invoke(app, ["stamps", "check", "a" * 64])
+
+        assert result.exit_code == 0, result.output
+        assert "LOW_TTL" in result.output
+        assert "Suggestion" not in result.output
+
     def test_stamps_check_requires_gateway(self):
         """Tests stamps check fails with local backend."""
         result = runner.invoke(app, ["--backend", "local", "stamps", "check", "a" * 64])

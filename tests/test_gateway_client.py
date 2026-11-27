@@ -917,6 +917,28 @@ class TestGatewayClientPool:
         assert len(health.errors) == 1
         assert health.errors[0].code == "EXPIRED"
 
+    def test_check_stamp_health_keeps_the_suggestion(self, requests_mock):
+        """An issue in the gateway's answer has code, message and suggestion."""
+        requests_mock.get(
+            f"https://test.gateway.io/api/v1/stamps/{DUMMY_STAMP}/check",
+            json={
+                "stamp_id": DUMMY_STAMP,
+                "can_upload": True,
+                "errors": [],
+                "warnings": [{
+                    "code": "NEARLY_FULL",
+                    "message": "Stamp is 82% utilized.",
+                    "suggestion": "Consider purchasing a new stamp soon to avoid upload failures.",
+                }],
+                "status": {"exists": True, "local": True, "usable": True, "utilizationPercent": 82.5},
+            },
+        )
+
+        health = GatewayClient(base_url="https://test.gateway.io").check_stamp_health(DUMMY_STAMP)
+
+        assert health.warnings[0].suggestion == "Consider purchasing a new stamp soon to avoid upload failures."
+        assert health.warnings[0].details is None
+
     def test_check_stamp_health_not_found(self, requests_mock):
         """Tests stamp health check when stamp not found."""
         from swarm_provenance_uploader.exceptions import StampNotFoundError

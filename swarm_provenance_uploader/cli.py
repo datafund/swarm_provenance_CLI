@@ -2268,6 +2268,8 @@ def stamps_check(
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.RED)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")
@@ -2277,6 +2279,8 @@ def stamps_check(
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.YELLOW)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")

@@ -206,6 +206,7 @@ class StampHealthIssue(BaseModel):
     """A health issue (error or warning) for a stamp."""
     code: str = Field(description="Issue code (e.g., 'EXPIRED', 'LOW_TTL')")
     message: str = Field(description="Human-readable message")
+    suggestion: Optional[str] = Field(default=None, description="The gateway's suggestion to fix the issue")
     details: Optional[Dict] = Field(default=None, description="Additional details")
 
 
