@@ -249,12 +249,13 @@ class NotarySignature(BaseModel):
 class SignedDocumentResponse(BaseModel):
     """Response when uploading with sign=notary parameter.
 
-    Contains both the Swarm reference and the full signed document.
+    Contains the Swarm reference. The gateway does not return the signed
+    document: download the reference to read the stored record and its signature.
     """
     reference: str = Field(description="Swarm reference hash")
     signed_document: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="The full signed document including data and signatures array"
+        description="The signed document, if the answer carried one (the gateway sends none)"
     )
     message: Optional[str] = Field(default=None, description="Status message")
 

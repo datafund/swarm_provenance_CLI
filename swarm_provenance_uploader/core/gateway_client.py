@@ -1949,7 +1949,9 @@ class GatewayClient:
             verbose: Enable debug output
 
         Returns:
-            SignedDocumentResponse with reference and optional signed_document.
+            SignedDocumentResponse with the reference. The gateway's answer
+            carries no signed document, so signed_document is None: read the
+            stored record back with download_data() to see its signature.
 
         Raises:
             NotaryNotEnabledError: If notary is not enabled
@@ -2018,7 +2020,8 @@ class GatewayClient:
             with self._reading_paid_result(response):
                 data_response = response.json()
 
-                # Build response - gateway may return signed_document or just reference
+                # The gateway answers with the reference (and message, expires_at,
+                # timing); it sends no signed_document
                 reference = self._require_reference(data_response, response, "upload data with signing")
                 signed_doc = data_response.get("signed_document")
                 message = data_response.get("message")

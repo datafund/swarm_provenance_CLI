@@ -1012,23 +1012,12 @@ class TestGatewayClientNotary:
 
     def test_upload_with_signing(self, requests_mock):
         """Tests upload with sign=notary parameter."""
+        # The gateway's answer to a signed upload: the reference and no signed
+        # document (the signed record is stored under the reference).
         upload_response = {
             "reference": DUMMY_SWARM_REF,
-            "signed_document": {
-                "data": "dGVzdCBkYXRh",
-                "signatures": [
-                    {
-                        "type": "notary",
-                        "signer": "0x54e5e8477D2352dFBCab55B0306bA77038074670",
-                        "timestamp": "2026-01-21T16:30:00+00:00",
-                        "data_hash": "abc123",
-                        "signature": "0x" + "a" * 130,
-                        "hashed_fields": ["data"],
-                        "signed_message_format": "{data_hash}|{timestamp}",
-                    }
-                ],
-            },
-            "message": "Upload successful with notary signature",
+            "message": "Data uploaded successfully",
+            "expires_at": "2026-01-22T16:30:00Z",
         }
         requests_mock.post(
             "https://test.gateway.io/api/v1/data/",
@@ -1038,10 +1027,10 @@ class TestGatewayClientNotary:
         client = GatewayClient(base_url="https://test.gateway.io")
         result = client.upload_data_with_signing(b'{"data": "test"}', DUMMY_STAMP)
 
+        assert requests_mock.last_request.qs["sign"] == ["notary"]
         assert result.reference == DUMMY_SWARM_REF
-        assert result.signed_document is not None
-        assert len(result.signed_document["signatures"]) == 1
-        assert result.signed_document["signatures"][0]["type"] == "notary"
+        assert result.message == "Data uploaded successfully"
+        assert result.signed_document is None
 
     def test_upload_with_signing_notary_not_enabled(self, requests_mock):
         """Tests upload when notary not enabled."""

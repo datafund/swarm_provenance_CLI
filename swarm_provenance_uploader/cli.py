@@ -1197,7 +1197,6 @@ def upload(
     if verbose:
         typer.echo(f"    (Using stamp_id: {stamp_id.lower()} in header)")
 
-    signed_document = None
     try:
         if use_gateway:
             gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1207,7 +1206,6 @@ def upload(
                     final_payload_bytes, stamp_id, sign="notary", verbose=verbose
                 )
                 swarm_ref_hash = result.reference
-                signed_document = result.signed_document
             else:
                 swarm_ref_hash = gw_client.upload_data(final_payload_bytes, stamp_id, verbose=verbose)
         else:
@@ -1241,31 +1239,58 @@ def upload(
     _echo_x402_spent()
 
     # Display signature info if signing was used
-    if use_signing and signed_document:
-        signatures = signed_document.get("signatures", [])
-        notary_sig = None
-        for sig in signatures:
-            if sig.get("type") == "notary":
-                notary_sig = sig
-                break
+    if use_signing:
+        _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose)
 
-        if notary_sig:
-            typer.echo("\nSignature added:")
-            signer = notary_sig.get("signer", "")
-            signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
-            typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
-            typer.echo(f"  Signer:    {signer_short}")
-            typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
-            if verbose:
-                typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
-                hashed_fields = notary_sig.get("hashed_fields")
-                if hashed_fields:
-                    typer.echo(f"  Hashed fields: {hashed_fields}")
-                msg_format = notary_sig.get("signed_message_format")
-                if msg_format:
-                    typer.echo(f"  Message format: {msg_format}")
-    elif use_signing:
-        typer.secho("\nNote: Signature requested but signed document not returned by gateway.", fg=typer.colors.YELLOW)
+
+def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False):
+    """
+    After a signed upload, check the notary signature of the stored record and report it.
+
+    The gateway's upload answer carries no signed document, so the record is
+    read back by its reference (a plain GET: no payment, no free-tier request)
+    and checked against the gateway's notary address with the code `download`
+    uses. Prints the signer and time when the signature verifies, and a
+    warning otherwise. The upload has succeeded either way: this never exits.
+    """
+    from .core.notary_utils import extract_notary_signature, verify_notary_signature
+
+    def unconfirmed(reason: str):
+        typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
+                    fg=typer.colors.YELLOW, err=True)
+        typer.echo(f"The upload itself succeeded. To check the stored record: "
+                   f"swarm-prov-upload download {reference} --require-signature", err=True)
+
+    try:
+        document = json.loads(gw_client.download_data(reference, verbose=verbose))
+    except Exception as e:
+        return unconfirmed(f"the stored record could not be read back ({e}).")
+    notary_sig = extract_notary_signature(document)
+    if notary_sig is None:
+        return unconfirmed("the stored record has no notary signature.")
+    try:
+        expected_address = gw_client.get_notary_info(verbose=verbose).address
+    except Exception as e:
+        return unconfirmed(f"the gateway's notary address could not be fetched ({e}).")
+    if not expected_address:
+        return unconfirmed("the gateway reports no notary address.")
+    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    if not is_valid:
+        return unconfirmed(f"the signature of the stored record was not verified ({error_msg}).")
+
+    typer.echo("\nSignature added (verified on the stored record):")
+    typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
+    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {gateway_url})")
+    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
+    if verbose:
+        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
+        hashed_fields = notary_sig.get("hashed_fields")
+        if hashed_fields:
+            typer.echo(f"  Hashed fields: {hashed_fields}")
+        msg_format = notary_sig.get("signed_message_format")
+        if msg_format:
+            typer.echo(f"  Message format: {msg_format}")
+
 
 _ETH_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 

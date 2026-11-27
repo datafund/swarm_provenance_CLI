@@ -722,9 +722,9 @@ When you upload with `--sign notary`, the gateway's notary service:
 1. Receives your data payload
 2. Signs a hash of the data + timestamp using EIP-191 (Ethereum signed messages)
 3. Adds the signature to a `signatures` array in the document
-4. Returns the signed document stored on Swarm
+4. Stores the signed document on Swarm and returns its reference
 
-The signature can be verified locally using standard Ethereum signature recovery.
+The signature can be verified locally using standard Ethereum signature recovery. After a signed upload, the CLI reads the stored record back (a plain download: no payment and no free-tier request), checks the signature against the gateway's notary address, and prints the signer and time. If it cannot confirm the signature, it prints a warning and the upload still succeeds.
 
 #### Usage
 
