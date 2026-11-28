@@ -936,13 +936,31 @@ class GatewayClient:
         it is an error: a ConnectionError here, which `_reading_paid_result`
         turns into PaymentResultUnreadableError when a payment was sent.
         """
+        from .file_utils import is_swarm_reference
         reference = data.get("reference") if isinstance(data, dict) else None
         if not isinstance(reference, str) or not reference.strip():
             raise ConnectionError(
                 f"Failed to {what}: the gateway answered HTTP {response.status_code} "
                 "but sent no Swarm reference."
             )
+        if not is_swarm_reference(reference.strip()):
+            # Never echoed: it is gateway-authored and may hold terminal controls
+            raise ConnectionError(
+                f"Failed to {what}: the gateway answered HTTP {response.status_code} "
+                "but its reference is not a Swarm reference (64 or 128 hex characters)."
+            )
         return reference.strip()
+
+    @staticmethod
+    def _require_batch_id(batch_id, response: requests.Response, what: str) -> str:
+        """A gateway-sent stamp batch ID, refused unless it is 64 hex characters."""
+        from .file_utils import is_stamp_id
+        if not is_stamp_id(batch_id):
+            raise ConnectionError(
+                f"Failed to {what}: the gateway answered HTTP {response.status_code} "
+                "but its batch ID is not a stamp ID (64 hex characters)."
+            )
+        return batch_id
 
     @staticmethod
     def _error_body(response: requests.Response) -> dict:
@@ -1271,6 +1289,7 @@ class GatewayClient:
             try:
                 with self._reading_paid_result(response):
                     result = StampPurchaseResponse.model_validate(response.json())
+                    self._require_batch_id(result.batchID, response, "purchase stamp")
             except PaymentResultUnreadableError as unreadable:
                 # swarm_connect names a paid batch "<label>-<random hex>", or
                 # "paid-<random hex>" without a label: enough to find it (#216)
@@ -1770,6 +1789,8 @@ class GatewayClient:
             self._raise_for_gateway_error(response)
             with self._reading_paid_result(response):
                 result = AcquireStampResponse.model_validate(response.json())
+                if result.success:
+                    self._require_batch_id(result.batch_id, response, "acquire stamp")
 
             if not result.success:
                 # Gateway-authored text, cleaned before it is shown (#209, as #151)
