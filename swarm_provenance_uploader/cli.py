@@ -2102,16 +2102,17 @@ def stamps_extend(
         result = gw_client.extend_stamp_details(stamp_id, amount=amount, duration_hours=duration_hours,
                                                 verbose=verbose)
         typer.secho(f"SUCCESS: Stamp extended.", fg=typer.colors.GREEN)
-        typer.echo(f"Batch ID: {result.batchID}")
+        # The operator's own validated stamp ID, never the gateway's text
+        typer.echo(f"Batch ID: {stamp_id}")
         # The gateway reads the expiry right after the top-up, so it may not
         # include this extension yet
         if _is_iso_timestamp(result.expires_at):
             typer.echo(f"Expiry reported by the gateway: {result.expires_at} (an estimate at today's "
                        "price, read right after the top-up; it may not include this extension yet. "
-                       f"Check with: swarm-prov-upload stamps info {result.batchID})")
+                       f"Check with: swarm-prov-upload stamps info {stamp_id})")
         else:
             typer.echo("Expiry: not available. Check with: "
-                       f"swarm-prov-upload stamps info {result.batchID}")
+                       f"swarm-prov-upload stamps info {stamp_id}")
     except exceptions.PaymentRequiredError as e:
         _report_payment_required(e)
     except exceptions.PaymentOutcomeUnknownError as e:

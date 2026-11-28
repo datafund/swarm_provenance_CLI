@@ -1455,8 +1455,12 @@ class GatewayClient:
             self._raise_for_gateway_error(response)
             with self._reading_paid_result(response):
                 result = StampExtensionResponse.model_validate(response.json())
+                # The answer must be about the stamp that was extended. Its own
+                # batch ID is gateway-authored text and is never echoed.
+                if result.batchID.lower() != stamp_id.lower():
+                    raise ValueError("The gateway's reply names a different stamp than the one extended.")
             if verbose:
-                print(f"DEBUG: Extended stamp ID: {result.batchID}")
+                print(f"DEBUG: Extended stamp ID: {stamp_id}")
             return result
         except requests.exceptions.RequestException as e:
             if verbose:

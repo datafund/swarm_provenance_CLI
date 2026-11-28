@@ -99,3 +99,39 @@ def test_signed_upload_prints_notary_fields_without_control_characters(mocker, t
     assert "Signature added" in result.output
     assert _no_injected_sequences(result.output)
     assert "\x1b[32mVERIFIED" not in result.output
+
+
+# --- Stamp extension -----------------------------------------------------------
+
+OTHER_STAMP = "b" * 64
+
+
+@pytest.mark.parametrize("answered", [OTHER_STAMP, INJECTED])
+def test_extension_reply_naming_another_stamp_is_not_the_extended_stamp(requests_mock, answered):
+    requests_mock.patch(f"{GW}/api/v1/stamps/{STAMP}/extend", json={"batchID": answered, "message": "ok"})
+
+    with pytest.raises(Exception) as exc_info:
+        GatewayClient(base_url=GW).extend_stamp(STAMP, amount=1000)
+
+    assert _no_injected_sequences(str(exc_info.value))
+    assert OTHER_STAMP not in str(exc_info.value)
+
+
+def test_extension_reply_naming_the_requested_stamp_in_another_case_is_accepted(requests_mock):
+    requests_mock.patch(f"{GW}/api/v1/stamps/{STAMP}/extend", json={"batchID": STAMP.upper(), "message": "ok"})
+
+    assert GatewayClient(base_url=GW).extend_stamp(STAMP, amount=1000).lower() == STAMP
+
+
+def test_stamps_extend_prints_the_stamp_id_that_was_requested(mocker):
+    from swarm_provenance_uploader.models import StampExtensionResponse
+
+    client = mocker.MagicMock()
+    client.extend_stamp_details.return_value = StampExtensionResponse(batchID=INJECTED)
+    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+
+    result = CliRunner().invoke(app, ["stamps", "extend", STAMP, "--amount", "1000000"])
+
+    assert _no_injected_sequences(result.output)
+    assert f"Batch ID: {STAMP}" in result.output
+    assert f"stamps info {STAMP}" in result.output
