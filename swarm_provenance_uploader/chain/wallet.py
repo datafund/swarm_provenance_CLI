@@ -12,6 +12,22 @@ from typing import Optional
 
 from .exceptions import ChainConfigurationError
 from .._requirements import INSTALL_SIGNING_DEPS
+from ..core.x402_client import _ALL_HEX_RE, _ENV_NAME_RE, _HEX_KEY_RE
+
+CHAIN_KEY_ENV_PLACEHOLDER = "the variable named by CHAIN_WALLET_KEY_ENV"
+
+
+def _valid_key_env_name(name: str) -> bool:
+    """A variable name, not a value that holds a key (same rule as X402_PRIVATE_KEY_ENV)."""
+    return bool(_ENV_NAME_RE.fullmatch(name)) and not _HEX_KEY_RE.search(name)
+
+
+def printable_chain_key_env_name(name: Optional[str]) -> str:
+    """Return ``name`` if it is safe to print, else a placeholder naming the setting."""
+    name = (name or "").strip()
+    if _valid_key_env_name(name) and not _ALL_HEX_RE.fullmatch(name):
+        return name
+    return CHAIN_KEY_ENV_PLACEHOLDER
 
 
 # Lazy eth-account import
@@ -57,11 +73,13 @@ class ChainWallet:
         """
         Account = _import_eth_account()
 
-        self._private_key = private_key or os.getenv(private_key_env)
+        name = (private_key_env or "").strip()
+        # An invalid name is never read or printed: it may be the key itself
+        self._private_key = private_key or (os.getenv(name) if _valid_key_env_name(name) else None)
         if not self._private_key:
             raise ChainConfigurationError(
                 f"No wallet private key configured. "
-                f"Set {private_key_env} environment variable or pass private_key parameter."
+                f"Set {printable_chain_key_env_name(name)} environment variable or pass private_key parameter."
             )
 
         # Normalize 0x prefix

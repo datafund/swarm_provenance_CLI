@@ -371,8 +371,9 @@ def _get_chain_client(verbose: bool = False, require_wallet: bool = False):
             # Only commands that sign need the key, so only they name it (#219)
             settings = "CHAIN_NAME, CHAIN_CONTRACT, CHAIN_RPC_URL"
             if require_wallet:
+                from .chain.wallet import printable_chain_key_env_name
                 typer.echo(
-                    f"Check {_chain_config['wallet_key_env']} environment variable and "
+                    f"Check {printable_chain_key_env_name(_chain_config['wallet_key_env'])} environment variable and "
                     f"chain settings ({settings}).",
                     err=True,
                 )
