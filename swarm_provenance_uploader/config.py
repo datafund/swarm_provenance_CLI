@@ -1,5 +1,5 @@
 import os
-from dotenv import find_dotenv, load_dotenv
+from dotenv import dotenv_values, find_dotenv, load_dotenv
 
 # Load the .env file of the folder the command runs in (#141). find_dotenv
 # searches that folder, then each parent folder, and uses the first .env it
@@ -11,7 +11,19 @@ try:
     _dotenv_path = find_dotenv(usecwd=True)
 except OSError:
     _dotenv_path = None
+
+# Settings that enable payments, change the gateway or select a signing key.
+# The CLI names the loaded .env and any of these it supplied, so they never
+# take effect silently.
+PAYMENT_SETTING_NAMES = ("X402_ENABLED", "X402_AUTO_PAY", "X402_MAX_AUTO_PAY_USD",
+                         "PROVENANCE_GATEWAY_URL", "X402_RPC_URL",
+                         "X402_PRIVATE_KEY_ENV", "CHAIN_WALLET_KEY_ENV")
+DOTENV_PATH = _dotenv_path or None
+DOTENV_PAYMENT_SETTINGS = []
 if _dotenv_path:
+    DOTENV_PAYMENT_SETTINGS = [name for name, value in dotenv_values(_dotenv_path).items()
+                               if name in PAYMENT_SETTING_NAMES and value is not None
+                               and name not in os.environ]
     load_dotenv(_dotenv_path)
 
 # --- Defaults ---

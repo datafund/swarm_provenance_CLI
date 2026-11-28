@@ -16,7 +16,8 @@ import warnings
 from . import config, __version__
 from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
-from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
+from .core.gateway_client import (GatewayClient, _sanitize_gateway_text, is_insecure_gateway_url,
+                                  is_valid_idempotency_key)
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -4469,6 +4470,12 @@ def main(
     """
     _x402_session.update(spent=0, payments=0, reported=False,
                          idempotency_key=None, idempotency_key_given=False)
+    if config.DOTENV_PATH:
+        shown_path = _sanitize_gateway_text(config.DOTENV_PATH, limit=500)
+        typer.echo(f"Loaded settings from {shown_path}", err=True)
+        if config.DOTENV_PAYMENT_SETTINGS:
+            typer.secho(f"Payment settings taken from that file: {', '.join(config.DOTENV_PAYMENT_SETTINGS)}",
+                        fg=typer.colors.YELLOW, err=True)
     if idempotency_key is not None:
         if not is_valid_idempotency_key(idempotency_key):
             _json_error("invalid_input", "--idempotency-key must be 1-255 printable ASCII characters.")
