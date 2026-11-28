@@ -45,7 +45,7 @@ python run_demo.py
 ### 1. Upload original document
 
 ```bash
-swarm-prov-upload upload --file sample_document.txt --usePool
+swarm-prov-upload --free upload --file sample_document.txt --usePool
 ```
 
 ### 2. Download and verify

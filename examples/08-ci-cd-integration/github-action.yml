@@ -57,7 +57,7 @@ jobs:
 
       - name: Upload build artifacts to Swarm
         run: |
-          swarm-prov-upload upload \
+          swarm-prov-upload --free upload \
             --file dist/build_info.json \
             --std "CI-ARTIFACT-V1" \
             --usePool

@@ -54,7 +54,7 @@ Shows whether the stamp pool is enabled and how many stamps are available.
 ### 2. Upload to acquire a stamp
 
 ```bash
-swarm-prov-upload upload --file sample_data.txt -v --usePool
+swarm-prov-upload --free upload --file sample_data.txt -v --usePool
 ```
 
 The `-v` flag shows the stamp ID in the output.

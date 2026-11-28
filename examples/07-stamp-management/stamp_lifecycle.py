@@ -87,8 +87,9 @@ def stamp_check(stamp_id: str):
 
 def stamp_extend(stamp_id: str, duration_hours: int = 48):
     """Attempt to extend a stamp (paid; needs --x402 from the wallet that bought it)."""
-    result = run_cli("stamps", "extend", stamp_id, "--duration-hours", str(duration_hours))
-    print(result.stdout.strip() if result.stdout else result.stderr.strip())
+    # Not captured: the payment prompt ("Pay now?") must reach the terminal
+    result = subprocess.run(["swarm-prov-upload", "--x402", "stamps", "extend", stamp_id,
+                             "--duration-hours", str(duration_hours)])
     return result.returncode == 0
 
 
@@ -116,10 +117,10 @@ def main():
             print(f"ERROR: File not found: {args.file}")
             sys.exit(1)
 
-        result = run_cli("upload", "--file", args.file, "-v", "--usePool")
+        result = run_cli("--free", "upload", "--file", args.file, "-v", "--usePool")
         if result.returncode != 0:
             print("Pool not available, falling back to regular stamp purchase...")
-            result = run_cli("upload", "--file", args.file, "-v")
+            result = run_cli("--free", "upload", "--file", args.file, "-v")
             if result.returncode != 0:
                 print(f"Upload failed: {result.stderr or result.stdout}")
                 sys.exit(1)

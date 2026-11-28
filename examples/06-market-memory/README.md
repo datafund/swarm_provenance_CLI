@@ -54,7 +54,7 @@ python create_memory_unit.py verify prediction_001.json
 ### 2. Upload prediction
 
 ```bash
-swarm-prov-upload upload --file prediction_001.json --std "MARKET-MEMORY-V1" --usePool
+swarm-prov-upload --free upload --file prediction_001.json --std "MARKET-MEMORY-V1" --usePool
 ```
 
 ### 3. Upload observation with prediction reference
@@ -63,7 +63,7 @@ The observation's `prediction_ref` field is updated with the actual Swarm hash o
 
 ```bash
 # The demo scripts handle this automatically
-swarm-prov-upload upload --file observation.json --std "MARKET-MEMORY-V1" --usePool
+swarm-prov-upload --free upload --file observation.json --std "MARKET-MEMORY-V1" --usePool
 ```
 
 ### 4. Download and verify

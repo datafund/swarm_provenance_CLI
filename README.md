@@ -31,25 +31,25 @@ swarm-prov-upload --version
 swarm-prov-upload health
 
 # Upload data (purchases stamp with 25 hour validity)
-swarm-prov-upload upload --file /path/to/data.txt
+swarm-prov-upload --free upload --file /path/to/data.txt
 
 # Upload using pooled stamp (faster, ~5s vs >1min)
-swarm-prov-upload upload --file /path/to/data.txt --usePool
+swarm-prov-upload --free upload --file /path/to/data.txt --usePool
 
 # Upload with custom duration (hours)
-swarm-prov-upload upload --file /path/to/data.txt --duration 48
+swarm-prov-upload --free upload --file /path/to/data.txt --duration 48
 
 # Upload with size preset (small, medium, large)
-swarm-prov-upload upload --file /path/to/data.txt --size medium
+swarm-prov-upload --free upload --file /path/to/data.txt --size medium
 
 # Upload with existing stamp (skip purchase)
-swarm-prov-upload upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
+swarm-prov-upload --free upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
 
 # Download (checks content hash and notary signature)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
 
 # Upload with notary signing (gateway only)
-swarm-prov-upload upload --file /path/to/data.txt --sign notary
+swarm-prov-upload --free upload --file /path/to/data.txt --sign notary
 
 # Download (a notary signature that does not verify fails the download)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
