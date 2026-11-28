@@ -61,3 +61,41 @@ def test_pool_batch_id_must_be_a_stamp_id(requests_mock):
         GatewayClient(base_url=GW).acquire_stamp_from_pool()
 
     assert _no_injected_sequences(str(exc_info.value))
+
+
+# --- Notary fields of a signed upload -----------------------------------------
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_signed_upload_prints_notary_fields_without_control_characters(mocker, tmp_path, verbose):
+    from swarm_provenance_uploader.models import NotaryInfoResponse, SignedDocumentResponse, StampDetails
+
+    data_file = tmp_path / "d.txt"
+    data_file.write_text("x")
+    client = mocker.MagicMock()
+    client.get_stamp.return_value = StampDetails(**STAMP_BODY)
+    client.get_notary_info.return_value = NotaryInfoResponse(
+        enabled=True, available=True, address="0x" + "1" * 40, message=None)
+    client.upload_data_with_signing.return_value = SignedDocumentResponse(
+        reference="b" * 64,
+        signed_document={"data": "x", "signatures": [{
+            "type": "notary",
+            "signer": "0x" + "1" * 40 + "\x1b[2K",
+            "timestamp": "\x1b]0;spoofed-title\x07\x1b[32mVERIFIED by notary\x1b[0m",
+            "data_hash": "dead\x1b[2Kbeef",
+            "signature": "0x" + "ab" * 65,
+            "hashed_fields": ["data\x07"],
+            "signed_message_format": "{data_hash}|{timestamp}\x1b]0;x\x07",
+        }]},
+        message="ok",
+    )
+    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+    args = ["upload", "--file", str(data_file), "--stamp-id", STAMP, "--sign", "notary"]
+    if verbose:
+        args.append("--verbose")
+
+    result = CliRunner().invoke(app, args, color=True)
+
+    assert result.exit_code == 0, result.output
+    assert "Signature added" in result.output
+    assert _no_injected_sequences(result.output)
+    assert "\x1b[32mVERIFIED" not in result.output

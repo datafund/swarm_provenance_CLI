@@ -1252,18 +1252,19 @@ def upload(
                 break
 
         if notary_sig:
+            # Gateway-sent fields: control characters removed before printing
             typer.echo("\nSignature added:")
-            signer = notary_sig.get("signer", "")
+            signer = _sanitize_gateway_text(notary_sig.get("signer")) or ""
             signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
-            typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
+            typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'notary'}")
             typer.echo(f"  Signer:    {signer_short}")
-            typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
+            typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'N/A'}")
             if verbose:
-                typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
-                hashed_fields = notary_sig.get("hashed_fields")
+                typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'N/A'}")
+                hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
                 if hashed_fields:
                     typer.echo(f"  Hashed fields: {hashed_fields}")
-                msg_format = notary_sig.get("signed_message_format")
+                msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
                 if msg_format:
                     typer.echo(f"  Message format: {msg_format}")
     elif use_signing:
