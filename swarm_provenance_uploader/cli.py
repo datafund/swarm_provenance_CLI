@@ -792,18 +792,15 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
     _json_error("x402_version_unsupported", message, x402_enabled=bool(_x402_config["enabled"]),
                 offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
+    # The message carries the gateway's code and reason, and --free or the
+    # reset time where they help (GatewayClient._v2_only_paid_error)
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
-    if e.code or e.gateway_message:
-        typer.echo("Gateway: " + (f"({e.code}) " if e.code else "") + (e.gateway_message or ""), err=True)
-    helps = e.free_tier_helps and not _backend_config.get("free_tier")
-    free = ", or --free for the free tier" if helps else ""
-    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
     if offered in (1, 2):
         typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
-                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
-                   f"auto){free}{wait}.", err=True)
+                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or auto).",
+                   err=True)
     else:
-        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
+        typer.echo("Use --x402-protocol auto (or X402_PROTOCOL=auto).", err=True)
     raise typer.Exit(code=1)
 
 

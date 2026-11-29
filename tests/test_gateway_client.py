@@ -4522,3 +4522,85 @@ class TestGatewayX402Versions:
     def test_unreadable_is_none(self, requests_mock, answer):
         requests_mock.get(f"{GW}/", **answer)
         assert GatewayClient(base_url=GW).get_x402_versions() is None
+
+
+class TestPaymentRequiredV2PaidPath:
+    """With x402 on, a refusal keeps the gateway's code, reason and reset time (#248).
+
+    The protocol is set to v1, the setting that refuses a v2-only 402 (#249)."""
+
+    RESETS_AT = "2026-11-30T00:00:00Z"
+
+    def _refused(self, requests_mock, body, free_tier=False):
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=body,
+                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, free_tier=free_tier)
+        x402 = _parsing_x402_client()
+        x402.protocol = "v1"
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        x402.sign_payment.assert_not_called()
+        assert (exc.value.offered_version, exc.value.protocol) == (2, "v1")
+        return exc.value
+
+    def test_coded_v2_only_keeps_code_reason_and_reset(self, requests_mock):
+        error = self._refused(requests_mock, {
+            "x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",
+            "message": "The daily free allowance has been used up.", "resets_at": self.RESETS_AT})
+
+        assert error.code == "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
+        assert error.gateway_message == "The daily free allowance has been used up."
+        assert error.resets_at == self.RESETS_AT
+        assert error.free_tier_helps is False
+        assert "DAILY_STAMP_ALLOWANCE_EXHAUSTED" in str(error)
+        assert "--free" not in str(error)
+        assert "Nothing was signed" in str(error)
+        assert len(error.payment_options) == 1
+
+    def test_reset_time_under_detail_is_read_and_cleaned(self, requests_mock):
+        detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",
+                  "message": "Used up.", "resets_at": self.RESETS_AT + "\x1b[8m"}
+        error = self._refused(requests_mock, {"detail": detail})
+        # The same cleaning as with x402 off: control characters become spaces
+        assert error.resets_at.startswith(self.RESETS_AT)
+        assert "\x1b" not in error.resets_at and "\x1b" not in str(error)
+
+    def test_free_tier_request_is_not_told_to_use_free(self, requests_mock):
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [], "code": "HTTP_402",
+                                              "message": "Free tier is not available."},
+                              free_tier=True)
+        assert error.free_tier_used is True
+        assert error.free_tier_helps is False
+        assert "--free" not in str(error)
+
+    def test_plain_v2_only_still_offers_free(self, requests_mock):
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [], "code": "HTTP_402",
+                                              "message": "Payment required"})
+        assert error.code is None
+        assert error.free_tier_helps is True
+        assert "--free" in str(error)
+        assert "Nothing was signed" in str(error)
+
+    def test_v1_only_with_protocol_v2_keeps_the_code(self, requests_mock):
+        """The other direction (#249): a v1-only 402 refused by the v2 setting."""
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up.",
+            "resets_at": self.RESETS_AT})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        x402.protocol = "v2"
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        error = exc.value
+        assert (error.offered_version, error.protocol) == (1, "v2")
+        assert (error.code, error.gateway_message, error.resets_at) == (
+            "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "Used up.", self.RESETS_AT)
+        assert "accepts only x402 v1" in str(error)
+        assert "--free" not in str(error)
+        x402.sign_payment.assert_not_called()

@@ -194,12 +194,38 @@ def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tu
     return amounts, accepts
 
 
-def _resets_at(body):
-    """The `resets_at` of a 402 body, top level or in its `detail`, or None (#139)."""
-    if not isinstance(body, dict):
-        return None
-    detail = body.get("detail")
-    return body.get("resets_at") or (detail.get("resets_at") if isinstance(detail, dict) else None)
+def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
+                        free_tier_used: bool, refusal: Optional[str] = None,
+                        offered_version: Optional[int] = None,
+                        protocol: Optional[str] = None) -> X402VersionUnsupportedError:
+    """The error for a 402 that does not offer the x402 version the protocol
+    setting requires (#248, #249): `refusal` is payable_requirements()'s text.
+
+    It keeps the gateway's code, reason and reset time (#139), and offers
+    --free only where the free tier can get past the 402. With x402 off a
+    v2-only 402 is not refused (the client pays v2), so this is used with
+    x402 on.
+    """
+    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    error = X402VersionUnsupportedError("", payment_options=accepts, code=code,
+                                        gateway_message=message, resets_at=resets_at,
+                                        free_tier_used=free_tier_used,
+                                        offered_version=offered_version, protocol=protocol)
+    text = "Payment required" + (f" ({code})" if code else "")
+    if (code or free_tier_used) and message:
+        text += f": {message}"
+    head = f"{text.rstrip('.')}. " if code or (free_tier_used and message) else ""
+    if refusal is None:
+        refusal = (f"Offered amounts: {amounts}. The gateway does not offer the x402 version "
+                   "the protocol setting requires. Nothing was signed.")
+    others = []
+    if error.free_tier_helps:
+        others.append("use --free for the free tier")
+    if resets_at:
+        others.append(f"wait until the allowance resets at {resets_at}")
+    way = f" Or {', or '.join(others)}." if others else ""
+    error.args = (f"{head}{refusal}{way}",)
+    return error
 
 
 class GatewayClient:
@@ -477,11 +503,7 @@ class GatewayClient:
         try:
             requirements = x402_client.payable_requirements(requirements, body)
         except X402VersionUnsupportedError as e:
-            e.code, e.gateway_message = self._gateway_error(response)
-            resets_at = _resets_at(body)
-            e.resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
-            e.free_tier_used = bool(self.free_tier)
-            raise
+            raise self._v2_only_paid_error(response, body, e) from None
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
@@ -522,6 +544,21 @@ class GatewayClient:
             print(f"DEBUG: Payment signed, header length: {len(payment_header)}")
 
         return payment_header, amount_usd, option
+
+    def _v2_only_paid_error(self, response, body, refused) -> X402VersionUnsupportedError:
+        """payable_requirements()'s refusal (either direction, #249) with the
+        gateway's code, reason and reset time (#248)."""
+        code, message = self._gateway_error(response)
+        resets_at = None
+        if isinstance(body, dict):
+            detail = body.get("detail")
+            resets_at = body.get("resets_at") or (detail.get("resets_at") if isinstance(detail, dict) else None)
+        amounts = [o.get("maxAmountRequired", "?") if isinstance(o, dict) else "?"
+                   for o in refused.payment_options]
+        return _x402_v2_only_error(amounts, refused.payment_options, code, message, resets_at,
+                                   bool(self.free_tier), refusal=str(refused),
+                                   offered_version=getattr(refused, "offered_version", None),
+                                   protocol=getattr(refused, "protocol", None))
 
     @staticmethod
     def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None) -> str:

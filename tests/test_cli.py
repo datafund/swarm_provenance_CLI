@@ -12101,7 +12101,8 @@ class TestX402VersionThroughTheCli:
         assert document["code"] == self.CODE
         assert document["resets_at"] == self.RESETS_AT
 
-    def test_coded_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+    def test_coded_v2_only_x402_on_text(self, requests_mock, mocker):
+        """x402 on, protocol v1: the refusal keeps the code, reason and reset time (#248, #249)."""
         self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
         x402 = self._parsing_x402_client(mocker, "v1")
 
@@ -12111,10 +12112,10 @@ class TestX402VersionThroughTheCli:
         stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
         assert self.CODE in stderr
         assert "The daily free allowance has been used up." in stderr
-        assert f"or wait until the allowance resets at {self.RESETS_AT}" in stderr
+        assert f"wait until the allowance resets at {self.RESETS_AT}" in stderr
         x402.sign_payment.assert_not_called()
 
-    def test_coded_v2_only_with_protocol_v1_json(self, requests_mock, mocker):
+    def test_coded_v2_only_x402_on_json(self, requests_mock, mocker):
         self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
         self._parsing_x402_client(mocker, "v1")
 
@@ -12123,8 +12124,11 @@ class TestX402VersionThroughTheCli:
         assert result.exit_code == 1
         document = _one_json_document(result)
         assert document["error"] == "x402_version_unsupported"
+        assert document["x402_enabled"] is True
         assert document["code"] == self.CODE
         assert document["resets_at"] == self.RESETS_AT
+        assert "The daily free allowance has been used up." in document["message"]
+        assert "--free" not in document["message"]
         assert "--x402 to pay" not in document["message"]
 
     def test_uncoded_v2_only_with_protocol_v1_offers_free(self, requests_mock, mocker):
@@ -12158,7 +12162,7 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "payment_required"
         assert "--free" not in document["message"]
 
-    def test_free_tier_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+    def test_free_tier_v2_only_x402_on_text(self, requests_mock, mocker):
         self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
         self._parsing_x402_client(mocker, "v1")
 
