@@ -439,7 +439,7 @@ class GatewayClient:
 
         # Parse and select payment option
         requirements = x402_client.parse_402_response(body)
-        option = x402_client.select_payment_option(requirements)
+        option = x402_client.select_payment_option(requirements, gateway_url=self.base_url)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
         # a string: scaleb() would round to the 28-digit Decimal context (#152).

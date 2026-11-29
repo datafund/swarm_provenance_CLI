@@ -200,14 +200,32 @@ def gateway_default_network(gateway_url: Optional[str]) -> str:
     return "base-sepolia"
 
 
-def _network_mismatch_hint(configured: str, available: list) -> str:
-    """How to fix a network mismatch between the CLI and the gateway (#250, #257)."""
+def _rerun_command(network: str, gateway_url: Optional[str]) -> str:
+    """The command that pays on `network`, repeating a gateway that is not the default (#257).
+
+    The URL is redacted (no credentials, path or query), so it is safe to print.
+    """
+    command = "swarm-prov-upload --x402"
+    if isinstance(gateway_url, str) and gateway_url.strip():
+        host = _gateway_host(gateway_url.strip())
+        if host != _gateway_host(PRODUCTION_GATEWAY_URL):
+            from ..chain.redact import redact_url
+            command += f" --gateway-url {redact_url(gateway_url.strip().rstrip('/'))}"
+    return f"{command} --x402-network {network} <command>"
+
+
+def _network_mismatch_hint(configured: str, available: list, gateway_url: Optional[str] = None) -> str:
+    """How to fix a network mismatch between the CLI and the gateway (#250, #257).
+
+    gateway_url: the gateway that sent the offer; a gateway other than the
+    default one is repeated in the command, redacted.
+    """
     configured = normalize_network(configured)
     available = {normalize_network(network) for network in available}
     if configured == "base-sepolia" and "base" in available:
         # --max-pay limits auto-pay only; without auto-pay the prompt is the check.
         return ("This gateway charges real USDC on Base mainnet. To pay there, run the command "
-                "again with: swarm-prov-upload --x402 --x402-network base <command>. "
+                f"again with: {_rerun_command('base', gateway_url)}. "
                 "X402_NETWORK=base works too, but only when --x402-network is not given. "
                 "Then check the amount in the payment prompt before you confirm; with auto-pay "
                 "(--auto-pay or X402_AUTO_PAY=true), keep --max-pay small (for example 0.05): "
@@ -216,7 +234,7 @@ def _network_mismatch_hint(configured: str, available: list) -> str:
                 "or --free for the rate-limited free tier.")
     if configured == "base" and "base-sepolia" in available:
         return ("This gateway takes test USDC on Base Sepolia. To pay it, run the command again "
-                "with: swarm-prov-upload --x402 --x402-network base-sepolia <command>. "
+                f"with: {_rerun_command('base-sepolia', gateway_url)}. "
                 "X402_NETWORK=base-sepolia works too, but only when --x402-network is not given.")
     if not available & {"base", "base-sepolia"}:
         return "This client pays only on base-sepolia or base."
@@ -541,7 +559,7 @@ class X402Client:
             ) from e
 
     def select_payment_option(
-        self, requirements: X402PaymentRequirements
+        self, requirements: X402PaymentRequirements, gateway_url: Optional[str] = None
     ) -> X402PaymentOption:
         """
         Select a compatible payment option from requirements.
@@ -551,6 +569,9 @@ class X402Client:
 
         Args:
             requirements: Payment requirements from 402 response.
+            gateway_url: The gateway that sent them, repeated (redacted) in
+                         the network mismatch error when it is not the
+                         default gateway.
 
         Returns:
             The selected payment option.
@@ -567,7 +588,7 @@ class X402Client:
 
         if not compatible:
             available_networks = [opt.network for opt in requirements.accepts]
-            hint = _network_mismatch_hint(self.network, available_networks)
+            hint = _network_mismatch_hint(self.network, available_networks, gateway_url)
             raise X402NetworkError(
                 f"No payment options for network '{self.network}'. "
                 f"Available: {available_networks}"
