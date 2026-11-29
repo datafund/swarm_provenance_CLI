@@ -194,6 +194,12 @@ def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tu
     return amounts, accepts
 
 
+def _generic_reason(message) -> bool:
+    """Whether a gateway reason is only the generic "Payment required", which
+    would repeat the "Payment required" the message starts with (#248, #249)."""
+    return not message or message.strip().rstrip(".").lower() == "payment required"
+
+
 def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
                         free_tier_used: bool, refusal: Optional[str] = None,
                         offered_version: Optional[int] = None,
@@ -212,9 +218,11 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
                                         free_tier_used=free_tier_used,
                                         offered_version=offered_version, protocol=protocol)
     text = "Payment required" + (f" ({code})" if code else "")
-    if (code or free_tier_used) and message:
-        text += f": {message}"
-    head = f"{text.rstrip('.')}. " if code or (free_tier_used and message) else ""
+    # The gateway's generic "Payment required" would only repeat the head
+    reason = None if _generic_reason(message) else message
+    if (code or free_tier_used) and reason:
+        text += f": {reason}"
+    head = f"{text.rstrip('.')}. " if code or (free_tier_used and reason) else ""
     if refusal is None:
         refusal = (f"Offered amounts: {amounts}. The gateway does not offer the x402 version "
                    "the protocol setting requires. Nothing was signed.")
@@ -224,9 +232,11 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
     if resets_at:
         others.append(f"wait until the allowance resets at {resets_at}")
     way = f" Or {', or '.join(others)}." if others else ""
-    # summary: the message without the advice, for a caller that gives its own (the CLI)
-    error.summary = f"{head}{refusal}"
-    error.args = (f"{error.summary}{way}",)
+    # summary: the message without the advice, for a caller that gives its own
+    # (the CLI, whose advice line states which x402 version the gateway takes).
+    # That leaves only the fact that payable_requirements() signed nothing.
+    error.summary = f"{head}Nothing was signed."
+    error.args = (f"{head}{refusal}{way}",)
     return error
 
 
@@ -459,6 +469,8 @@ class GatewayClient:
             # request already on the free tier (e.g. free tier disabled) is
             # the same: show the gateway's reason, and --free cannot help.
             code, message = self._gateway_error(response)
+            if _generic_reason(message):
+                message = None  # it would only repeat "Payment required"
             if code or self.free_tier:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
                 error = PaymentRequiredError("", payment_options=accepts, code=code,

@@ -11960,7 +11960,10 @@ class TestX402VersionThroughTheCli:
 
         assert result.exit_code == 1
         stderr = " ".join(result.stderr.split())
-        assert "accepts only x402 v2" in stderr
+        # The text states the v2-only fact once, in the advice line (#248 round 5)
+        assert stderr.count("takes only x402 v2 payments") == 1
+        assert "accepts only x402 v2" not in stderr
+        assert "Nothing was signed" in stderr
         assert "--free" in stderr
         assert "Use --x402-protocol v2 or auto" in stderr
         assert "a version of swarm-prov-upload" not in stderr
@@ -11977,6 +11980,8 @@ class TestX402VersionThroughTheCli:
         document = _one_json_document(result)
         assert document["error"] == "x402_version_unsupported"
         assert "x402 v2" in document["message"]
+        # --json keeps the full refusal (round 5)
+        assert "accepts only x402 v2" in document["message"]
         assert document["x402_enabled"] is True
         assert (document["offered_x402_version"], document["x402_protocol"]) == (2, "v1")
         assert "--auto-pay" not in result.stderr
@@ -11990,7 +11995,8 @@ class TestX402VersionThroughTheCli:
 
         assert result.exit_code == 1
         stderr = " ".join(result.stderr.split())
-        assert "accepts only x402 v1" in stderr
+        assert stderr.count("takes only x402 v1 payments") == 1
+        assert "Nothing was signed" in stderr
         assert "Use --x402-protocol v1 or auto" in stderr
         assert "--free" in stderr
         assert "pays with x402 v2" not in stderr
@@ -12183,6 +12189,9 @@ class TestX402VersionThroughTheCli:
         "on coded": (["--x402"], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
         "off free": (["--free"], None, "Free tier is not available.", False),
         "on free": (["--x402", "--free"], None, "Free tier is not available.", False),
+        # The generic gateway message is not repeated after "Payment required" (round 5)
+        "off free generic": (["--free"], None, "Payment required", False),
+        "on free generic": (["--x402", "--free"], None, "Payment required", False),
     }
 
     def _case(self, requests_mock, mocker, case):
@@ -12211,14 +12220,20 @@ class TestX402VersionThroughTheCli:
         else:
             assert "--x402-protocol" not in stderr
             assert stderr.count("Use --x402 to") == 1
+        # The v2-only fact is stated once, also with x402 on (#248 round 5)
+        if case.startswith("on"):
+            assert stderr.count("x402 v2 payments") == 1
+            assert "accepts only x402 v2" not in stderr
+        assert "Payment required: Payment required" not in stderr
         assert stderr.count("--free for the free tier") == (1 if free_helps else 0)
         assert stderr.count("wait until the allowance resets") == (1 if code else 0)
         assert stderr.count("Payment required") <= 1
         assert stderr.count("Payment not made") <= 1
         assert "Payment not made: Payment required" not in stderr
+        if code or (message and message != "Payment required"):
+            assert stderr.count(message) == 1
         if code:
             assert stderr.count(code) == 1
-            assert stderr.count(message) == 1
 
     @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
     def test_v2_only_json_message_keeps_the_advice(self, requests_mock, mocker, case):
@@ -12237,6 +12252,7 @@ class TestX402VersionThroughTheCli:
         assert document["message"].count("Payment required") <= 1
         assert not document["message"].startswith("Payment not made: Payment required")
         assert not document["message"].startswith("Payment required: Payment required")
+        assert "Payment required: Payment required" not in document["message"]
 
     def test_dual_with_x402_off_json_shows_the_header_amount(self, requests_mock):
         """With the default protocol the header's offer would be paid: its price is shown (#249)."""
