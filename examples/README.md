@@ -20,8 +20,10 @@ Real-world usage examples for the Swarm Provenance CLI toolkit.
    ```
    The free tier alone does not prevent a payment: when the gateway answers a
    free-tier request with a payment request (for example when its free tier is
-   off), the CLI pays it like any other if x402 is enabled. With auto-pay on,
-   that happens without a prompt.
+   off) and x402 is enabled, that request is handled like any other. The CLI
+   asks, or with auto-pay pays it without a prompt when the amount is within
+   your auto-pay limit (on Base mainnet, a limit set with `--max-pay` or
+   `X402_MAX_AUTO_PAY_USD`).
    Or use the staging gateway, which takes test USDC on Base Sepolia (with
    `X402_ENABLED=true`, see [docs/x402-setup.md](../docs/x402-setup.md)):
    ```bash
@@ -108,7 +110,7 @@ chmod +x demo.sh
 ./demo.sh
 ```
 
-Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment. `FREE_TIER=true` does not prevent this. Use the free tier and leave `X402_AUTO_PAY` unset, or use the staging gateway (see [Prerequisites](#prerequisites)).
+Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment (on Base mainnet, auto-pay is refused unless `X402_MAX_AUTO_PAY_USD` is set above 0). `FREE_TIER=true` does not prevent this. Use the free tier and leave `X402_AUTO_PAY` unset, or use the staging gateway (see [Prerequisites](#prerequisites)).
 
 ### Python demos
 
