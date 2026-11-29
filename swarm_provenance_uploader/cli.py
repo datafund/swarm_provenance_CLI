@@ -2194,10 +2194,13 @@ def stamps_extend(
             # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
             typer.echo("A stamp you bought can be extended only with a paid request from the same "
                        "wallet.", err=True)
-            typer.echo("Run it again without --free.", err=True)
-            if not _x402_config["enabled"]:
+            if _x402_config["enabled"]:
+                # With --x402 already on, dropping --free is all it takes (#254)
+                typer.echo("Run it again without --free.", err=True)
+            else:
+                # Without --free alone, the gateway's 402 would point back to --free.
                 # --x402 only with the real-money warning; no offer to read here (#254).
-                # With --x402 already on, dropping --free is all it takes.
+                typer.echo("Run it again with --x402 instead of --free.", err=True)
                 typer.echo(paying_instead_warning(False), err=True)
         raise typer.Exit(code=1)
 
