@@ -4099,8 +4099,12 @@ class TestPaymentRequiredV2:
     def test_x402_disabled_names_the_protocol_that_pays(self, requests_mock, protocol, shape, needed):
         """With a protocol the 402 does not offer, --x402 alone would be refused (#249, round 2)."""
         error = self._disabled_error(requests_mock, shape, protocol=protocol)
-        assert str(error).count(f"--x402-protocol {needed} or auto") == 1
-        assert error.protocol_hint == f"--x402-protocol {needed} or auto"
+        assert str(error).count(f"--x402-protocol {needed} (or auto)") == 1
+        assert error.protocol_hint == f"--x402-protocol {needed} (or auto)"
+        # Review round 3: one "with", no stray "flag" (#249)
+        assert (f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
+                "or use --free for the free tier") in str(error)
+        assert "flag" not in str(error) and "with --x402 with" not in str(error)
         assert "amounts: ['50000']" in str(error)
 
     def test_x402_disabled_coded_402_names_the_protocol_that_pays(self, requests_mock):
@@ -4109,7 +4113,26 @@ class TestPaymentRequiredV2:
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
         with pytest.raises(PaymentRequiredError) as exc:
             GatewayClient(base_url=GW, x402_enabled=False, x402_protocol="v2").purchase_stamp()
-        assert str(exc.value).count("--x402-protocol v1 or auto") == 1
+        assert str(exc.value).count("--x402-protocol v1 (or auto)") == 1
+        assert ("Enable x402 with --x402 --x402-protocol v1 (or auto) to pay for this request"
+                in str(exc.value))
+
+    @pytest.mark.parametrize("reason, shown", [
+        ("pool spent", "pool spent. Enable"),
+        ("Used up.", "Used up. Enable"),
+        ("Really?", "Really? Enable"),
+        ("Stop!", "Stop! Enable"),
+    ])
+    def test_x402_disabled_coded_reason_ends_with_a_full_stop(self, requests_mock, reason, shown):
+        """Review round 3: a full stop between the gateway's reason and the hint, never two."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": reason})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        assert shown in str(exc.value)
+        assert ".." not in str(exc.value)
 
     @pytest.mark.parametrize("protocol, shape", [("auto", "v2 only"), ("v1", "dual"), ("v2", "dual"),
                                                  ("v1", "v1 body")])

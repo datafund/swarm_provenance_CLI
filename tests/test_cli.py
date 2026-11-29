@@ -12303,9 +12303,12 @@ class TestX402VersionThroughTheCli:
 
         assert result.exit_code == 1
         stderr = " ".join(result.stderr.split())
-        assert stderr.count(f"--x402-protocol {needed} or auto") == 1
-        assert stderr.count("--x402") == 2  # "--x402 with --x402-protocol ..."
+        assert stderr.count(f"--x402-protocol {needed} (or auto)") == 1
+        assert stderr.count("--x402") == 2  # "--x402 --x402-protocol ..."
         assert stderr.count("--free for the free tier") == 1
+        # Review round 3: the exact advice line
+        assert (f"Use --x402 --x402-protocol {needed} (or auto) to enable x402 payments, "
+                "or --free for the free tier.") in stderr
 
     @pytest.mark.parametrize("protocol, stub, needed", [
         ("v1", "_v2_only", "v2"),
@@ -12320,7 +12323,11 @@ class TestX402VersionThroughTheCli:
 
         document = _one_json_document(result)
         assert document["error"] == "payment_required"
-        assert document["message"].count(f"--x402-protocol {needed} or auto") == 1
+        assert document["message"].count(f"--x402-protocol {needed} (or auto)") == 1
+        assert document["message"].endswith(
+            f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
+            "or use --free for the free tier")
+        assert "flag" not in document["message"]
         assert "amounts: ['50000']" in document["message"]
 
     @pytest.mark.parametrize("protocol", ["auto", "v1"])
