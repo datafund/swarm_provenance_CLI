@@ -8168,14 +8168,21 @@ class TestStampsExtendPaid:
         assert "Paying with --x402 instead spends USDC; on Base mainnet that is real money." in result.output
         assert "Failed to extend stamp" not in result.output
 
-    def _denied(self):
+    # swarm_connect check_access reasons, as extend_stamp sends them:
+    # "Cannot extend this stamp: <reason>" (#254)
+    OWNED = ("Cannot extend this stamp: stamp owned by 0x12345678..., not accessible to "
+             "unauthenticated user")
+    POOL = "Cannot extend this stamp: stamp belongs to the gateway pool; acquire it first"
+    UNREGISTERED = "Cannot extend this stamp: stamp is not registered to any owner"
+
+    def _denied(self, message=OWNED):
         import requests
         response = requests.Response()
         response.status_code = 403
         cause = exceptions.GatewayHTTPError(
-            "HTTP 403 STAMP_OWNERSHIP_DENIED: Cannot extend this stamp: owned by a payer.",
+            f"HTTP 403 STAMP_OWNERSHIP_DENIED: {message}",
             response=response, code="STAMP_OWNERSHIP_DENIED",
-            gateway_message="Cannot extend this stamp: owned by a payer.")
+            gateway_message=message)
         err = ConnectionError(f"Failed to extend stamp {DUMMY_STAMP}: {cause}")
         err.__cause__ = cause
         return err
@@ -8198,6 +8205,48 @@ class TestStampsExtendPaid:
         assert result.output.count("--x402") == 2
         assert "Run it again without --free." not in result.output
         assert "use --x402 instead of --free" not in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"], [], ["--x402"]])
+    def test_ownership_denied_pool_stamp_gets_no_rerun_advice(self, mocker, global_args):
+        """A pool stamp is refused before payment, so a paid rerun would get the same 403 (#254)."""
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied(self.POOL))
+        assert result.exit_code == 1
+        assert "stamp belongs to the gateway pool" in result.output
+        assert ("This stamp is in the gateway's pool and belongs to no one yet, so it cannot be "
+                "extended directly. Take a stamp from the pool with upload --usePool: it is then "
+                "handed to you.") in result.output
+        assert "Run it again" not in result.output
+        assert "--x402" not in result.output
+        assert "only with a paid request" not in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"], [], ["--x402"]])
+    def test_ownership_denied_unregistered_stamp_gets_no_rerun_advice(self, mocker, global_args):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied(self.UNREGISTERED))
+        assert result.exit_code == 1
+        assert "stamp is not registered to any owner" in result.output
+        assert ("No wallet owns this stamp on this gateway, for example because it expired or was "
+                "bought through another gateway, so this gateway cannot extend it.") in result.output
+        assert "Run it again" not in result.output
+        assert "--x402" not in result.output
+
+    def test_ownership_denied_reason_is_matched_ignoring_case(self, mocker):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--free"],
+                                    effect=self._denied(self.POOL.upper()))
+        assert result.exit_code == 1
+        assert "cannot be extended directly" in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"]])
+    def test_ownership_denied_unknown_reason_gets_only_the_gateway_message(self, mocker, global_args):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied("Cannot extend this stamp: some new reason"))
+        assert result.exit_code == 1
+        assert ("ERROR: Failed to extend stamp: HTTP 403 STAMP_OWNERSHIP_DENIED: Cannot extend this "
+                "stamp: some new reason") in result.output
+        assert "Run it again" not in result.output
+        assert "only with a paid request" not in result.output
+        assert "--x402" not in result.output
 
     def test_ownership_denied_hint_leads_to_a_paid_rerun(self, mocker):
         """Following the hint (--x402, no --free) builds a paying client without the free header (#254)."""
