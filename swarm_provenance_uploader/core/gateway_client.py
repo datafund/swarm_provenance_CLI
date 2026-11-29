@@ -195,8 +195,9 @@ def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list, bool]:
 
 
 def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
-                        free_tier_used: bool) -> X402VersionUnsupportedError:
-    """The error for a v2-only 402 while x402 is off (#248).
+                        free_tier_used: bool, refusal: Optional[str] = None) -> X402VersionUnsupportedError:
+    """The error for a v2-only 402 (#248), with x402 off or, with `refusal`
+    (payable_requirements()'s text), on.
 
     It keeps the gateway's code, reason and reset time (#139), and offers
     --free only where the free tier can get past the 402.
@@ -212,9 +213,11 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
            if error.free_tier_helps else "a version of the client that pays with x402 v2")
     if resets_at:
         way += f", or wait until the allowance resets at {resets_at}"
-    error.args = (f"{text.rstrip('.')}. Offered amounts: {amounts}. This gateway needs x402 v2 "
-                  "payments for this request, and this version of the client pays with x402 v1 "
-                  f"only. Use {way}.",)
+    if refusal is None:
+        refusal = (f"Offered amounts: {amounts}. This gateway needs x402 v2 payments for this "
+                   "request, and this version of the client pays with x402 v1 only.")
+    head = f"{text.rstrip('.')}. " if refusal is None or code or (free_tier_used and message) else ""
+    error.args = (f"{head}{refusal} Use {way}.",)
     return error
 
 
@@ -482,7 +485,10 @@ class GatewayClient:
         # Parse and select payment option
         requirements = x402_client.parse_402_response(body, headers=response.headers)
         # Only x402 v1 is signed until #249: the one place that chooses it.
-        requirements = x402_client.payable_requirements(requirements, body)
+        try:
+            requirements = x402_client.payable_requirements(requirements, body)
+        except X402VersionUnsupportedError as e:
+            raise self._v2_only_paid_error(response, body, e) from None
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
@@ -523,6 +529,19 @@ class GatewayClient:
             print(f"DEBUG: Payment signed, header length: {len(payment_header)}")
 
         return payment_header, amount_usd, option
+
+    def _v2_only_paid_error(self, response, body, refused) -> X402VersionUnsupportedError:
+        """payable_requirements()'s v2-only refusal with the gateway's code, reason
+        and reset time, as with x402 off (#248)."""
+        code, message = self._gateway_error(response)
+        resets_at = None
+        if isinstance(body, dict):
+            detail = body.get("detail")
+            resets_at = body.get("resets_at") or (detail.get("resets_at") if isinstance(detail, dict) else None)
+        amounts = [o.get("maxAmountRequired", "?") if isinstance(o, dict) else "?"
+                   for o in refused.payment_options]
+        return _x402_v2_only_error(amounts, refused.payment_options, code, message, resets_at,
+                                   bool(self.free_tier), refusal=str(refused))
 
     @staticmethod
     def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None) -> str:

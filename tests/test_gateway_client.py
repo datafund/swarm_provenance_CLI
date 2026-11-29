@@ -4250,8 +4250,9 @@ class TestPaymentRequiredV2PaidPath:
         detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",
                   "message": "Used up.", "resets_at": self.RESETS_AT + "\x1b[8m"}
         error = self._refused(requests_mock, {"detail": detail})
-        assert error.resets_at == self.RESETS_AT
-        assert "\x1b" not in str(error)
+        # The same cleaning as with x402 off: control characters become spaces
+        assert error.resets_at.startswith(self.RESETS_AT)
+        assert "\x1b" not in error.resets_at and "\x1b" not in str(error)
 
     def test_free_tier_request_is_not_told_to_use_free(self, requests_mock):
         error = self._refused(requests_mock, {"x402Version": 2, "accepts": [], "code": "HTTP_402",
