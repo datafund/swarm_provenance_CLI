@@ -4074,3 +4074,14 @@ class TestMainnetAutoPayNeedsExplicitCap:
         assert self._purchase(mock_x402, requests_mock, x402_payment_callback=callback) == DUMMY_STAMP
         callback.assert_called_once()
         mock_x402.sign_payment.assert_called_once()
+
+
+class TestMismatchHintGetsTheGateway:
+    def test_base_url_is_passed_to_the_option_selection(self, mock_x402, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "json": {"batchID": DUMMY_STAMP}}])
+        client, patcher = _client_with(mock_x402, x402_payment_callback=lambda *a: True)
+        try:
+            client.purchase_stamp()
+        finally:
+            patcher.stop()
+        assert mock_x402.select_payment_option.call_args.kwargs["gateway_url"] == GW

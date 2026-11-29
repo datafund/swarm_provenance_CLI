@@ -1068,7 +1068,8 @@ class TestRealMoneyTexts:
         assert "real USDC on Base mainnet" in output
         assert "X402_NETWORK=base " in output
         assert f"--gateway-url {STAGING_GATEWAY}" in output
-        assert "swarm-prov-upload --x402 --x402-network base <command>" in output  # the exact command (#257)
+        # The exact command, with the gateway chosen by --gateway-url (#257)
+        assert "swarm-prov-upload --x402 --gateway-url https://test.gateway.io --x402-network base <command>" in output
 
 
 class TestX402GlobalFlags:
@@ -11975,3 +11976,31 @@ class TestAutoPayHelpNamesTheMainnetCap:
         help_text = self._option_help("--auto-pay")
         assert ("On Base mainnet it needs a limit above 0 from X402_MAX_AUTO_PAY_USD or --max-pay; "
                 "the built-in 1.00 does not count.") in help_text
+
+
+class TestMismatchCommandKeepsTheGatewayCli:
+    """End to end, both directions: the rerun command repeats the chosen gateway (#257 review)."""
+
+    @pytest.mark.parametrize("configured, offered, flag", [
+        ("base-sepolia", "base", "base"),
+        ("base", "base-sepolia", "base-sepolia"),
+    ])
+    def test_gateway_url_in_the_rerun_command(self, requests_mock, mocker, configured, offered, flag):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
+        x402.network = configured
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        gw = "https://my-gw.example.com"
+        requests_mock.post(f"{gw}/api/v1/stamps/", status_code=402, json={"x402Version": 1, "accepts": [{
+            "scheme": "exact", "network": offered, "maxAmountRequired": "50000",
+            "resource": "/api/v1/stamps/", "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678"}]})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", "--x402-network", configured, "--gateway-url", gw,
+                                         "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        output = " ".join(result.output.split())
+        assert f"swarm-prov-upload --x402 --gateway-url {gw} --x402-network {flag} <command>" in output
