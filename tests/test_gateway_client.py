@@ -4095,6 +4095,29 @@ class TestPaymentRequiredV2:
             client.purchase_stamp()
         assert seen == [prompted]
 
+    @pytest.mark.parametrize("protocol, shape, needed", [("v1", "v2 only", "v2"), ("v2", "v1 body", "v1")])
+    def test_x402_disabled_names_the_protocol_that_pays(self, requests_mock, protocol, shape, needed):
+        """With a protocol the 402 does not offer, --x402 alone would be refused (#249, round 2)."""
+        error = self._disabled_error(requests_mock, shape, protocol=protocol)
+        assert str(error).count(f"--x402-protocol {needed} or auto") == 1
+        assert error.protocol_hint == f"--x402-protocol {needed} or auto"
+        assert "amounts: ['50000']" in str(error)
+
+    def test_x402_disabled_coded_402_names_the_protocol_that_pays(self, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up."})
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol="v2").purchase_stamp()
+        assert str(exc.value).count("--x402-protocol v1 or auto") == 1
+
+    @pytest.mark.parametrize("protocol, shape", [("auto", "v2 only"), ("v1", "dual"), ("v2", "dual"),
+                                                 ("v1", "v1 body")])
+    def test_x402_disabled_without_a_mismatch_names_no_protocol(self, requests_mock, protocol, shape):
+        error = self._disabled_error(requests_mock, shape, protocol=protocol)
+        assert "--x402-protocol" not in str(error)
+        assert getattr(error, "protocol_hint", None) is None
+
     def test_x402_disabled_protocol_falls_back_to_the_env(self, requests_mock, monkeypatch):
         monkeypatch.setenv("X402_PROTOCOL", "v1")
         error = self._disabled_error(requests_mock, "dual")
@@ -4446,6 +4469,21 @@ class TestV2Payments:
         assert all("X-PAYMENT" in r.headers and "PAYMENT-SIGNATURE" not in r.headers for r in paid)
 
 
+# swarm_connect app/x402/idempotency.py (main), the version_mismatch answer: a
+# v2 retry of a key first paid with x402 v1, for both values of `accepted`.
+_MISMATCH_HEAD = ("The first request with this Idempotency-Key was paid once, with x402 v1, and "
+                  "its result is stored. This request uses x402 v2, so it is not answered with "
+                  "that result. This payment was not charged. ")
+GATEWAY_MISMATCH_MESSAGES = {
+    True: _MISMATCH_HEAD + ("To get the result, retry with the same key and a newly signed x402 "
+                            "v1 payment in the X-PAYMENT header."),
+    False: _MISMATCH_HEAD + ("This gateway no longer accepts x402 v1 payments, so the stored "
+                             "result cannot be fetched with this key. Do not pay again for it: "
+                             "look the result up through the resource itself, or contact the "
+                             "operator."),
+}
+
+
 class TestIdempotencyVersionMismatch:
     """409 IDEMPOTENCY_KEY_VERSION_MISMATCH: the first run paid with the other version (#249)."""
 
@@ -4488,8 +4526,27 @@ class TestIdempotencyVersionMismatch:
     def test_original_version_no_longer_accepted(self, signing_x402, requests_mock):
         err = self._run(signing_x402, requests_mock, self._mismatch(
             original_x402_version=1, original_x402_version_accepted=False))
-        assert "no longer accepts x402 v1" in str(err)
-        assert "do not pay again" in str(err)
+        assert "--x402-protocol" not in str(err)  # it cannot fetch the result
+
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_real_gateway_message_gives_each_advice_once(self, signing_x402, requests_mock, accepted):
+        """Review round 2: the gateway's own advice is not repeated by the client."""
+        answer = {"status_code": 409, "json": {"detail": {
+            "code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": GATEWAY_MISMATCH_MESSAGES[accepted],
+            "original_x402_version": 1, "original_x402_version_accepted": accepted}}}
+        message = str(self._run(signing_x402, requests_mock, answer))
+        assert GATEWAY_MISMATCH_MESSAGES[accepted] in message
+        assert message.count("not charged") == 1
+        assert message.lower().count("do not pay again") == (0 if accepted else 1)
+        assert message.lower().count("repeat the command") == 0
+        if accepted:
+            assert message.count("retry with the same key") == 1
+            assert message.count("--x402-protocol") == 1
+            assert message.endswith("Use --x402-protocol v1 (or X402_PROTOCOL=v1) with the same "
+                                    "--idempotency-key.")
+        else:
+            assert "--x402-protocol" not in message
+            assert message.count("no longer accepts x402 v1") == 1
 
     @pytest.mark.parametrize("original", [None, "1", 3, True, [1]])
     def test_unknown_original_version_gives_a_general_hint(self, signing_x402, requests_mock, original):
