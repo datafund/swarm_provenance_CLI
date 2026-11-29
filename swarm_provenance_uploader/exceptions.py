@@ -104,7 +104,10 @@ class X402VersionUnsupportedError(PaymentRequiredError):
 
     Nothing was signed. Auto-pay or a higher --max-pay cannot help; the free
     tier (when the gateway has one) or a client that pays x402 v2 can.
+    `summary` is the message without that advice, or None.
     """
+
+    summary = None
 
 
 class InsufficientBalanceError(X402Error):

@@ -780,16 +780,18 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     Raises:
         typer.Exit: Always, with code 1.
     """
-    # With x402 off the library's text already starts with "Payment required"
-    if _x402_config["enabled"]:
-        message = f"Payment not made: {e}"
-    else:
-        message = str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"
+    def prefixed(text):
+        # One prefix: the library's text may already start with "Payment required"
+        if text.startswith("Payment required"):
+            return text
+        return f"Payment not made: {text}" if _x402_config["enabled"] else f"Payment required: {text}"
+
     # The gateway's code and reset time stay (#139); --free only where it can help
     extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
-    _json_error("x402_version_unsupported", message,
+    _json_error("x402_version_unsupported", prefixed(str(e)),
                 x402_enabled=bool(_x402_config["enabled"]), **extra)
-    typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    # The text gives the advice once, below, so the library's own is left out
+    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
     helps = e.free_tier_helps and not _backend_config.get("free_tier")
     free = "--free for the free tier, or " if helps else ""
     wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""

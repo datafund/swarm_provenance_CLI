@@ -213,11 +213,16 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
            if error.free_tier_helps else "a version of the client that pays with x402 v2")
     if resets_at:
         way += f", or wait until the allowance resets at {resets_at}"
-    if refusal is None:
-        refusal = (f"Offered amounts: {amounts}. This gateway needs x402 v2 payments for this "
-                   "request, and this version of the client pays with x402 v1 only.")
-    head = f"{text.rstrip('.')}. " if refusal is None or code or (free_tier_used and message) else ""
-    error.args = (f"{head}{refusal} Use {way}.",)
+    x402_off = refusal is None
+    if x402_off:
+        refusal = f"Offered amounts: {amounts}."
+        why = "This gateway needs x402 v2 payments for this request, and this version of the client pays with x402 v1 only. "
+    else:
+        why = ""
+    head = f"{text.rstrip('.')}. " if x402_off or code or (free_tier_used and message) else ""
+    # summary: the message without the advice, for a caller that gives its own (the CLI)
+    error.summary = f"{head}{refusal}"
+    error.args = (f"{error.summary} {why}Use {way}.",)
     return error
 
 
