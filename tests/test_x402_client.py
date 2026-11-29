@@ -1537,6 +1537,16 @@ class TestPayableRequirements:
         assert "x402 v2" in str(exc_info.value)
         assert "Nothing was signed" in str(exc_info.value)
 
+    def test_v1_body_without_offers_is_not_paid(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        client = X402Client(skip_domain_validation=True)
+        body = {"x402Version": 1, "accepts": []}
+        parsed = client.parse_402_response(body, headers={"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+        with pytest.raises(X402VersionUnsupportedError):
+            client.payable_requirements(parsed, body)
+
     def test_create_payment_header_signs_v1_for_a_dual_402(self, mock_eth_deps):
         from swarm_provenance_uploader.core.x402_client import X402Client
 
