@@ -16,17 +16,20 @@ accident.
 
 ``pinned_gateway_env_fixture()`` makes the module-scoped autouse fixture that
 both live test modules use. While a module runs, it sets
-``PROVENANCE_GATEWAY_URL`` in ``os.environ`` to the selected URL, or to
-``REFUSED_GATEWAY_SENTINEL`` (an address nothing listens on) when production
-is refused, and restores the old value afterwards. So a ``GatewayClient()``
-built with the default URL, and a CLI subprocess that inherits the
-environment, use that value and never the production default.
+``PROVENANCE_GATEWAY_URL`` in ``os.environ``, ``config.GATEWAY_URL`` and the
+in-process CLI's ``_backend_config["gateway_url"]`` to the selected URL, or
+to ``REFUSED_GATEWAY_SENTINEL`` (an address nothing listens on) when
+production is refused, and restores the old values afterwards. So a
+``GatewayClient()`` built with the default URL, a CLI subprocess that
+inherits the environment, and a ``CliRunner`` call use that value and never
+the production default.
 
 This module is not a test file. Its functions are tested in
 tests/test_live_gateway.py, without network access.
 """
 
 import os
+import sys
 from contextlib import contextmanager
 from typing import Iterator, Mapping, Optional
 from urllib.parse import urlsplit
@@ -110,21 +113,46 @@ def gateway_env_value(environ: Optional[Mapping[str, str]] = None) -> str:
         return REFUSED_GATEWAY_SENTINEL
 
 
+_CLI_MODULE = "swarm_provenance_uploader.cli"
+
+
 @contextmanager
 def pinned_gateway_env() -> Iterator[str]:
-    """Set os.environ["PROVENANCE_GATEWAY_URL"] to gateway_env_value() and
-    restore the old value (or its absence) on exit."""
+    """Pin the gateway URL for code that does not get one passed in.
+
+    Sets os.environ["PROVENANCE_GATEWAY_URL"] (read by GatewayClient() and
+    by CLI subprocesses) and the values the in-process CLI read at import:
+    swarm_provenance_uploader.config.GATEWAY_URL and, when the CLI module is
+    loaded, cli._backend_config["gateway_url"]. All are restored on exit. A
+    CLI module first imported inside the pin read the pinned value, so on
+    exit it gets the config value restored.
+    """
+    from swarm_provenance_uploader import config
+
     name = "PROVENANCE_GATEWAY_URL"
     value = gateway_env_value(os.environ)
-    old = os.environ.get(name)
+    old_env = os.environ.get(name)
+    old_config = config.GATEWAY_URL
+    cli = sys.modules.get(_CLI_MODULE)
+    old_cli = cli._backend_config["gateway_url"] if cli is not None else None
+
     os.environ[name] = value
+    config.GATEWAY_URL = value
+    if cli is not None:
+        cli._backend_config["gateway_url"] = value
     try:
         yield value
     finally:
-        if old is None:
+        if old_env is None:
             os.environ.pop(name, None)
         else:
-            os.environ[name] = old
+            os.environ[name] = old_env
+        config.GATEWAY_URL = old_config
+        cli_now = sys.modules.get(_CLI_MODULE)
+        if cli_now is not None:
+            cli_now._backend_config["gateway_url"] = (
+                old_cli if cli_now is cli else old_config
+            )
 
 
 # The fixtures pinned_gateway_env_fixture() made, so a test can check that a
