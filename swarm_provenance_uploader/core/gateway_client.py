@@ -160,25 +160,34 @@ def _gateway_identifier(value) -> Optional[str]:
     return _sanitize_gateway_text(value) if isinstance(value, str) else None
 
 
-def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list]:
-    """(amounts, payment options) of a 402 shown while x402 is off (#248).
+def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tuple[list, list]:
+    """(amounts, payment options) of a 402 shown while x402 is off (#248, #249).
 
-    Read the way a payment reads them: the PAYMENT-REQUIRED header first, then
-    the body, so both 402 shapes show the same price. An x402 v1 body keeps its
-    own offers as the payment options. When neither can be parsed, the body's
-    raw offers are shown as before, with a v2 offer's `amount`.
+    The offer that would be paid with x402 on, by the same rule as
+    X402Client.payable_requirements() for `protocol`: with "auto" or "v2",
+    the PAYMENT-REQUIRED header when it is usable, else the body; with "v1",
+    the v1 body when there is one, with the body's raw offers as the payment
+    options. When neither can be parsed, the body's raw offers are shown,
+    with a v2 offer's `amount`.
     """
     from .x402_client import parse_payment_required
 
-    try:
-        requirements = parse_payment_required(body, headers)
-    except PaymentRequiredError:
-        requirements = None
+    def parsed(*args):
+        try:
+            return parse_payment_required(*args)
+        except PaymentRequiredError:
+            return None
+
+    requirements = parsed(body, headers)
+    if protocol == "v1" and requirements is not None and requirements.x402Version != 1:
+        v1 = parsed(body)
+        if v1 is not None and v1.x402Version == 1 and v1.accepts:
+            requirements = v1
     if requirements is not None and requirements.accepts:
         amounts = [option.maxAmountRequired for option in requirements.accepts]
-        if requirements.x402Version == 1 and accepts:
-            return amounts, accepts
-        return amounts, [option.model_dump(exclude_none=True) for option in requirements.accepts]
+        if requirements.x402Version == 1:
+            return amounts, accepts or [o.model_dump(exclude_none=True) for o in requirements.accepts]
+        return amounts, [o.model_dump(exclude_none=True) for o in requirements.accepts]
     amounts = [opt.get("maxAmountRequired", opt.get("amount", "?")) if isinstance(opt, dict) else "?"
                for opt in accepts]
     return amounts, accepts
@@ -399,8 +408,13 @@ class GatewayClient:
                 pass
             if not isinstance(accepts, list):
                 accepts = []
-            # The PAYMENT-REQUIRED header first, as when paying (#248)
-            amounts, accepts = _offered_amounts(raw_body, response.headers, accepts)
+            # The offer that would be paid, by the protocol setting (#248, #249).
+            # Both x402 versions can be paid, so --x402 is the way forward for
+            # a v2-only 402 too.
+            from .x402_client import parse_protocol
+            protocol = parse_protocol(self._x402_protocol if self._x402_protocol is not None
+                                      else os.getenv("X402_PROTOCOL")) or "auto"
+            amounts, accepts = _offered_amounts(raw_body, response.headers, accepts, protocol)
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the

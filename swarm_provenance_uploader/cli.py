@@ -782,6 +782,23 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     Raises:
         typer.Exit: Always, with code 1.
     """
+    if isinstance(e, exceptions.X402VersionUnsupportedError):
+        # The 402 does not offer the version the protocol setting requires
+        # (#248, #249): auto-pay or --max-pay cannot help, the setting can.
+        prefix = "Payment not made" if _x402_config["enabled"] else "Payment required"
+        offered = getattr(e, "offered_version", None)
+        _json_error("x402_version_unsupported", f"{prefix}: {e}",
+                    x402_enabled=bool(_x402_config["enabled"]),
+                    offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None))
+        typer.secho(f"\nERROR: {prefix}: {e}", fg=typer.colors.RED, err=True)
+        free = "" if _backend_config.get("free_tier") else ", or --free for the free tier"
+        if offered in (1, 2):
+            typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
+                       f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
+                       f"auto){free}.", err=True)
+        else:
+            typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}.", err=True)
+        raise typer.Exit(code=1)
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
                 f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]))
     if _x402_config["enabled"]:
@@ -947,7 +964,10 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
                 x402_protocol=_x402_protocol_or_exit(),
             )
     else:
-        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
+        # No payment: the protocol only picks the price shown for a 402 (#249)
+        from .core.x402_client import parse_protocol
+        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"],
+                             x402_protocol=parse_protocol(_x402_config.get("protocol")) or "auto")
 
 @app.command()
 def upload(

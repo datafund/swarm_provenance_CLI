@@ -16,7 +16,7 @@ A 402 can describe its payment options in two shapes: the x402 v1 JSON body, and
 | `v1` | pays x402 v1 | refused | pays x402 v1 |
 | `v2` | pays x402 v2 | pays x402 v2 | refused |
 
-A refused 402 stops the command before the payment prompt, and nothing is signed. An x402 v1 payment is sent in the `X-PAYMENT` header, an x402 v2 payment in `PAYMENT-SIGNATURE`. Both carry the same kind of signed USDC transfer authorization, with the same checks before signing. `x402 status` shows the setting and the versions the gateway accepts.
+A refused 402 stops the command before the payment prompt, and nothing is signed. The CLI then names the setting that pays it, for example `--x402-protocol v1 or auto` for a gateway that takes only x402 v1, and `--free` for the free tier; with `--json` the error code is `x402_version_unsupported`. With x402 off, the "Payment required" message shows the price of the offer that would be paid with the current setting, and suggests `--x402` or `--free`. An x402 v1 payment is sent in the `X-PAYMENT` header, an x402 v2 payment in `PAYMENT-SIGNATURE`. Both carry the same kind of signed USDC transfer authorization, with the same checks before signing. `x402 status` shows the setting and the versions the gateway accepts.
 
 If you repeat a failed command with `--idempotency-key` and the first run paid with the other version, the gateway does not return the stored result. The CLI then says which `--x402-protocol` value to use with the same key.
 

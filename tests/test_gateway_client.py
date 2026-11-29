@@ -4036,17 +4036,76 @@ def _parsing_x402_client():
 class TestPaymentRequiredV2:
     """Both 402 shapes show the same price (#248); with the protocol set to v1, only v1 is paid (#249)."""
 
-    def _disabled_error(self, requests_mock, shape):
+    def _disabled_error(self, requests_mock, shape, protocol=None):
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
         with pytest.raises(PaymentRequiredError) as exc:
-            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol=protocol).purchase_stamp()
         return exc.value
 
-    @pytest.mark.parametrize("shape", list(SHAPES))
+    @pytest.mark.parametrize("shape", ["v1 body", "dual"])
     def test_x402_disabled_shows_the_same_amount(self, requests_mock, shape):
         error = self._disabled_error(requests_mock, shape)
+        assert str(error) == ("Payment required (amounts: ['50000']). "
+                              "Enable x402 with --x402 flag or use --free for free tier")
+        assert len(error.payment_options) == 1
+
+    def test_x402_disabled_dual_keeps_the_raw_v1_offers(self, requests_mock):
+        """With the protocol set to v1, the payment options of a dual 402 are the body's own offers."""
+        error = self._disabled_error(requests_mock, "dual", protocol="v1")
+        assert error.payment_options == V1_402["accepts"]
+
+    def test_x402_disabled_dual_lists_the_v2_offer_with_auto(self, requests_mock):
+        """With auto, the header's offer would be paid, so it is the one listed (#249)."""
+        error = self._disabled_error(requests_mock, "dual")
+        [option] = error.payment_options
+        assert option["network"] == "eip155:84532"
+        assert option["maxAmountRequired"] == "50000"
+
+    @pytest.mark.parametrize("protocol, shown, prompted", [
+        ("v1", "50000", "$0.050000"),     # the v1 body is paid
+        ("auto", "70000", "$0.070000"),   # the header is paid (#249)
+        ("v2", "70000", "$0.070000"),
+    ])
+    def test_x402_disabled_dual_shows_the_amount_like_the_prompt(self, requests_mock, protocol,
+                                                                 shown, prompted):
+        """When header and body disagree, the message shows what would be paid, as the prompt does."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        header = _payment_required_header({**V2_PAYMENT_REQUIRED, "accepts": [
+            {**V2_PAYMENT_REQUIRED["accepts"][0], "amount": "70000"}]})
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=V1_402,
+                           headers={"PAYMENT-REQUIRED": header})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol=protocol).purchase_stamp()
+        assert f"amounts: ['{shown}']" in str(exc.value)
+        assert ({"50000", "70000"} - {shown}).pop() not in str(exc.value)
+
+        seen = []
+
+        def callback(amount_usd, description, option=None):
+            seen.append(amount_usd)
+            return False
+
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_payment_callback=callback)
+        client._x402_client = _parsing_x402_client()
+        client._x402_client.protocol = protocol
+        with pytest.raises(PaymentRequiredError, match="declined"):
+            client.purchase_stamp()
+        assert seen == [prompted]
+
+    def test_x402_disabled_protocol_falls_back_to_the_env(self, requests_mock, monkeypatch):
+        monkeypatch.setenv("X402_PROTOCOL", "v1")
+        error = self._disabled_error(requests_mock, "dual")
+        assert error.payment_options == V1_402["accepts"]
+
+    def test_x402_disabled_v2_only_says_enable_x402(self, requests_mock):
+        """With x402 off nothing is paid, and this client can pay v2: --x402 or --free (#249)."""
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        error = self._disabled_error(requests_mock, "v2 only")
+        assert not isinstance(error, X402VersionUnsupportedError)
         assert str(error) == ("Payment required (amounts: ['50000']). "
                               "Enable x402 with --x402 flag or use --free for free tier")
         assert len(error.payment_options) == 1
@@ -4144,6 +4203,8 @@ class TestPaymentRequiredV2:
 
         assert "x402 v2" in str(exc.value)
         assert "Nothing was signed" in str(exc.value)
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        assert isinstance(exc.value, X402VersionUnsupportedError)
         x402.sign_payment.assert_not_called()
         assert callback_calls == []
         assert len(requests_mock.request_history) == 1

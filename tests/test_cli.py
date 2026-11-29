@@ -11894,3 +11894,186 @@ class TestX402StatusProtocol:
         result, _ = self._status(monkeypatch, [1], "--gateway-url",
                                  "https://user:s3cret@test.gateway.io/?apikey=abc123")
         assert "s3cret" not in result.output and "abc123" not in result.output
+# --- x402 v2-only and dual 402s through the CLI (#248) ---
+
+_V2_GW = "https://test.gateway.io"
+_V1_OFFER = {
+    "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+    "resource": "/api/v1/stamps/", "description": "Stamp purchase",
+    "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
+    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+}
+
+
+def _v2_header(amount="50000"):
+    import base64
+
+    message = {
+        "x402Version": 2, "error": "Payment required",
+        "resource": {"url": "/api/v1/stamps/", "description": "Stamp purchase"},
+        "accepts": [{"scheme": "exact", "network": "eip155:84532", "amount": amount,
+                     "payTo": _V1_OFFER["payTo"], "maxTimeoutSeconds": 300,
+                     "asset": _V1_OFFER["asset"], "extra": {"name": "USDC", "version": "2"}}],
+    }
+    return base64.b64encode(json.dumps(message, separators=(",", ":")).encode()).decode()
+
+
+class TestX402VersionThroughTheCli:
+    """A refused 402 gets a hint that can help; x402 off shows the price that would be paid (#248, #249)."""
+
+    def _v2_only(self, requests_mock):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": _v2_header()})
+
+    def _parsing_x402_client(self, mocker, protocol="auto"):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_uploader.core.x402_client import USDC_CONTRACTS, X402Client
+
+        x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
+        x402.protocol = protocol  # what --x402-protocol gives a real client
+        x402.network = "base-sepolia"
+        x402._usdc_address = USDC_CONTRACTS["base-sepolia"]
+        x402.expected_pay_to = None
+        x402.sign_payment = mocker.MagicMock(side_effect=AssertionError("must not sign"))
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        return x402
+
+    def _upload(self, *args):
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            return runner_.invoke(app, [*args[:-1], "--gateway-url", _V2_GW, "upload-collection", ".",
+                                        *args[-1]])
+
+    def _v1_only(self, requests_mock):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]})
+
+    def test_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+        """With X402_PROTOCOL=v1, a v2-only 402 is refused; the hint names the setting (#249)."""
+        self._v2_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "accepts only x402 v2" in stderr
+        assert "--free" in stderr
+        assert "Use --x402-protocol v2 or auto" in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+        assert "--auto-pay" not in stderr and "--max-pay" not in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_v2_only_with_protocol_v1_json(self, requests_mock, mocker):
+        self._v2_only(requests_mock)
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert "x402 v2" in document["message"]
+        assert document["x402_enabled"] is True
+        assert (document["offered_x402_version"], document["x402_protocol"]) == (2, "v1")
+        assert "--auto-pay" not in result.stderr
+
+    def test_v1_only_with_protocol_v2_text(self, requests_mock, mocker):
+        """With X402_PROTOCOL=v2, a v1-only 402 is refused; the hint is v1 or auto (#249)."""
+        self._v1_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "accepts only x402 v1" in stderr
+        assert "Use --x402-protocol v1 or auto" in stderr
+        assert "--free" in stderr
+        assert "pays with x402 v2" not in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_v1_only_with_protocol_v2_json(self, requests_mock, mocker):
+        self._v1_only(requests_mock)
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert (document["offered_x402_version"], document["x402_protocol"]) == (1, "v2")
+
+    def test_hint_without_free_when_the_request_used_it(self, requests_mock, mocker):
+        self._v1_only(requests_mock)
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--free", "--x402-protocol", "v2", [])
+
+        stderr = " ".join(result.stderr.split())
+        assert "Use --x402-protocol v1 or auto" in stderr
+        assert "--free for the free tier" not in stderr
+
+    def test_v2_only_with_x402_on_auto_is_paid(self, requests_mock, mocker):
+        """The default protocol pays a v2-only 402 (#249): it reaches the signer."""
+        self._v2_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker)
+
+        self._upload("--x402", "--auto-pay", "--max-pay", "0.10", [])
+
+        x402.sign_payment.assert_called_once()
+        assert x402.sign_payment.call_args.args[0].x402_version == 2
+
+    def test_v2_only_with_x402_off_text(self, requests_mock):
+        """With x402 off nothing is paid: the hint is to enable x402 or use --free (#249)."""
+        self._v2_only(requests_mock)
+
+        result = self._upload([])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "--x402" in stderr and "--free" in stderr
+        assert "needs x402 v2" not in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+
+    def test_v2_only_with_x402_off_json(self, requests_mock):
+        self._v2_only(requests_mock)
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["x402_enabled"] is False
+        assert "amounts: ['50000']" in document["message"]
+        assert "Enable x402 with --x402" in document["message"]
+
+    def test_dual_with_x402_off_json_shows_the_header_amount(self, requests_mock):
+        """With the default protocol the header's offer would be paid: its price is shown (#249)."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]},
+                           headers={"PAYMENT-REQUIRED": _v2_header(amount="70000")})
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "amounts: ['70000']" in document["message"]
+
+    def test_dual_with_x402_off_and_protocol_v1_json_shows_the_body_amount(self, requests_mock):
+        """One payment_required document, priced from the v1 body that would be paid."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]},
+                           headers={"PAYMENT-REQUIRED": _v2_header(amount="70000")})
+
+        result = self._upload("--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "amounts: ['50000']" in document["message"]
+        assert "70000" not in result.stdout
