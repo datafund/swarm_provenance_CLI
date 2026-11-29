@@ -11922,6 +11922,59 @@ class TestX402VersionThroughTheCli:
         assert result.exit_code == 1
         self._assert_v2_advice(result.stderr, free_helps=False)
 
+    # Each piece of advice once in text mode, one prefix (#248, review round 4)
+    V2_TEXT_CASES = {
+        "off plain": ([], None, None, True),
+        "on plain": (["--x402"], None, None, True),
+        "off coded": ([], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "on coded": (["--x402"], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "off free": (["--free"], None, "Free tier is not available.", False),
+        "on free": (["--x402", "--free"], None, "Free tier is not available.", False),
+    }
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_text_gives_each_advice_once(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self.V2_TEXT_CASES[case]
+        if code or message:
+            self._coded_stub(requests_mock, code=code, message=message)
+        else:
+            self._v2_only(requests_mock)
+        if "--x402" in flags:
+            self._parsing_x402_client(mocker)
+
+        result = self._upload(*flags, [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("pays with x402 v2") == 1
+        assert stderr.count("needs x402 v2") == 1
+        assert stderr.count("--free for the free tier") == (1 if free_helps else 0)
+        assert stderr.count("wait until the allowance resets") == (1 if code else 0)
+        assert stderr.count("Payment required") <= 1
+        assert "Payment not made: Payment required" not in stderr
+        if code:
+            assert stderr.count(code) == 1
+            assert stderr.count(message) == 1
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_json_message_keeps_the_advice(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self.V2_TEXT_CASES[case]
+        if code or message:
+            self._coded_stub(requests_mock, code=code, message=message)
+        else:
+            self._v2_only(requests_mock)
+        if "--x402" in flags:
+            self._parsing_x402_client(mocker)
+
+        result = self._upload(*flags, ["--json"])
+
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["message"].count("a version of the client that pays with x402 v2") == 1
+        assert ("--free for the free tier" in document["message"]) is free_helps
+        assert not document["message"].startswith("Payment not made: Payment required")
+        assert not document["message"].startswith("Payment required: Payment required")
+
     def test_dual_with_x402_off_json_shows_the_body_amount(self, requests_mock):
         """One payment_required document, priced from the v1 body that would be paid."""
         requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,

@@ -4081,6 +4081,11 @@ class TestPaymentRequiredV2:
             client.purchase_stamp()
         assert seen == ["$0.050000"]
 
+    def test_x402_disabled_plain_v2_only_starts_with_payment_required(self, requests_mock):
+        error = self._disabled_error(requests_mock, "v2 only")
+        assert str(error).startswith("Payment required. Offered amounts: ['50000']. ")
+        assert str(error).count("pays with x402 v2") == 1
+
     def test_x402_disabled_v2_only_says_the_gateway_needs_v2(self, requests_mock):
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
 
