@@ -448,3 +448,136 @@ class TestPinnedGatewayEnv:
         assert examples_tests._pinned_gateway_env in fixtures
         module, _ = TestIntegrationModuleUsesSelection()._import(monkeypatch, {})
         assert module._pinned_gateway_env in fixtures
+
+
+def _production_default_problems(source):
+    """Uses of a production default URL, and subprocess environments built
+    from scratch (env={...} or env=dict(...)), in a live test module."""
+    import ast
+
+    problems = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute) and node.attr in ("DEFAULT_URL", "GATEWAY_DEFAULT_URL"):
+            problems.append(f"line {node.lineno}: uses {node.attr}")
+        elif isinstance(node, ast.Name) and node.id == "GATEWAY_DEFAULT_URL":
+            problems.append(f"line {node.lineno}: uses GATEWAY_DEFAULT_URL")
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in ("DEFAULT_URL", "GATEWAY_DEFAULT_URL"):
+                    problems.append(f"line {node.lineno}: imports {alias.name}")
+        elif isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg != "env":
+                    continue
+                value = kw.value
+                if isinstance(value, (ast.Dict, ast.DictComp)) or (
+                    isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                    and value.func.id == "dict"
+                ):
+                    problems.append(f"line {node.lineno}: builds a subprocess env from scratch")
+    return problems
+
+
+class TestProductionDefaultGuard:
+    """The live test modules never name a production default, and never
+    build a subprocess environment from scratch (#258)."""
+
+    @pytest.mark.parametrize("name", ["test_integration.py", "test_examples.py"])
+    def test_live_modules_are_clean(self, name):
+        source = (Path(__file__).parent / name).read_text()
+        assert _production_default_problems(source) == []
+
+    @pytest.mark.parametrize("snippet, problem", [
+        ("url = GatewayClient.DEFAULT_URL\n", "uses DEFAULT_URL"),
+        ("url = config.GATEWAY_DEFAULT_URL\n", "uses GATEWAY_DEFAULT_URL"),
+        ("url = GATEWAY_DEFAULT_URL\n", "uses GATEWAY_DEFAULT_URL"),
+        ("from swarm_provenance_uploader.config import GATEWAY_DEFAULT_URL\n",
+         "imports GATEWAY_DEFAULT_URL"),
+        ("subprocess.run(cmd, env={'PATH': '/usr/bin'})\n", "builds a subprocess env from scratch"),
+        ("subprocess.run(cmd, env=dict(PATH='/usr/bin'))\n", "builds a subprocess env from scratch"),
+        ("subprocess.run(cmd, env={k: v for k, v in pairs})\n", "builds a subprocess env from scratch"),
+    ])
+    def test_guard_finds(self, snippet, problem):
+        problems = _production_default_problems(snippet)
+        assert len(problems) == 1 and problem in problems[0], problems
+
+    @pytest.mark.parametrize("snippet", [
+        "subprocess.run(cmd, env=_live_demo_env(cli))\n",
+        "subprocess.run(cmd, env=env)\n",
+        "subprocess.run(cmd, env=None)\n",
+    ])
+    def test_guard_allows(self, snippet):
+        assert _production_default_problems(snippet) == []
+
+
+class TestPinnedInProcessCli:
+    """pinned_gateway_env() also pins the settings the CLI read at import:
+    config.GATEWAY_URL and cli._backend_config['gateway_url'] (#258)."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        for name in GATEWAY_VARS:
+            monkeypatch.delenv(name, raising=False)
+
+    def _wallet_hosts(self):
+        from typer.testing import CliRunner
+        from swarm_provenance_uploader.cli import app
+
+        with requests_mock_lib.Mocker() as mocker:
+            _refuse_unregistered(mocker)
+            CliRunner().invoke(app, ["wallet"])
+            return set(_hosts(mocker))
+
+    def test_cli_wallet_requests_only_the_pinned_host(self):
+        from swarm_provenance_uploader import cli, config
+
+        with live_gateway.pinned_gateway_env():
+            assert config.GATEWAY_URL == STAGING
+            assert cli._backend_config["gateway_url"] == STAGING
+            hosts = self._wallet_hosts()
+        assert hosts == {"provenance-gateway.dev.datafund.io"}
+
+    def test_cli_wallet_uses_the_sentinel_when_refused(self, monkeypatch):
+        monkeypatch.setenv("PROVENANCE_GATEWAY_URL", PRODUCTION)
+        with live_gateway.pinned_gateway_env():
+            hosts = self._wallet_hosts()
+        assert hosts == {"127.0.0.1"}
+        assert PRODUCTION_HOST not in hosts
+
+    def test_restores_config_and_backend_config(self, monkeypatch):
+        from swarm_provenance_uploader import cli, config
+
+        monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
+        monkeypatch.setitem(cli._backend_config, "gateway_url", "https://cli-before.example")
+        with live_gateway.pinned_gateway_env():
+            pass
+        assert config.GATEWAY_URL == "https://before.example"
+        assert cli._backend_config["gateway_url"] == "https://cli-before.example"
+
+    def test_restores_after_an_error(self, monkeypatch):
+        from swarm_provenance_uploader import cli, config
+
+        monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
+        monkeypatch.setitem(cli._backend_config, "gateway_url", "https://cli-before.example")
+        with pytest.raises(RuntimeError):
+            with live_gateway.pinned_gateway_env():
+                raise RuntimeError("boom")
+        assert config.GATEWAY_URL == "https://before.example"
+        assert cli._backend_config["gateway_url"] == "https://cli-before.example"
+
+    def test_cli_imported_inside_the_pin_gets_the_old_value_after(self, monkeypatch):
+        import sys
+        from swarm_provenance_uploader import config
+
+        cli_module = sys.modules.pop("swarm_provenance_uploader.cli", None)
+        try:
+            monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
+            with live_gateway.pinned_gateway_env():
+                import swarm_provenance_uploader.cli as fresh_cli
+                assert fresh_cli._backend_config["gateway_url"] == STAGING
+            assert fresh_cli._backend_config["gateway_url"] == "https://before.example"
+        finally:
+            if cli_module is not None:
+                sys.modules["swarm_provenance_uploader.cli"] = cli_module
+                import swarm_provenance_uploader
+                swarm_provenance_uploader.cli = cli_module
