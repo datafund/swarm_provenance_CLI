@@ -2110,6 +2110,36 @@ def stamps_info(
         raise typer.Exit(code=1)
 
 
+def _extend_ownership_hint(gateway_message: Optional[str]) -> None:
+    """What to do about a 403 STAMP_OWNERSHIP_DENIED to stamps extend, on stderr (#254).
+
+    The reason is one of swarm_connect's check_access refusals, checked
+    before any payment: only "stamp owned by ..." can be solved by a paid
+    rerun from the owning wallet; a pool stamp or one registered to no
+    owner is refused the same way when paid. Other text gets no hint.
+    """
+    reason = (gateway_message or "").lower()
+    if "gateway pool" in reason:
+        typer.echo("This stamp is in the gateway's pool and belongs to no one yet, so it cannot be "
+                   "extended directly. Take a stamp from the pool with upload --usePool: it is then "
+                   "handed to you.", err=True)
+    elif "not registered" in reason:
+        typer.echo("No wallet owns this stamp on this gateway, for example because it expired or was "
+                   "bought through another gateway, so this gateway cannot extend it.", err=True)
+    elif "stamp owned by" in reason and _backend_config["free_tier"]:
+        # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
+        typer.echo("A stamp you bought can be extended only with a paid request from the same "
+                   "wallet.", err=True)
+        if _x402_config["enabled"]:
+            # With --x402 already on, dropping --free is all it takes
+            typer.echo("Run it again without --free.", err=True)
+        else:
+            # Without --free alone, the gateway's 402 would point back to --free.
+            # --x402 only with the real-money warning; no offer to read here.
+            typer.echo("Run it again with --x402 instead of --free.", err=True)
+            typer.echo(paying_instead_warning(False), err=True)
+
+
 @stamps_app.command("extend")
 def stamps_extend(
     stamp_id: Annotated[str, typer.Argument(help="Stamp batch ID to extend.")],
@@ -2189,19 +2219,8 @@ def stamps_extend(
         # stamp <id>:"; print its cause so the prefix appears once.
         detail = cause if isinstance(e, ConnectionError) and cause is not None else e
         typer.secho(f"ERROR: Failed to extend stamp: {detail}", fg=typer.colors.RED, err=True)
-        if (isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED"
-                and _backend_config["free_tier"]):
-            # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
-            typer.echo("A stamp you bought can be extended only with a paid request from the same "
-                       "wallet.", err=True)
-            if _x402_config["enabled"]:
-                # With --x402 already on, dropping --free is all it takes (#254)
-                typer.echo("Run it again without --free.", err=True)
-            else:
-                # Without --free alone, the gateway's 402 would point back to --free.
-                # --x402 only with the real-money warning; no offer to read here (#254).
-                typer.echo("Run it again with --x402 instead of --free.", err=True)
-                typer.echo(paying_instead_warning(False), err=True)
+        if isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED":
+            _extend_ownership_hint(cause.gateway_message)
         raise typer.Exit(code=1)
 
 
