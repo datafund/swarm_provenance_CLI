@@ -15,6 +15,7 @@ import re
 import secrets
 import time
 from typing import Optional, Tuple
+from urllib.parse import urlparse
 
 from .._requirements import INSTALL_SIGNING_DEPS
 from ..exceptions import (
@@ -174,23 +175,52 @@ CAIP2_NETWORKS = {f"eip155:{chain_id}": name for name, chain_id in CHAIN_IDS.ite
 # The staging gateway takes test USDC on Base Sepolia; the default (production)
 # gateway takes real USDC on Base mainnet (#250).
 STAGING_GATEWAY_URL = "https://provenance-gateway.dev.datafund.io"
+PRODUCTION_GATEWAY_URL = "https://provenance-gateway.datafund.io"
+
+
+def _gateway_host(url: str) -> Optional[str]:
+    try:
+        return urlparse(url).hostname
+    except ValueError:
+        return None
+
+
+def gateway_default_network(gateway_url: Optional[str]) -> str:
+    """
+    The x402 network to use with a gateway when none is set (#257).
+
+    The production gateway (PRODUCTION_GATEWAY_URL) charges on "base"; the
+    staging gateway, and any other or unparsable URL, gets "base-sepolia"
+    (test USDC), so a custom gateway never pays real USDC by default. Only
+    the hostname is compared, ignoring case.
+    """
+    host = _gateway_host(gateway_url) if isinstance(gateway_url, str) and gateway_url else None
+    if host and host == _gateway_host(PRODUCTION_GATEWAY_URL):
+        return "base"
+    return "base-sepolia"
 
 
 def _network_mismatch_hint(configured: str, available: list) -> str:
-    """How to fix a network mismatch between the CLI and the gateway, or "" (#250)."""
+    """How to fix a network mismatch between the CLI and the gateway (#250, #257)."""
     configured = normalize_network(configured)
     available = {normalize_network(network) for network in available}
     if configured == "base-sepolia" and "base" in available:
         # --max-pay limits auto-pay only; without auto-pay the prompt is the check.
-        return ("This gateway charges real USDC on Base mainnet. To pay there, set "
-                "X402_NETWORK=base (or the global option --x402-network base before the command) and check the amount in the payment "
-                "prompt before you confirm; with auto-pay (--auto-pay or X402_AUTO_PAY=true), keep --max-pay "
-                "small (for example 0.05). "
+        return ("This gateway charges real USDC on Base mainnet. To pay there, run the command "
+                "again with --x402-network base: swarm-prov-upload --x402-network base <command>. "
+                "Or set X402_NETWORK=base (or the global option --x402-network base before the command). "
+                "Then check the amount in the payment prompt before you confirm; with auto-pay "
+                "(--auto-pay or X402_AUTO_PAY=true), keep --max-pay small (for example 0.05): "
+                "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD. "
                 f"To test with test USDC on Base Sepolia, use --gateway-url {STAGING_GATEWAY_URL}, "
                 "or --free for the rate-limited free tier.")
     if configured == "base" and "base-sepolia" in available:
-        return ("This gateway takes test USDC on Base Sepolia. Set X402_NETWORK=base-sepolia "
-                "(or the global option --x402-network base-sepolia before the command) to pay it.")
+        return ("This gateway takes test USDC on Base Sepolia. To pay it, run the command again "
+                "with --x402-network base-sepolia: swarm-prov-upload --x402-network base-sepolia <command>. "
+                "Or set X402_NETWORK=base-sepolia "
+                "(or the global option --x402-network base-sepolia before the command).")
+    if not available & {"base", "base-sepolia"}:
+        return "This client pays only on base-sepolia or base."
     return ""
 
 
