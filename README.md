@@ -118,7 +118,7 @@ swarm-prov-upload upload --file data.txt --stamp-id <your_stamp_id> --owner-proo
 swarm-prov-upload upload-collection ./mydir --stamp-id <your_stamp_id> --owner-proof
 ```
 
-- The CLI signs an owner proof with the x402 key: the key in `X402_PRIVATE_KEY`, in the variable named by `X402_PRIVATE_KEY_ENV`, or in the legacy `SWARM_X402_PRIVATE_KEY`, the same lookup as for payments. `--x402` is not needed. Without a key, the command stops before it sends anything.
+- The CLI signs an owner proof with the x402 key: the key in `X402_PRIVATE_KEY`, in the variable named by `X402_PRIVATE_KEY_ENV`, or in the legacy `SWARM_X402_PRIVATE_KEY`, the same lookup as for payments. `--x402` is not needed. The CLI reads and checks the key before its first request to the gateway (the stamp check): with no key, or a key that is not valid, the command exits with an error and sends nothing. It signs the proof later, just before the upload.
 - The upload goes on the free tier (`X-Payment-Mode: free`, with the free tier's rate limit) and is never paid, also with `--x402`. If the gateway asks for a payment anyway, nothing is signed or paid.
 - The proof is valid for 5 minutes from the gateway's clock and covers one upload. The CLI signs a new one for each command, just before the upload.
 - The proof lets whoever holds it make one upload to your stamp, so the CLI sends it only to the configured gateway: never over plain `http` (except to `localhost`), and not along a redirect. It never prints the signature.
@@ -132,6 +132,8 @@ Check this computer's clock: the gateway accepts an owner proof only within 5 mi
 ERROR: Upload refused: HTTP 403 STAMP_OWNERSHIP_DENIED: Access denied: stamp owned by 0x12345678..., not accessible to wallet 0xabcdef01...
 The x402 wallet 0x... does not own this stamp. A stamp belongs to the wallet that paid for it: set the x402 key of that wallet.
 ```
+
+If the gateway answers `OWNER_PROOF_INVALID` for any other reason (for example "signature is not valid"), it could not read the proof: something on the way, such as a proxy, may have changed or dropped the `X-Owner-*` headers. Run the command again to sign a new proof. A proof signed with the wrong key is still valid; the gateway answers it with `STAMP_OWNERSHIP_DENIED`.
 
 An upload without `--owner-proof` that gets `STAMP_OWNERSHIP_DENIED` on the free tier suggests `--owner-proof`. With `upload-collection --json`, both errors are `{"error": "upload_failed", "step": "upload", "code": "OWNER_PROOF_INVALID", "status": 401, "message": ..., "hint": ...}` (or `STAMP_OWNERSHIP_DENIED` and 403).
 
