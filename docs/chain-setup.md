@@ -104,7 +104,7 @@ Alternative faucets:
 - https://faucet.quicknode.com/base/sepolia
 - https://portal.cdp.coinbase.com/onchain-tools/faucet (Coinbase Developer Platform)
 
-The Base documentation keeps a list of Base Sepolia faucets: https://docs.base.org/base-chain/tools/network-faucets
+The Base documentation keeps a list of Base Sepolia faucets: https://docs.base.org/get-started/get-funds
 
 **Typical costs:** An anchor transaction uses ~95,000 gas. At current Base gas prices, this costs fractions of a cent.
 

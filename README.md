@@ -31,8 +31,10 @@ swarm-prov-upload --version
 swarm-prov-upload health
 
 # The default gateway charges for stamps and uploads (real USDC on Base mainnet).
-# These examples use the free tier (--free, rate-limited). Or set FREE_TIER=true,
-# or pay with test USDC on the staging gateway (see "x402 payment mode" below).
+# These examples use the free tier (--free, rate-limited) or FREE_TIER=true; leave
+# X402_AUTO_PAY unset, because with x402 enabled the CLI pays a payment request the
+# gateway sends instead. Or pay with test USDC on the staging gateway (see
+# "x402 payment mode" below).
 
 # Upload data (purchases stamp with 25 hour validity)
 swarm-prov-upload --free upload --file /path/to/data.txt
@@ -88,7 +90,7 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ### Gateway backend (default)
 No local Bee node required. Uses the Datafund provenance gateway.
 
-The default gateway charges for stamps and uploads in real USDC on Base mainnet. The examples below use the free tier (`--free`); you can also set `FREE_TIER=true`, pay with `--x402` (see [x402 payment mode](#x402-payment-mode-optional)), or test with test USDC on the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io --x402`).
+The default gateway charges for stamps and uploads in real USDC on Base mainnet. The examples below use the free tier (`--free`); you can also set `FREE_TIER=true`. Leave `X402_AUTO_PAY` unset: with x402 enabled, a payment request that the gateway sends instead of serving the free tier is paid like any other, without a prompt when auto-pay is on. You can also pay with `--x402` (see [x402 payment mode](#x402-payment-mode-optional)), or test with test USDC on the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io --x402`).
 
 ```bash
 # Uses gateway by default

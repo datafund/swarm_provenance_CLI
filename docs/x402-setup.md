@@ -61,7 +61,7 @@ x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to en
 **Key points:**
 - The diagram shows an answer from the staging gateway (`base-sepolia`). The default gateway offers `base`.
 - Step 3 is done locally - no gas is required for signing
-- USDC uses 6 decimals, so "50000" = $0.05. The amounts in this guide are examples, not prices: the gateway sets the price, and it depends on the operation, the stamp size and duration, and the current chain price. To see the current prices without paying, ask the gateway with `GET /api/v1/pricing`, for example `curl https://provenance-gateway.datafund.io/api/v1/pricing`. In each quote, `amount` is the price in USDC smallest units.
+- USDC uses 6 decimals, so "50000" = $0.05. The amounts in this guide are examples, not prices: the gateway sets the price, and it depends on the operation, the stamp size and duration, the upload size (and its redundancy level), and the current chain price. To see the current prices without paying, ask the gateway with `GET /api/v1/pricing`, for example `curl https://provenance-gateway.datafund.io/api/v1/pricing`. In each quote, `amount` is the price in USDC smallest units.
 - The signature authorizes a one-time USDC transfer
 - If you decline payment, the request fails with PaymentRequiredError
 

@@ -13,10 +13,15 @@ Real-world usage examples for the Swarm Provenance CLI toolkit.
 2. **Gateway access** (default):
    The CLI uses the public provenance gateway by default. No local Bee node required.
    That gateway charges for stamps and uploads in real USDC on Base mainnet. To run
-   the examples without paying, use the free tier (rate-limited):
+   the examples without paying, use the free tier (rate-limited) and leave
+   `X402_AUTO_PAY` unset:
    ```bash
    export FREE_TIER=true
    ```
+   The free tier alone does not prevent a payment: when the gateway answers a
+   free-tier request with a payment request (for example when its free tier is
+   off), the CLI pays it like any other if x402 is enabled. With auto-pay on,
+   that happens without a prompt.
    Or use the staging gateway, which takes test USDC on Base Sepolia (with
    `X402_ENABLED=true`, see [docs/x402-setup.md](../docs/x402-setup.md)):
    ```bash
@@ -103,7 +108,7 @@ chmod +x demo.sh
 ./demo.sh
 ```
 
-Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment. Use the free tier or the staging gateway (see [Prerequisites](#prerequisites)).
+Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment. `FREE_TIER=true` does not prevent this. Use the free tier and leave `X402_AUTO_PAY` unset, or use the staging gateway (see [Prerequisites](#prerequisites)).
 
 ### Python demos
 
