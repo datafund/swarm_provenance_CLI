@@ -2,7 +2,10 @@
 
 These tests require actual running services:
 - Local Bee node at http://localhost:1633
-- Gateway at https://provenance-gateway.datafund.io
+- A gateway: INTEGRATION_GATEWAY_URL, else PROVENANCE_GATEWAY_URL, else the
+  staging gateway https://provenance-gateway.dev.datafund.io. A production
+  gateway URL is refused (the gateway tests skip) unless
+  ALLOW_PRODUCTION_TESTS=1 is set. See tests/live_gateway.py (#258).
 
 For x402 tests:
 - Base Sepolia wallet with USDC
@@ -33,6 +36,8 @@ import requests
 from swarm_provenance_uploader.core.gateway_client import GatewayClient
 from swarm_provenance_uploader.core import swarm_client
 
+from tests import live_gateway
+
 
 # =============================================================================
 # FIXTURES
@@ -44,15 +49,26 @@ def local_bee_url():
     return "http://localhost:1633"
 
 
+# The gateway these tests use, chosen once (#258): INTEGRATION_GATEWAY_URL,
+# else PROVENANCE_GATEWAY_URL (the variable CI sets), else staging.
+# INTEGRATION_GATEWAY_URL comes first because PROVENANCE_GATEWAY_URL is also
+# the app's setting and is often set for local development. A production URL
+# without ALLOW_PRODUCTION_TESTS=1 is refused: GATEWAY_URL is None, nothing
+# is sent to it, and every gateway test skips with GATEWAY_REFUSAL as the reason.
+try:
+    GATEWAY_URL = live_gateway.select_test_gateway_url()
+    GATEWAY_REFUSAL = None
+except live_gateway.ProductionGatewayRefused as exc:
+    GATEWAY_URL = None
+    GATEWAY_REFUSAL = str(exc)
+
+
 @pytest.fixture
 def gateway_url():
-    """Gateway URL for integration tests.
-
-    Uses INTEGRATION_GATEWAY_URL if set, otherwise defaults to production.
-    This is intentionally separate from PROVENANCE_GATEWAY_URL (used by the
-    app and often overridden in .env.local for local development).
-    """
-    return os.getenv("INTEGRATION_GATEWAY_URL", "https://provenance-gateway.datafund.io")
+    """Gateway URL for integration tests (see tests/live_gateway.py)."""
+    if GATEWAY_REFUSAL is not None:
+        pytest.skip(GATEWAY_REFUSAL)
+    return GATEWAY_URL
 
 
 @pytest.fixture
@@ -75,12 +91,10 @@ def is_local_bee_available():
 
 
 def is_gateway_available():
-    """Check if gateway is reachable."""
-    try:
-        resp = requests.get("https://provenance-gateway.datafund.io/", timeout=5)
-        return resp.status_code == 200
-    except requests.RequestException:
+    """Check if the selected gateway is reachable (a refused one is not contacted)."""
+    if GATEWAY_URL is None:
         return False
+    return live_gateway.is_gateway_available(GATEWAY_URL)
 
 
 skip_if_no_local_bee = pytest.mark.skipif(
@@ -89,8 +103,8 @@ skip_if_no_local_bee = pytest.mark.skipif(
 )
 
 skip_if_no_gateway = pytest.mark.skipif(
-    not is_gateway_available(),
-    reason="Gateway not available at provenance-gateway.datafund.io"
+    GATEWAY_REFUSAL is not None or not is_gateway_available(),
+    reason=GATEWAY_REFUSAL or f"Gateway not available at {GATEWAY_URL}"
 )
 
 

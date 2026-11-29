@@ -15,7 +15,10 @@ Unit tests verify:
 
 Integration tests (marked @pytest.mark.integration and gateway) run actual
 demos against a live gateway. They upload real data, so they run only with
-RUN_LIVE_TESTS=1 (and are skipped when the gateway is unavailable).
+RUN_LIVE_TESTS=1 (and are skipped when the gateway is unavailable). They use
+the gateway that tests/live_gateway.py selects: INTEGRATION_GATEWAY_URL, else
+PROVENANCE_GATEWAY_URL, else the staging gateway. A production gateway URL is
+refused (the demos skip) unless ALLOW_PRODUCTION_TESTS=1 is set (#258).
 """
 
 import csv
@@ -42,6 +45,8 @@ STAMP_DIR = EXAMPLES_DIR / "07-stamp-management"
 CICD_DIR = EXAMPLES_DIR / "08-ci-cd-integration"
 VERIFY_DIR = EXAMPLES_DIR / "09-verification"
 sys.path.insert(0, str(EXAMPLES_DIR))
+
+from tests import live_gateway  # noqa: E402
 
 from common.sample_generator import generate_text_file, generate_json_file, generate_csv_file
 from common.verify import compute_sha256, compare_hashes, parse_upload_output
@@ -1343,8 +1348,8 @@ class TestMarketMemoryPythonDemo:
 # GATEWAY INTEGRATION TESTS — run actual demos
 # =============================================================================
 
-def _can_upload_to_gateway():
-    """Check if we can actually upload via the gateway.
+def _can_upload_to_gateway(url):
+    """Check if we can actually upload via the gateway at ``url``.
 
     Verifies:
     1. Gateway is reachable
@@ -1353,8 +1358,7 @@ def _can_upload_to_gateway():
     """
     try:
         import requests
-        # `or`: an unset CI secret arrives as "" and must not mean "no gateway"
-        url = os.getenv("PROVENANCE_GATEWAY_URL") or "https://provenance-gateway.datafund.io"
+        url = url.rstrip("/")
         resp = requests.get(f"{url}/", timeout=5)
         if resp.status_code != 200:
             return False
@@ -1395,14 +1399,43 @@ def _venv_cli_path():
     return cli
 
 
-# Live demos upload real data to a gateway (production by default), so they
-# run only when asked for: RUN_LIVE_TESTS=1. Checked first, so collecting the
-# tests does not touch the network either (#132).
-_LIVE_TESTS = os.getenv("RUN_LIVE_TESTS") == "1"
+# Live demos upload real data to a gateway, so they run only when asked for:
+# RUN_LIVE_TESTS=1. Checked first, so collecting the tests does not touch the
+# network either (#132). The gateway is the one tests/live_gateway.py selects
+# (staging by default); a production URL without ALLOW_PRODUCTION_TESTS=1 is
+# refused and not contacted (#258).
+def _live_demo_skip_reason(environ=None):
+    """Why the live demos cannot run, or None when they can."""
+    env = os.environ if environ is None else environ
+    if env.get("RUN_LIVE_TESTS") != "1":
+        return "Live demos need RUN_LIVE_TESTS=1"
+    try:
+        url = live_gateway.select_test_gateway_url(env)
+    except live_gateway.ProductionGatewayRefused as exc:
+        return str(exc)
+    if not _can_upload_to_gateway(url):
+        return (
+            f"Live demos need a reachable gateway at {url} with pooled stamps, "
+            "and a CLI with --usePool"
+        )
+    return None
+
+
+def _live_demo_env(cli_path, environ=None):
+    """Environment for a live demo: the venv CLI first on PATH, and the
+    selected gateway in PROVENANCE_GATEWAY_URL, so the CLI the demo runs
+    uses that gateway and not the CLI's production default (#258)."""
+    env = dict(os.environ if environ is None else environ)
+    env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+    env["PROVENANCE_GATEWAY_URL"] = live_gateway.select_test_gateway_url(env)
+    return env
+
+
+_LIVE_DEMO_SKIP_REASON = _live_demo_skip_reason()
 
 skip_if_no_gateway_upload = pytest.mark.skipif(
-    not (_LIVE_TESTS and _can_upload_to_gateway()),
-    reason="Live demos need RUN_LIVE_TESTS=1, a reachable gateway and a CLI with --usePool"
+    _LIVE_DEMO_SKIP_REASON is not None,
+    reason=_LIVE_DEMO_SKIP_REASON or "",
 )
 
 
@@ -1423,9 +1456,7 @@ class TestDemoIntegration:
         """Run run_demo.py end-to-end against the live gateway."""
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        # Ensure the venv CLI is first on PATH
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(DEMO_DIR / "run_demo.py")],
@@ -1442,8 +1473,7 @@ class TestDemoIntegration:
     def test_shell_demo_e2e(self):
         """Run demo.sh end-to-end against the live gateway."""
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(DEMO_DIR / "demo.sh")],
@@ -1466,8 +1496,7 @@ class TestAuditTrailIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(AUDIT_DIR / "run_demo.py")],
@@ -1483,8 +1512,7 @@ class TestAuditTrailIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(AUDIT_DIR / "demo.sh")],
@@ -1507,8 +1535,7 @@ class TestScientificDataIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(SCIENCE_DIR / "run_demo.py")],
@@ -1524,8 +1551,7 @@ class TestScientificDataIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(SCIENCE_DIR / "demo.sh")],
@@ -1548,8 +1574,7 @@ class TestEncryptedDataIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(ENCRYPTED_DIR / "run_demo.py")],
@@ -1565,8 +1590,7 @@ class TestEncryptedDataIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(ENCRYPTED_DIR / "demo.sh")],
@@ -1589,8 +1613,7 @@ class TestMarketMemoryIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(MARKET_DIR / "run_demo.py")],
@@ -1606,8 +1629,7 @@ class TestMarketMemoryIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(MARKET_DIR / "demo.sh")],
@@ -2647,8 +2669,7 @@ class TestBatchProcessingIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(BATCH_DIR / "run_demo.py")],
@@ -2664,8 +2685,7 @@ class TestBatchProcessingIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(BATCH_DIR / "demo.sh")],
@@ -2688,8 +2708,7 @@ class TestStampManagementIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(STAMP_DIR / "run_demo.py")],
@@ -2705,8 +2724,7 @@ class TestStampManagementIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(STAMP_DIR / "demo.sh")],
@@ -2729,8 +2747,7 @@ class TestCiCdIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(CICD_DIR / "run_demo.py")],
@@ -2746,8 +2763,7 @@ class TestCiCdIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(CICD_DIR / "demo.sh")],
@@ -2770,8 +2786,7 @@ class TestVerificationIntegration:
     def test_python_demo_e2e(self):
         cli_path = _venv_cli_path()
         venv_python = _venv_python()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             [venv_python, str(VERIFY_DIR / "run_demo.py")],
@@ -2787,8 +2802,7 @@ class TestVerificationIntegration:
     @skip_if_no_gateway_upload
     def test_shell_demo_e2e(self):
         cli_path = _venv_cli_path()
-        env = os.environ.copy()
-        env["PATH"] = str(Path(cli_path).parent) + ":" + env.get("PATH", "")
+        env = _live_demo_env(cli_path)
 
         result = subprocess.run(
             ["bash", str(VERIFY_DIR / "demo.sh")],
