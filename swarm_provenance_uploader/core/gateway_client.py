@@ -207,8 +207,10 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
                                         gateway_message=message, resets_at=resets_at,
                                         free_tier_used=free_tier_used)
     text = "Payment required" + (f" ({code})" if code else "")
-    if (code or free_tier_used) and message:
-        text += f": {message}"
+    # The gateway's generic "Payment required" would only repeat the head
+    reason = message if message and message.strip().rstrip(".").lower() != "payment required" else None
+    if (code or free_tier_used) and reason:
+        text += f": {reason}"
     way = ("--free for the free tier, or a version of the client that pays with x402 v2"
            if error.free_tier_helps else "a version of the client that pays with x402 v2")
     if resets_at:
@@ -219,10 +221,12 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
         why = "This gateway needs x402 v2 payments for this request, and this version of the client pays with x402 v1 only. "
     else:
         why = ""
-    head = f"{text.rstrip('.')}. " if x402_off or code or (free_tier_used and message) else ""
-    # summary: the message without the advice, for a caller that gives its own (the CLI)
-    error.summary = f"{head}{refusal}"
-    error.args = (f"{error.summary} {why}Use {way}.",)
+    head = f"{text.rstrip('.')}. " if x402_off or code or (free_tier_used and reason) else ""
+    # summary: the message without the advice, for a caller that gives its own
+    # (the CLI, whose advice says that the gateway needs x402 v2). With x402 on
+    # that leaves only the fact that payable_requirements() signed nothing.
+    error.summary = f"{head}{refusal}" if x402_off else f"{head}Nothing was signed."
+    error.args = (f"{head}{refusal} {why}Use {way}.",)
     return error
 
 
