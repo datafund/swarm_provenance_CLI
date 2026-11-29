@@ -2017,3 +2017,58 @@ class TestDecodePaymentResponse:
         from swarm_provenance_uploader.core.x402_client import decode_payment_response
 
         assert decode_payment_response(value) is None
+
+
+class TestV2OfferKeysTheGatewayDrops:
+    """A v2 offer is read as the gateway's PaymentRequirementsV2 reads it (#249).
+
+    swarm_connect app/x402/models_v2.py drops unknown keys: an offer's own
+    resource, description, mimeType and maxAmountRequired mean nothing to
+    the gateway, so they must not change what is shown, signed or compared.
+    """
+
+    TOP = SAMPLE_V2_PAYMENT_REQUIRED["resource"]
+
+    def _body_copy(self, **offer_changes):
+        """The gateway's JSON copy of a v2 402 (no header): the path without the header's checks."""
+        obj = _with_offer(**offer_changes)
+        obj["accepts"][0] = {k: v for k, v in obj["accepts"][0].items() if v is not None}
+        return obj
+
+    @pytest.mark.parametrize("source", ["header", "body copy"])
+    def test_offer_level_resource_does_not_override_the_top_level(self, source):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        offer = dict(resource="/offer-own", description="offer-own text", mimeType="text/evil")
+        obj = self._body_copy(**offer)
+        requirements = (parse_payment_required(None, {"PAYMENT-REQUIRED": _encode_header(obj)})
+                        if source == "header" else parse_payment_required(obj))
+        option = requirements.accepts[0]
+        assert (option.resource, option.description, option.mimeType) == (
+            self.TOP["url"], self.TOP["description"], self.TOP["mimeType"])
+        assert option.v2_resource == self.TOP
+
+    def test_v2_offer_without_amount_is_not_read_from_max_amount_required(self):
+        """The gateway's price is `amount`; a v2 offer naming only maxAmountRequired has none."""
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        obj = self._body_copy(amount=None, maxAmountRequired="1")
+        with pytest.raises(PaymentRequiredError):
+            parse_payment_required(obj)
+
+    def test_v1_offer_keeps_its_own_fields(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        option = parse_payment_required(SAMPLE_402_RESPONSE).accepts[0]
+        assert (option.resource, option.maxAmountRequired) == ("/api/v1/stamps/", "50000")
+
+    def test_signed_payload_uses_only_gateway_fields(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        obj = self._body_copy(resource="/offer-own", description="offer-own text", mimeType="text/evil",
+                              maxAmountRequired="50000")
+        option = client.select_payment_option(client.parse_402_response(obj))
+        payment = _decode(client.sign_payment(option))
+        assert payment["accepted"] == SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0]
+        assert payment["resource"] == self.TOP
+        assert payment["payload"]["authorization"]["value"] == "50000"
