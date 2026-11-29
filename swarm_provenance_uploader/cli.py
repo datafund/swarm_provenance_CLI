@@ -2152,7 +2152,9 @@ def stamps_extend(
                 and _backend_config["free_tier"]):
             # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
             typer.echo("A stamp you bought can be extended only with a paid request from the same "
-                       "wallet: use --x402 instead of --free.", err=True)
+                       "wallet.", err=True)
+            # --x402 only with the real-money warning; no offer to read here (#254)
+            typer.echo(paying_instead_warning(False), err=True)
         raise typer.Exit(code=1)
 
 
