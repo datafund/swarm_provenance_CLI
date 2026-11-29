@@ -1541,8 +1541,13 @@ class GatewayClient:
         if verbose:
             print(f"DEBUG: Owner proof for {owner_proof.stamp_id}: timestamp {owner_proof.timestamp}, "
                   f"signer {owner_proof.signer} (signature not shown); free tier, not paid")
-        response = requests.request("POST", url, params=params, files=files, headers=headers,
-                                    timeout=self.PAID_REQUEST_TIMEOUT, allow_redirects=False)
+        with requests.Session() as session:
+            # Plain http is allowed only to this machine. Ignore HTTP_PROXY and
+            # the like there, so the proof is never sent in cleartext to a proxy.
+            # https keeps the environment (CA bundle; a proxy sees only a tunnel).
+            session.trust_env = urlparse(self.base_url).scheme != "http"
+            response = session.request("POST", url, params=params, files=files, headers=headers,
+                                       timeout=self.PAID_REQUEST_TIMEOUT, allow_redirects=False)
         response.x402_payment = None
         if 300 <= response.status_code < 400:
             raise requests.exceptions.HTTPError(

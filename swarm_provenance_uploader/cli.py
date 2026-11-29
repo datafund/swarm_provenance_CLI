@@ -1390,13 +1390,26 @@ def _report_owner_access_error(e: Exception, proof) -> None:
                     "the gateway (for example a proxy) may have changed or dropped the X-Owner-Timestamp "
                     "and X-Owner-Signature headers. Run the command again to sign a new owner proof.")
     elif cause.code == "STAMP_OWNERSHIP_DENIED":
+        # The reason is one of swarm_connect's check_access refusals
         headline = "Upload refused"
-        if proof is not None:
+        unpaid = _backend_config["free_tier"] or not _x402_config["enabled"]
+        if "gateway pool" in message:
+            hint = ("This stamp is in the gateway's pool and belongs to no one yet, so nobody can "
+                    "upload to it directly. Take a stamp from the pool with --usePool (instead of "
+                    "--stamp-id): it then belongs to you.")
+        elif "not registered" in message:
+            hint = ("No wallet owns this stamp on this gateway, for example because it expired or was "
+                    "bought through another gateway. Use a stamp this gateway lists for your wallet "
+                    "(swarm-prov-upload stamps list --wallet <address>), or buy a new one.")
+        elif "stamp owned by" in message and proof is not None:
             hint = (f"The x402 wallet {proof.signer} does not own this stamp. A stamp belongs to the "
                     "wallet that paid for it: set the x402 key of that wallet.")
-        elif _backend_config["free_tier"] or not _x402_config["enabled"]:
+        elif "stamp owned by" in message and unpaid:
             hint = ("If your x402 wallet bought this stamp, add --owner-proof to upload to it on the "
                     "free tier with a signed owner proof.")
+        elif proof is not None:
+            hint = (f"The gateway refused this stamp for the x402 wallet {proof.signer}; "
+                    "its message above gives the reason.")
         else:
             return
     else:
