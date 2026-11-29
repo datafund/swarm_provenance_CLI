@@ -181,12 +181,28 @@ class X402PaymentRequirements(BaseModel):
     def _v2_resource(cls, data):
         # A v2 offer has no resource of its own: it takes the top-level one.
         # A v1 offer keeps its own resource, description and mimeType.
-        if (isinstance(data, dict) and isinstance(data.get("resource"), dict)
-                and isinstance(data.get("accepts"), list)):
-            resource = data["resource"]
-            shared = {key: resource.get(name) for key, name in
-                      (("resource", "url"), ("description", "description"), ("mimeType", "mimeType"))
-                      if resource.get(name) is not None}
+        if not (isinstance(data, dict) and isinstance(data.get("accepts"), list)):
+            return data
+        resource = data.get("resource") if isinstance(data.get("resource"), dict) else {}
+        shared = {key: resource.get(name) for key, name in
+                  (("resource", "url"), ("description", "description"), ("mimeType", "mimeType"))
+                  if resource.get(name) is not None}
+        if data.get("x402Version") == 2:
+            # Read as the gateway's PaymentRequirementsV2 reads it (#249): it
+            # drops an offer's own resource, description and mimeType, so the
+            # top-level resource is used. The price is `amount` only: a
+            # maxAmountRequired never stands in for it, and one that differs
+            # is refused (X402PaymentOption).
+            accepts = []
+            for offer in data["accepts"]:
+                if isinstance(offer, dict):
+                    if "amount" not in offer:
+                        raise ValueError("an x402 v2 offer has no amount")
+                    offer = {**{k: v for k, v in offer.items()
+                                if k not in ("resource", "description", "mimeType")}, **shared}
+                accepts.append(offer)
+            return {**data, "accepts": accepts}
+        if shared:
             data = {**data, "accepts": [{**shared, **offer} if isinstance(offer, dict) else offer
                                         for offer in data["accepts"]]}
         return data
