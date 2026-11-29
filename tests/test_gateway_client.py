@@ -3513,7 +3513,10 @@ class TestDefaultMode402:
         assert "DAILY_STAMP_ALLOWANCE_EXHAUSTED" in text
         assert "The daily free allowance of 5 small stamps" in text
         assert "--x402" in text
-        assert "--free" not in text
+        # --free is named only for the direct purchase, not drawn from the allowance (#254)
+        assert "use --free for free tier" not in text
+        assert text.count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in text
         assert err.code == "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
         assert err.resets_at == "2026-10-23T00:00:00Z"
         assert err.gateway_message.startswith("The daily free allowance")
