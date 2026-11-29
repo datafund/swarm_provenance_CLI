@@ -8189,13 +8189,29 @@ class TestStampsExtendPaid:
         assert result.output.count("Failed to extend stamp") == 1
         assert "only with a paid request" in result.output
         assert "--x402" in result.output
-        # --x402 only with the real-money warning; no offer here, so the general wording (#254)
+        # Says to add --x402 (without --free alone, the gateway's 402 would point back to
+        # --free), and names it only with the real-money warning; no offer here (#254)
         assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
-                "Run it again without --free.\n"
+                "Run it again with --x402 instead of --free.\n"
                 "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") \
             in result.output
-        assert result.output.count("--x402") == 1
+        assert result.output.count("--x402") == 2
+        assert "Run it again without --free." not in result.output
         assert "use --x402 instead of --free" not in result.output
+
+    def test_ownership_denied_hint_leads_to_a_paid_rerun(self, mocker):
+        """Following the hint (--x402, no --free) builds a paying client without the free header (#254)."""
+        first, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--free"],
+                                   effect=self._denied())
+        assert "Run it again with --x402 instead of --free." in first.output
+        _backend_config["free_tier"] = False  # a new process: --free is not given again
+        rerun, client, constructor = self._extend(mocker, "--duration-hours", "48",
+                                                  global_args=["--x402"])
+        assert rerun.exit_code == 0, rerun.output
+        kwargs = constructor.call_args.kwargs
+        assert kwargs["x402_enabled"] is True
+        assert kwargs["free_tier"] is False
+        assert "SUCCESS: Stamp extended" in rerun.output
 
     def test_ownership_denied_with_x402_and_free_says_only_drop_free(self, mocker):
         """--x402 is already on: --free makes the request unpaid, so only dropping --free helps (#254)."""
