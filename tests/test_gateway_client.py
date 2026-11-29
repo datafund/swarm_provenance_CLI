@@ -3533,7 +3533,10 @@ class TestDefaultMode402:
             client.acquire_stamp_from_pool(size="small")
 
         assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in str(exc.value)
-        assert "--free" not in str(exc.value)
+        # --free is named only for the direct purchase, not drawn from the allowance (#254)
+        assert "use --free for free tier" not in str(exc.value)
+        assert str(exc.value).count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in str(exc.value)
 
     def test_gateway_text_is_sanitized(self, requests_mock):
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
