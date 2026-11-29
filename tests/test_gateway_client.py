@@ -3973,3 +3973,55 @@ class TestExtendStampExpiryTypes:
         client = GatewayClient(base_url=GW)
         assert client.extend_stamp(DUMMY_STAMP, duration_hours=48) == DUMMY_STAMP
         assert client.extend_stamp_details(DUMMY_STAMP, duration_hours=48).expires_at is None
+
+
+class TestFreeAllowanceRefusal402:
+    """#254: the exception text for a free-tier allowance 402 (also the --json message)."""
+
+    @staticmethod
+    def _body(network="base"):
+        message = ("This client has used its 3 free small stamps for today. It resets at "
+                   "2026-11-30T00:00:00Z. To continue now, pay with x402.")
+        detail = {"x402Version": 1, "error": message,
+                  "accepts": [{"scheme": "exact", "network": network, "maxAmountRequired": "50000"}],
+                  "code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+                  "allowance": 3, "resets_at": "2026-11-30T00:00:00Z", "message": message}
+        return {**detail, "detail": detail}
+
+    def test_text_names_reset_and_real_money(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+
+        text = str(exc.value)
+        assert "wait until the allowance resets at 2026-11-30T00:00:00Z" in text
+        assert "without --usePool" in text
+        assert "staging gateway" in text
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in text
+        assert "--free" not in text
+        assert exc.value.offers_mainnet is True
+        assert exc.value.free_tier_used is True
+
+    def test_caip2_mainnet_offer_counts_as_mainnet(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
+                           json=self._body(network="eip155:8453"))
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        assert exc.value.offers_mainnet is True
+
+    def test_testnet_offer_is_not_mainnet(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
+                           json=self._body(network="base-sepolia"))
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        assert exc.value.offers_mainnet is False
+        assert "on Base mainnet that is real money" in str(exc.value)

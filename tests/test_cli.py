@@ -11685,3 +11685,169 @@ class TestJsonChainPathsAfterMerge:
         assert document["error"] == "outcome_unknown"
         assert document["message"]
         assert "secret" not in result.stdout
+
+
+# --- #254: a free-tier request refused by the gateway's daily free allowance ---
+
+ALLOWANCE_GW = "https://test.gateway.io"
+ALLOWANCE_RESETS_AT = "2026-11-30T00:00:00Z"
+_ALLOWANCE_POOL_STATUS = {
+    "enabled": True, "reserve_config": {"17": 5}, "current_levels": {"17": 1},
+    "available_stamps": {"17": [DUMMY_STAMP]}, "total_stamps": 1,
+    "low_reserve_warning": False, "errors": []}
+
+
+def _allowance_402(network="base"):
+    """swarm_connect pool.py _refuse_allowance, paid bypass honoured: 402 with an x402 offer.
+
+    _spec_shaped_402 puts the body at the top level, keeps the #381 envelope's code and
+    message there, and keeps a copy under detail. No Retry-After is sent.
+    """
+    message = (f"This client has used its 3 free small stamps for today. It resets at "
+               f"{ALLOWANCE_RESETS_AT}. To continue now, pay with x402: send an X-PAYMENT header "
+               "with this same request and you get a pooled stamp immediately, without drawing "
+               "on the allowance.")
+    detail = {"x402Version": 1, "error": message,
+              "accepts": [{"scheme": "exact", "network": network, "maxAmountRequired": "50000"}],
+              "code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+              "allowance": 3, "resets_at": ALLOWANCE_RESETS_AT, "message": message,
+              "alternative": {"endpoint": "POST /api/v1/pool/acquire", "payment": "x402"}}
+    return {**detail, "detail": detail}
+
+
+def _allowance_429():
+    """The same refusal where paying would not bypass it (x402 off, or a testnet): 429."""
+    message = (f"This client has used its 3 free small stamps for today. It resets at "
+               f"{ALLOWANCE_RESETS_AT}. To continue now, buy a stamp directly with POST "
+               "/api/v1/stamps/ — that is not drawn from the pool, so this limit does not apply.")
+    detail = {"code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+              "allowance": 3, "resets_at": ALLOWANCE_RESETS_AT, "message": message,
+              "alternative": {"endpoint": "POST /api/v1/stamps/"}}
+    return {"detail": detail, "code": detail["code"], "message": message}
+
+
+class TestFreeAllowanceRefusal:
+    """#254: --free after the daily free allowance shows the gateway's reason, not --free or a bare --x402."""
+
+    @staticmethod
+    def _stub_pool(requests_mock, status_code, body):
+        requests_mock.get(f"{ALLOWANCE_GW}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/pool/acquire", status_code=status_code, json=body)
+
+    def test_free_upload_use_pool_402_shows_reason_and_reset(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in result.output
+        assert "This client has used its 3 free small stamps for today." in result.output
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.output
+        assert "without --usePool" in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
+        assert "Use --x402 to pay for this request" not in result.output
+        assert "--free" not in result.output
+
+    def test_free_upload_collection_use_pool_402_json_is_one_document(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "This client has used its 3 free small stamps for today." in document["message"]
+        assert "real USDC on Base mainnet" in document["message"]
+        assert "--free" not in document["message"]
+        assert document["code"] == "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED"
+        assert document["resets_at"] == ALLOWANCE_RESETS_AT
+        assert "without --usePool" in result.stderr
+        assert "--free" not in result.stderr
+
+    def test_free_purchase_402_without_allowance_code(self, requests_mock):
+        """Free tier off: no reset time and no --usePool advice, but staging and the warning."""
+        detail = {"x402Version": 1, "error": "Free tier is not available. Payment required.",
+                  "accepts": [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "50000"}]}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402, json={
+            **detail, "code": "HTTP_402", "message": detail["error"], "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--usePool" not in result.output
+        assert "resets at" not in result.output
+        assert "--free" not in result.output
+
+    def test_testnet_offer_still_warns_about_real_money(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "Paying with --x402 instead spends USDC; on Base mainnet that is real money." in result.output
+        assert "spends real USDC on Base mainnet" not in result.output
+
+    def test_staging_not_suggested_on_the_staging_gateway(self, requests_mock):
+        staging = "https://provenance-gateway.dev.datafund.io"
+        requests_mock.get(f"{staging}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{staging}/api/v1/pool/acquire", status_code=402,
+                           json=_allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", staging, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "staging gateway" not in result.output
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.output
+
+    # The 429 form (staging, or x402 off): already shown as the gateway's error.
+    # These pin that it keeps the reason and reset time and never suggests --free or --x402.
+
+    def test_free_upload_use_pool_429_keeps_reason(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "HTTP 429 DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in result.output
+        assert f"It resets at {ALLOWANCE_RESETS_AT}." in result.output
+        assert "buy a stamp directly" in result.output
+        assert "--free" not in result.output
+        assert "--x402" not in result.output
+
+    def test_free_upload_collection_use_pool_429_json_is_one_document(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "upload_failed"
+        assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in document["message"]
+        assert f"It resets at {ALLOWANCE_RESETS_AT}." in document["message"]
+        assert "--free" not in result.stdout + result.stderr
+        assert "--x402" not in result.stdout + result.stderr
