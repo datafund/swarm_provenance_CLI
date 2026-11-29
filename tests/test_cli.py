@@ -12051,6 +12051,123 @@ class TestX402VersionThroughTheCli:
         assert "amounts: ['50000']" in document["message"]
         assert "Enable x402 with --x402" in document["message"]
 
+    # A v2-only 402 with the gateway's own code, or to a --free request (#248,
+    # review round 2). With x402 off, --x402 can pay it (#249): the ordinary
+    # coded message. With x402 on and the protocol set to v1, the refusal
+    # keeps the code and reset time and names the protocol setting.
+    RESETS_AT = "2026-11-30T00:00:00Z"
+    CODE = "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
+
+    def _coded_stub(self, requests_mock, code=None, message="Payment required"):
+        body = {"x402Version": 2, "accepts": [], "code": code or "HTTP_402", "message": message}
+        if code:
+            body["resets_at"] = self.RESETS_AT
+        for path in ("/api/v1/stamps/", "/api/v1/pool/acquire"):
+            requests_mock.post(f"{_V2_GW}{path}", status_code=402, json=body,
+                               headers={"PAYMENT-REQUIRED": _v2_header()})
+
+    def _assert_protocol_advice(self, stderr, free_helps):
+        stderr = " ".join(stderr.split())
+        assert "Use --x402-protocol v2 or auto" in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+        assert "--x402 to pay" not in stderr and "Enable x402 with --x402" not in stderr
+        assert "--auto-pay" not in stderr and "--max-pay" not in stderr
+        assert ("--free for the free tier" in stderr) is free_helps
+        return stderr
+
+    def test_coded_v2_only_text(self, requests_mock):
+        """x402 off: --x402 pays a v2-only 402 too, so the coded hint stays (#249)."""
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+
+        result = self._upload([])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert self.CODE in stderr
+        assert "The daily free allowance has been used up." in stderr
+        assert f"Use --x402 to pay for this request, or wait until the allowance resets at {self.RESETS_AT}" in stderr
+        assert "--free for the free tier" not in stderr  # the code says it cannot help
+        assert "needs x402 v2" not in stderr and "a version of swarm-prov-upload" not in stderr
+
+    def test_coded_v2_only_json(self, requests_mock):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert self.CODE in document["message"]
+        assert document["code"] == self.CODE
+        assert document["resets_at"] == self.RESETS_AT
+
+    def test_coded_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        x402 = self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
+        assert self.CODE in stderr
+        assert "The daily free allowance has been used up." in stderr
+        assert f"or wait until the allowance resets at {self.RESETS_AT}" in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_coded_v2_only_with_protocol_v1_json(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["code"] == self.CODE
+        assert document["resets_at"] == self.RESETS_AT
+        assert "--x402 to pay" not in document["message"]
+
+    def test_uncoded_v2_only_with_protocol_v1_offers_free(self, requests_mock, mocker):
+        self._coded_stub(requests_mock)
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        self._assert_protocol_advice(result.stderr, free_helps=True)
+
+    def test_free_tier_v2_only_text(self, requests_mock):
+        """x402 off on the free tier: the gateway's reason, and --x402 (which can pay v2) (#249)."""
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+
+        result = self._upload("--free", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "Free tier is not available. Payment required." in stderr
+        assert "Use --x402 to pay for this request" in stderr
+        assert "--free for the free tier" not in stderr
+        assert "needs x402 v2" not in stderr
+
+    def test_free_tier_v2_only_json(self, requests_mock):
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+
+        result = self._upload("--free", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "--free" not in document["message"]
+
+    def test_free_tier_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--free", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
+        assert "Free tier is not available. Payment required." in stderr
+
     def test_dual_with_x402_off_json_shows_the_header_amount(self, requests_mock):
         """With the default protocol the header's offer would be paid: its price is shown (#249)."""
         requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
@@ -12077,3 +12194,4 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "payment_required"
         assert "amounts: ['50000']" in document["message"]
         assert "70000" not in result.stdout
+

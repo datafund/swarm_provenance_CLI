@@ -507,14 +507,15 @@ def _header_failure(value) -> Tuple[Optional[dict], Optional[str]]:
     return obj, None
 
 
-# CAIP-2, as swarm_connect app/x402/models_v2.py (and @x402/core) check it.
+# CAIP-2, as the offer fields in swarm_connect app/x402/models_v2.py (and @x402/core) check it.
 _CAIP2_RE = re.compile(r"[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}")
 
 
 def _v2_offer_failure(offer) -> Optional[str]:
     """Why a v2 offer is one the gateway's own v2 model would refuse, or None.
 
-    The same rules as swarm_connect app/x402/models_v2.py PaymentRequirementsV2:
+    Covers the offer fields of swarm_connect app/x402/models_v2.py
+    (PaymentRequirementsV2), not the whole v2 model:
     a decimal integer string `amount`, non-empty `scheme`, `asset` and
     `payTo`, a CAIP-2 `network`, and a positive integer `maxTimeoutSeconds`.
     Never names the value.
@@ -841,7 +842,7 @@ class X402Client:
             v1 = parse_payment_required(response_body)
         except PaymentRequiredError:
             v1 = None
-        if v1 is not None and v1.x402Version == 1:
+        if v1 is not None and v1.x402Version == 1 and v1.accepts:
             return v1
         raise X402VersionUnsupportedError(
             "The gateway accepts only x402 v2 payments for this request, and the x402 "

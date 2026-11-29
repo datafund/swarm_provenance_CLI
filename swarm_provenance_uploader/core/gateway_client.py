@@ -31,6 +31,7 @@ from ..exceptions import (
     PaymentOutcomeUnknownError,
     PaymentRejectedError,
     PaymentRequiredError,
+    X402VersionUnsupportedError,
     PaymentSettledNotDeliveredError,
     PaymentResultUnreadableError,
     StampPurchasePendingError,
@@ -191,6 +192,14 @@ def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tu
     amounts = [opt.get("maxAmountRequired", opt.get("amount", "?")) if isinstance(opt, dict) else "?"
                for opt in accepts]
     return amounts, accepts
+
+
+def _resets_at(body):
+    """The `resets_at` of a 402 body, top level or in its `detail`, or None (#139)."""
+    if not isinstance(body, dict):
+        return None
+    detail = body.get("detail")
+    return body.get("resets_at") or (detail.get("resets_at") if isinstance(detail, dict) else None)
 
 
 class GatewayClient:
@@ -463,8 +472,16 @@ class GatewayClient:
 
         # Parse and select payment option
         requirements = x402_client.parse_402_response(body, headers=response.headers)
-        # The one place that chooses the x402 version paid (#249).
-        requirements = x402_client.payable_requirements(requirements, body)
+        # The one place that chooses the x402 version paid (#249). A refusal
+        # keeps the gateway's code, reason and reset time (#139, #248).
+        try:
+            requirements = x402_client.payable_requirements(requirements, body)
+        except X402VersionUnsupportedError as e:
+            e.code, e.gateway_message = self._gateway_error(response)
+            resets_at = _resets_at(body)
+            e.resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+            e.free_tier_used = bool(self.free_tier)
+            raise
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
