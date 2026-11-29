@@ -237,6 +237,23 @@ class TestGatewayClientSigning:
         monkeypatch.setenv("MY_OWNER_KEY", TEST_KEY)
         assert _client().sign_owner_proof(STAMP).signer == TEST_ADDRESS
 
+    def test_signer_checks_the_key_without_signing(self, with_key, mocker):
+        from swarm_provenance_uploader.core import owner_proof
+
+        sign = mocker.spy(owner_proof, "sign_owner_proof")
+        assert _client().owner_proof_signer() == TEST_ADDRESS
+        sign.assert_not_called()
+
+    def test_signer_without_key_raises(self):
+        with pytest.raises(exceptions.OwnerProofError, match="X402_PRIVATE_KEY"):
+            _client().owner_proof_signer()
+
+    def test_signer_with_invalid_key_raises(self, monkeypatch, eth):
+        monkeypatch.setenv("X402_PRIVATE_KEY", "12" * 31)
+        with pytest.raises(exceptions.OwnerProofError, match="not a valid private key") as info:
+            _client().owner_proof_signer()
+        assert "12" * 31 not in str(info.value)
+
     def test_no_key_names_the_variable(self):
         with pytest.raises(exceptions.OwnerProofError) as info:
             _client().sign_owner_proof(STAMP)
@@ -548,7 +565,50 @@ class TestCliValidation:
         document = _json_document(result)
         assert document["error"] == "configuration_error"
         assert "X402_PRIVATE_KEY" in document["message"]
-        assert _data_requests(requests_mock) == []
+        assert requests_mock.call_count == 0  # not even the stamp check
+
+    def test_upload_no_key_sends_nothing(self, requests_mock):
+        _mock_stamp(requests_mock)
+        result = _upload("--owner-proof")
+        assert result.exit_code == 1
+        assert "X402_PRIVATE_KEY" in _out(result)
+        assert requests_mock.call_count == 0  # not even the stamp check
+
+    @pytest.mark.parametrize("command", ["upload", "collection"])
+    def test_invalid_key_sends_nothing(self, requests_mock, monkeypatch, eth, command):
+        bad = "12" * 31  # too short to be a key
+        monkeypatch.setenv("X402_PRIVATE_KEY", bad)
+        _mock_stamp(requests_mock)
+        if command == "upload":
+            result = _upload("--owner-proof")
+        else:
+            result = _collection("--owner-proof", "--json")
+            document = _json_document(result)
+            assert document["error"] == "configuration_error"
+            assert bad not in document["message"]
+        assert result.exit_code == 1
+        assert "not a valid private key" in _out(result)
+        assert bad not in _out(result)
+        assert requests_mock.call_count == 0
+
+    @pytest.mark.parametrize("command", ["upload", "collection"])
+    def test_key_checked_before_stamp_check_signed_after(self, requests_mock, with_key, mocker, command):
+        """The key is read before the stamp check; the proof is still signed just before the upload."""
+        from swarm_provenance_uploader.core import owner_proof
+
+        events = []
+        real_sign = owner_proof.sign_owner_proof
+        mocker.patch.object(owner_proof, "sign_owner_proof",
+                            side_effect=lambda *a, **k: events.append("sign") or real_sign(*a, **k))
+        requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}", json=_stamp_details())
+        requests_mock.get(f"{GW}/api/v1/stamps/{STAMP_LOWER}", json=_stamp_details())
+        requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF})
+        requests_mock.post(f"{GW}/api/v1/data/manifest", json={"reference": REF, "file_count": 1})
+        result = _upload("--owner-proof") if command == "upload" else _collection("--owner-proof")
+        assert result.exit_code == 0, _out(result)
+        assert events == ["sign"]
+        methods = [r.method for r in requests_mock.request_history]
+        assert methods[0] == "GET" and methods[-1] == "POST"
 
     def test_plain_http_gateway_is_refused(self, requests_mock, with_key):
         result = _upload("--owner-proof", global_args=["--gateway-url", "http://gateway.example"])
@@ -574,6 +634,16 @@ class TestCliErrors:
         assert self.STALE in _out(result)
         assert "clock" in _out(result)
         assert "ahead" in _out(result)  # the measured offset from the Date header
+
+    def test_signed_upload_stale_proof(self, requests_mock, with_key):
+        self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", self.STALE)
+        result = _upload("--owner-proof", "--sign", "notary")
+        assert result.exit_code == 1
+        assert "Owner proof refused" in _out(result)
+        assert self.STALE in _out(result)
+        assert "clock" in _out(result)
+        (post,) = _data_requests(requests_mock)
+        assert post.qs["sign"] == ["notary"]
 
     def test_stale_proof_without_date_header(self, requests_mock, with_key):
         self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", self.STALE)
@@ -607,12 +677,28 @@ class TestCliErrors:
         assert document["status"] == 401
         assert "signature is not valid" in document["message"]
         assert "\x1b" not in document["message"] and "‮" not in document["message"]
-        assert document["hint"]
+        assert "proxy" in document["hint"] and "again" in document["hint"]
+        assert "x402 key" not in document["hint"]
 
-    def test_denied_with_proof_names_the_signer(self, requests_mock, with_key):
+    @pytest.mark.parametrize("reason", [
+        "signature is not valid",
+        "both X-Owner-Timestamp and X-Owner-Signature are required",
+        "timestamp is not a unix time in seconds",
+    ])
+    def test_unreadable_proof_says_headers_may_be_changed(self, requests_mock, with_key, reason):
+        """A wrong key gives 403, not 401: these 401s mean the headers did not arrive intact."""
+        self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", f"Owner proof rejected: {reason}")
+        result = _upload("--owner-proof")
+        assert result.exit_code == 1
+        assert reason in _out(result)
+        assert "X-Owner-" in _out(result) and "again" in _out(result)
+        assert "x402 key" not in _out(result)
+
+    @pytest.mark.parametrize("extra", [[], ["--sign", "notary"]])
+    def test_denied_with_proof_names_the_signer(self, requests_mock, with_key, extra):
         message = "Access denied: stamp owned by 0x12345678..., not accessible to wallet 0x2ccf1d1d..."
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", message)
-        result = _upload("--owner-proof")
+        result = _upload("--owner-proof", *extra)
         assert result.exit_code == 1
         assert "STAMP_OWNERSHIP_DENIED" in _out(result)
         assert message in _out(result)
