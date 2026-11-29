@@ -1366,16 +1366,20 @@ def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> 
 
 
 def _gateway_error_fields(e: Exception) -> dict:
-    """{"code", "status"} of a gateway refusal behind e, for a JSON error document; {} for other errors.
+    """{"code", "status"} of an HTTP error answer behind e, for a JSON error document; {} for other errors.
 
-    A code is included only when the gateway sent one.
+    `status` comes from any requests HTTPError with a response, also a page
+    the gateway did not write (a proxy's 502) or a refused redirect. `code`
+    is included only when the gateway sent one (GatewayHTTPError).
     """
-    cause = e if isinstance(e, exceptions.GatewayHTTPError) else e.__cause__
-    if not isinstance(cause, exceptions.GatewayHTTPError):
+    import requests
+
+    cause = e if isinstance(e, requests.exceptions.HTTPError) else e.__cause__
+    if not isinstance(cause, requests.exceptions.HTTPError) or cause.response is None:
         return {}
-    fields = {"code": cause.code} if cause.code else {}
-    if cause.status_code is not None:
-        fields["status"] = cause.status_code
+    code = cause.code if isinstance(cause, exceptions.GatewayHTTPError) else None
+    fields = {"code": code} if code else {}
+    fields["status"] = cause.response.status_code
     return fields
 
 
