@@ -11716,3 +11716,181 @@ class TestJsonChainPathsAfterMerge:
         assert document["error"] == "outcome_unknown"
         assert document["message"]
         assert "secret" not in result.stdout
+
+
+# --- x402 protocol: auto | v1 | v2 (#249) ---
+
+@pytest.fixture(autouse=True)
+def _reset_x402_protocol():
+    _x402_config["protocol"] = "auto"
+    yield
+    _x402_config["protocol"] = "auto"
+
+
+class TestX402ProtocolCli:
+    def _upload(self, mocker, *global_args, **behaviour):
+        mock_client = mocker.MagicMock()
+        mock_client.purchase_stamp.return_value = DUMMY_STAMP
+        mock_client.get_stamp.return_value = StampDetails(
+            batchID=DUMMY_STAMP, usable=True, exists=True, depth=17, amount="1",
+            bucketDepth=16, immutableFlag=False, batchTTL=3600,
+        )
+        mock_client.upload_data.return_value = DUMMY_SWARM_REF
+        for name, effect in behaviour.items():
+            getattr(mock_client, name).side_effect = effect
+        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", *global_args, "upload", "--file", "d.txt"])
+        protocols = [c.kwargs.get("x402_protocol") for c in constructor.call_args_list]
+        return result, protocols
+
+    def test_default_is_auto(self, mocker):
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 0, result.output
+        assert protocols and set(protocols) == {"auto"}
+
+    @pytest.mark.parametrize("given, passed", [("v1", "v1"), ("V2", "v2"), ("auto", "auto")])
+    def test_option_is_passed_to_the_client(self, mocker, given, passed):
+        result, protocols = self._upload(mocker, "--x402-protocol", given)
+        assert result.exit_code == 0, result.output
+        assert set(protocols) == {passed}
+
+    def test_env_setting_is_passed_to_the_client(self, mocker):
+        _x402_config["protocol"] = "v1"
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 0, result.output
+        assert set(protocols) == {"v1"}
+
+    def test_option_overrides_the_env_setting(self, mocker):
+        _x402_config["protocol"] = "v1"
+        _, protocols = self._upload(mocker, "--x402-protocol", "v2")
+        assert set(protocols) == {"v2"}
+
+    def test_invalid_option_exits_1(self, mocker):
+        result, protocols = self._upload(mocker, "--x402-protocol", "v3")
+        assert result.exit_code == 1
+        assert "Invalid --x402-protocol" in result.output
+        assert "'auto', 'v1' or 'v2'" in result.output
+        assert protocols == []
+
+    def test_invalid_env_setting_exits_1_before_paying(self, mocker):
+        _x402_config["protocol"] = "v3"
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 1
+        assert "Invalid X402_PROTOCOL" in result.output
+        assert protocols == []
+
+    def test_invalid_env_setting_with_json(self, mocker):
+        _x402_config["protocol"] = "both"
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            import os
+            os.mkdir("mydir")
+            with open("mydir/a.txt", "w") as f:
+                f.write("x")
+            result = runner_.invoke(app, ["--x402", "upload-collection", "mydir", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "invalid_input"
+        assert "X402_PROTOCOL" in document["message"]
+
+    def test_invalid_option_with_json(self):
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            import os
+            os.mkdir("mydir")
+            result = runner_.invoke(app, ["--x402-protocol", "v3", "upload-collection", "mydir", "--json"])
+        assert result.exit_code == 1
+        assert "Invalid --x402-protocol" in result.stderr
+
+    def test_wrong_version_refusal_is_shown(self, mocker):
+        err = exceptions.PaymentRequiredError(
+            "The gateway accepts only x402 v2 payments for this request, and the x402 protocol "
+            "is set to v1 (X402_PROTOCOL or --x402-protocol). Set it to auto or v2 to pay with "
+            "x402 v2. Nothing was signed.", payment_options=[])
+        result, _ = self._upload(mocker, "--x402-protocol", "v1", purchase_stamp=err)
+        assert result.exit_code == 1
+        assert "set to v1" in " ".join(result.output.split())
+
+    def test_version_mismatch_on_retry_shows_message_and_hint(self, mocker):
+        """End to end through the library: 409 IDEMPOTENCY_KEY_VERSION_MISMATCH (#249)."""
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        message = ("The first request with this Idempotency-Key was paid once, with x402 v1, "
+                   "and its result is stored.\x1b[2K This payment was not charged.")
+        answer = {"detail": {"code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": message,
+                             "original_x402_version": 1, "original_x402_version_accepted": True}}
+        response = mocker.MagicMock(status_code=409, headers={})
+        response.json.return_value = answer
+        client = GatewayClient(base_url="https://test.gateway.io")
+        payment = {"idempotency_key": "retry-123"}
+        try:
+            client._raise_for_paid_failure(response, payment)
+        except exceptions.IdempotencyKeyError as e:
+            err = e
+        result, _ = self._upload(mocker, "--idempotency-key", "retry-123", purchase_stamp=err)
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "paid once, with x402 v1, and its result is stored" in output
+        assert "--x402-protocol v1" in output
+        assert "\x1b" not in result.output
+
+
+class TestX402StatusProtocol:
+    def _status(self, monkeypatch, versions, *args):
+        from swarm_provenance_uploader import cli
+
+        seen = []
+
+        def lookup(gateway_url, verbose=False):
+            seen.append(gateway_url)
+            return versions
+        monkeypatch.setattr(cli, "_gateway_x402_versions", lookup)
+        result = runner.invoke(app, [*args, "x402", "status"])
+        return result, seen
+
+    @pytest.mark.parametrize("versions, shown", [
+        ([1, 2], "Gateway offers: v1, v2"),
+        ([1], "Gateway offers: v1 "),
+        ([2], "Gateway offers: v2 "),
+        ([], "Gateway offers: none (x402 is not enabled on this gateway)"),
+        (None, "Gateway offers: unknown"),
+    ])
+    def test_gateway_versions_are_shown(self, monkeypatch, versions, shown):
+        result, seen = self._status(monkeypatch, versions, "--gateway-url", "https://test.gateway.io")
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+        assert "(https://test.gateway.io)" in result.output
+        assert seen == ["https://test.gateway.io"]
+
+    @pytest.mark.parametrize("args, shown", [
+        ((), "Protocol:     auto (x402 v2 when the gateway offers it, else v1)"),
+        (("--x402-protocol", "v1"), "Protocol:     v1 (x402 v1 only (X-PAYMENT))"),
+        (("--x402-protocol", "v2"), "Protocol:     v2 (x402 v2 only (PAYMENT-SIGNATURE))"),
+    ])
+    def test_protocol_setting_is_shown(self, monkeypatch, args, shown):
+        result, _ = self._status(monkeypatch, [1, 2], *args)
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+
+    def test_invalid_env_setting_warns(self, monkeypatch):
+        _x402_config["protocol"] = "v3"
+        result, _ = self._status(monkeypatch, [1])
+        assert result.exit_code == 0, result.output
+        assert "Protocol:     invalid" in result.output
+        assert "X402_PROTOCOL is invalid" in result.output
+
+    def test_local_backend_does_not_ask_a_gateway(self, monkeypatch):
+        _backend_config["backend"] = "local"
+        result, seen = self._status(monkeypatch, [1])
+        assert result.exit_code == 0, result.output
+        assert seen == []
+        assert "Gateway offers" not in result.output
+
+    def test_gateway_url_secret_is_redacted(self, monkeypatch):
+        result, _ = self._status(monkeypatch, [1], "--gateway-url",
+                                 "https://user:s3cret@test.gateway.io/?apikey=abc123")
+        assert "s3cret" not in result.output and "abc123" not in result.output
