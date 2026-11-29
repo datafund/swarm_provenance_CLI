@@ -1,6 +1,6 @@
 from enum import IntEnum
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from typing import Any, Dict, Optional, List
 
 class ProvenanceMetadata(BaseModel):
@@ -115,7 +115,11 @@ class ChequebookResponse(BaseModel):
 # --- x402 Payment Models ---
 
 class X402PaymentOption(BaseModel):
-    """A single payment option from the 402 response accepts array."""
+    """A single payment option from the 402 response accepts array.
+
+    An x402 v2 offer names its price `amount`; it is read into
+    maxAmountRequired, so both shapes are paid and shown the same way (#248).
+    """
     scheme: str = Field(description="Payment scheme (e.g., 'exact')")
     network: str = Field(description="Network identifier (e.g., 'base-sepolia', 'base')")
     maxAmountRequired: str = Field(description="Maximum payment amount in smallest units")
@@ -127,12 +131,48 @@ class X402PaymentOption(BaseModel):
     asset: Optional[str] = Field(default=None, description="Asset/token contract address")
     extra: Optional[dict] = Field(default=None, description="Additional provider-specific data")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_amount(cls, data):
+        # x402 v2 calls the price `amount`. An offer that names two different
+        # prices is refused: the prompt and the signer could read different ones.
+        if isinstance(data, dict) and "amount" in data:
+            if "maxAmountRequired" not in data:
+                data = {**data, "maxAmountRequired": data["amount"]}
+            elif data["maxAmountRequired"] != data["amount"]:
+                raise ValueError("amount and maxAmountRequired differ")
+        return data
+
+
+class X402ResourceInfo(BaseModel):
+    """The resource an x402 v2 payment is for: the top-level `resource` of a v2 402."""
+    url: str = Field(description="URL of the resource")
+    description: Optional[str] = Field(default=None, description="Human-readable description")
+    mimeType: Optional[str] = Field(default=None, description="MIME type of the resource")
+
 
 class X402PaymentRequirements(BaseModel):
-    """Parsed from HTTP 402 response."""
+    """Parsed from HTTP 402 response: the v1 body or the v2 PAYMENT-REQUIRED header (#248)."""
     accepts: List[X402PaymentOption] = Field(description="List of accepted payment options")
     error: Optional[str] = Field(default=None, description="Error message if present")
     x402Version: int = Field(default=1, description="x402 protocol version")
+    resource: Optional[X402ResourceInfo] = Field(
+        default=None, description="x402 v2: the resource every offer is for")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_resource(cls, data):
+        # A v2 offer has no resource of its own: it takes the top-level one.
+        # A v1 offer keeps its own resource, description and mimeType.
+        if (isinstance(data, dict) and isinstance(data.get("resource"), dict)
+                and isinstance(data.get("accepts"), list)):
+            resource = data["resource"]
+            shared = {key: resource.get(name) for key, name in
+                      (("resource", "url"), ("description", "description"), ("mimeType", "mimeType"))
+                      if resource.get(name) is not None}
+            data = {**data, "accepts": [{**shared, **offer} if isinstance(offer, dict) else offer
+                                        for offer in data["accepts"]]}
+        return data
 
 
 class X402PaymentAuthorization(BaseModel):

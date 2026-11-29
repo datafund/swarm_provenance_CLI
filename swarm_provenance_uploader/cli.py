@@ -410,7 +410,8 @@ def _x402_payment_callback(amount_usd: str, description: str, option=None) -> bo
     typer.echo(f"  Network: {network}")
     if option is not None:
         typer.echo(f"  Pay to:  {option.payTo}")
-        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(network, '?')}")
+        # Looked up by the v1 name: the option may name a CAIP-2 id (#205)
+        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(normalize_network(network), '?')}")
     if _x402_session["payments"]:
         typer.echo(
             f"  Already sent in this command: {_format_usdc(_x402_session['spent'])} USDC "
@@ -643,7 +644,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         json_fields["check"] = check  # the command that shows whether it worked (#216)
     _json_error("payment_outcome_unknown", f"{headline} {e}", **json_fields)
 
-    explorer = _X402_EXPLORERS.get(e.network or "")
+    explorer = _X402_EXPLORERS.get(normalize_network(e.network) or "")  # a CAIP-2 id too (#205)
     link = None
     if explorer and e.transaction:
         link = f"{explorer}/tx/{e.transaction}"

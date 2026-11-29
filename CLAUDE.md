@@ -271,8 +271,9 @@ The application follows a modular architecture with clear separation of concerns
 - Fields the gateway can send as null are `Optional` here (#143): `StampDetails.usable` and `immutableFlag`, `WalletResponse.bzzBalance`, `ChequebookResponse.availableBalance` and `totalBalance`, `DataDownloadResponse.content_type`. The CLI shows them as `unknown`. Check a new field against swarm_connect `app/api/models` before making it required
 
 **x402 Payment Models**: Schemas for x402 payment handling:
-- `X402PaymentOption`: Individual payment option from 402 response
-- `X402PaymentRequirements`: Parsed 402 response body with accepts array
+- `X402PaymentOption`: Individual payment option from 402 response. A v2 offer's `amount` is read into `maxAmountRequired`; an offer with both, and different values, is refused
+- `X402PaymentRequirements`: Parsed 402 response with accepts array: the v2 `PAYMENT-REQUIRED` header or the body. `x402Version` says which shape; a v2 top-level `resource` (`X402ResourceInfo`) fills each offer's `resource`, `description` and `mimeType`
+- `parse_payment_required(body, headers)` in `core/x402_client.py` reads `PAYMENT-REQUIRED` first, with a strict decoder that mirrors swarm_connect `app/x402/codec_v2.py` (8192 characters, canonical base64, JSON object without duplicate keys or NaN, depth 32, `x402Version` 2), then the body. Header failures never quote the value. `X402Client.payable_requirements()` is the one place that picks what is signed: v1 only until v2 signing (#249); a dual 402 is paid from its v1 body, a v2-only 402 is refused before signing (#248)
 - `X402PaymentPayload`: Signed payment payload for X-PAYMENT header
 
 **Notary Models**: Schemas for notary signing:

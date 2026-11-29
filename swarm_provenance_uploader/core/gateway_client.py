@@ -160,6 +160,30 @@ def _gateway_identifier(value) -> Optional[str]:
     return _sanitize_gateway_text(value) if isinstance(value, str) else None
 
 
+def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list]:
+    """(amounts, payment options) of a 402 shown while x402 is off (#248).
+
+    Read the way a payment reads them: the PAYMENT-REQUIRED header first, then
+    the body, so both 402 shapes show the same price. An x402 v1 body keeps its
+    own offers as the payment options. When neither can be parsed, the body's
+    raw offers are shown as before, with a v2 offer's `amount`.
+    """
+    from .x402_client import parse_payment_required
+
+    try:
+        requirements = parse_payment_required(body, headers)
+    except PaymentRequiredError:
+        requirements = None
+    if requirements is not None and requirements.accepts:
+        amounts = [option.maxAmountRequired for option in requirements.accepts]
+        if requirements.x402Version == 1 and accepts:
+            return amounts, accepts
+        return amounts, [option.model_dump(exclude_none=True) for option in requirements.accepts]
+    amounts = [opt.get("maxAmountRequired", opt.get("amount", "?")) if isinstance(opt, dict) else "?"
+               for opt in accepts]
+    return amounts, accepts
+
+
 class GatewayClient:
     """Client for provenance-gateway.datafund.io API.
 
@@ -355,9 +379,9 @@ class GatewayClient:
         """
         if not self.x402_enabled:
             # Parse 402 response for useful error message
-            accepts, resets_at = [], None
+            accepts, resets_at, raw_body = [], None, None
             try:
-                body = response.json()
+                body = raw_body = response.json()
                 if isinstance(body, dict):
                     resets_at = body.get("resets_at")
                     # Unwrap detail wrapper from new gateway format
@@ -369,6 +393,8 @@ class GatewayClient:
                 pass
             if not isinstance(accepts, list):
                 accepts = []
+            # The PAYMENT-REQUIRED header first, as when paying (#248)
+            amounts, accepts = _offered_amounts(raw_body, response.headers, accepts)
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -391,8 +417,6 @@ class GatewayClient:
                               + (f": {message}" if message else ".") + f" {hint}.",)
                 raise error
             if accepts:
-                amounts = [opt.get("maxAmountRequired", "?") if isinstance(opt, dict) else "?"
-                           for opt in accepts]
                 raise PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "
                     "Enable x402 with --x402 flag or use --free for free tier",
@@ -404,18 +428,23 @@ class GatewayClient:
 
         x402_client = self._get_x402_client()
 
-        # Parse the 402 response
+        # Parse the 402 response. With a PAYMENT-REQUIRED header (#248) the
+        # body is not needed to read the offer.
         try:
             body = response.json()
         except ValueError as e:
-            raise PaymentRequiredError(f"Invalid 402 response: {e}")
+            if response.headers.get("PAYMENT-REQUIRED") is None:
+                raise PaymentRequiredError(f"Invalid 402 response: {e}")
+            body = None
 
         if verbose:
             print(f"DEBUG: Received 402 Payment Required")
             print(f"DEBUG: Payment options: {body}")
 
         # Parse and select payment option
-        requirements = x402_client.parse_402_response(body)
+        requirements = x402_client.parse_402_response(body, headers=response.headers)
+        # Only x402 v1 is signed until #249: the one place that chooses it.
+        requirements = x402_client.payable_requirements(requirements, body)
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from

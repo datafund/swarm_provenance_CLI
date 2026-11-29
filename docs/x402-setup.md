@@ -8,6 +8,8 @@ This guide walks you through setting up x402 payments for the Swarm Provenance C
 
 x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to enable pay-per-request APIs. When the gateway requires payment for an operation, it returns a 402 response with payment options. The CLI signs a USDC payment using your wallet and retries the request.
 
+A 402 can describe its payment options in two shapes: the x402 v1 JSON body, and the x402 v2 `PAYMENT-REQUIRED` header. The CLI reads the header first and the body when there is no usable header, and shows the same price for both. It pays with x402 v1 only: when a 402 has both, it pays the v1 offer from the body, and when a gateway offers only x402 v2 it stops before signing anything.
+
 **Key features:**
 - Pay-per-request model (no subscriptions)
 - USDC stablecoin on Base chain
