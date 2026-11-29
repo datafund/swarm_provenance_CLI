@@ -36,7 +36,10 @@ the wallet address. An error is shown by its type only, because messages can
 name the payer.
 
 Needs only this package with its x402 extra: pip install -e .[x402]
-Exit code: 0 when both payments succeeded, 1 otherwise, 2 for bad arguments.
+Exit code: 0 when both payments succeeded, 1 otherwise, 2 when it refuses to run
+(bad arguments, the production gateway or plain http, a limit above 0.10, an
+empty or unreadable key file, or a client not set to base-sepolia), with the
+reason on stderr.
 """
 
 import argparse
@@ -59,9 +62,16 @@ NETWORK = "base-sepolia"
 MAX_PAY_LIMIT = Decimal("0.10")
 
 
+def _refuse(message):
+    """A usage refusal: the reason on stderr, exit code 2 (as argparse uses)."""
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
 def _host(url):
     try:
-        return (urlparse(url).hostname or "").lower()
+        # "host." is the same host as "host"
+        return (urlparse(url).hostname or "").lower().rstrip(".")
     except ValueError:
         return ""
 
@@ -70,9 +80,9 @@ def _check_gateway(url):
     """The gateway URL to use, or exit 2: https only, never the production gateway."""
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
-        sys.exit("Refused: the gateway URL must be an https URL.")
+        _refuse("Refused: the gateway URL must be an https URL.")
     if _host(url) == _host(config.GATEWAY_DEFAULT_URL):
-        sys.exit("Refused: this script never pays the production gateway. Use the staging gateway.")
+        _refuse("Refused: this script never pays the production gateway. Use the staging gateway.")
     return url.rstrip("/")
 
 
@@ -80,9 +90,9 @@ def _check_max_pay(text):
     try:
         value = Decimal(text)
     except InvalidOperation:
-        sys.exit("Refused: --max-pay must be a number.")
+        _refuse("Refused: --max-pay must be a number.")
     if not value.is_finite() or value <= 0 or value > MAX_PAY_LIMIT:
-        sys.exit(f"Refused: --max-pay must be above 0 and at most {MAX_PAY_LIMIT}.")
+        _refuse(f"Refused: --max-pay must be above 0 and at most {MAX_PAY_LIMIT}.")
     return text
 
 
@@ -91,15 +101,15 @@ def _read_key(path):
         with open(path, encoding="utf-8") as f:
             key = f.read().strip()
     except OSError as e:
-        sys.exit(f"Cannot read the key file ({type(e).__name__}).")
+        _refuse(f"Cannot read the key file ({type(e).__name__}).")
     if not key:
-        sys.exit("The key file is empty.")
+        _refuse("The key file is empty.")
     return key
 
 
 def _client(gateway_url, key, protocol, max_pay, sent):
     if normalize_network(NETWORK) != "base-sepolia":
-        sys.exit("Refused: the network must be base-sepolia.")
+        _refuse("Refused: the network must be base-sepolia.")
     client = GatewayClient(
         base_url=gateway_url,
         x402_enabled=True,
@@ -113,7 +123,7 @@ def _client(gateway_url, key, protocol, max_pay, sent):
     )
     x402 = client._get_x402_client()
     if x402.network != "base-sepolia" or x402.protocol != protocol:
-        sys.exit("Refused: the payment client is not set to base-sepolia and the expected protocol.")
+        _refuse("Refused: the payment client is not set to base-sepolia and the expected protocol.")
     return client
 
 

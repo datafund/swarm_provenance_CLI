@@ -790,7 +790,8 @@ class GatewayClient:
                     f"says the payment failed ({reason}). The two contradict each other."
                 )
             if payment_result and verbose:
-                tx_hash = payment_result.transaction or "pending"
+                # Gateway input, now also from PAYMENT-RESPONSE: cleaned (#151, #249)
+                tx_hash = _gateway_identifier(payment_result.transaction) or "pending"
                 print(f"DEBUG: Payment successful, tx: {tx_hash}")
 
             payment["transaction"] = self._payment_transaction(response, payment_result)
@@ -1232,7 +1233,9 @@ class GatewayClient:
             raise IdempotencyKeyError(
                 f"The gateway refused this retry ({code})"
                 + (f": {gateway_message}" if gateway_message else ".")
-                + f" {hint} This retry was not charged.",
+                + f" {hint}"
+                # The gateway's message says so already; say it once
+                + ("" if "not charged" in (gateway_message or "") else " This retry was not charged."),
                 code=code, idempotency_key=key,
             )
         if code == "IDEMPOTENCY_KEY_IN_PROGRESS":
@@ -1333,7 +1336,7 @@ class GatewayClient:
         The x402 versions the gateway accepts a payment in, from its health check (#249).
 
         swarm_connect lists them in `x402.versions` of GET / (#602), for
-        example [1, 2]. Only the ints 1 and 2 are kept, in order, without
+        example [1, 2]. Only the ints 1 and 2 are kept, sorted and without
         duplicates: the answer is gateway input.
 
         Returns:

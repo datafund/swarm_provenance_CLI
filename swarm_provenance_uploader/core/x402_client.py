@@ -1098,7 +1098,11 @@ class X402Client:
         try:
             # Generate authorization data
             valid_after = int(time.time()) - 60  # 60 seconds before now
-            valid_before = int(time.time()) + timeout_seconds
+            # Never longer than the offer allows (maxTimeoutSeconds), when it says
+            timeout = timeout_seconds
+            if isinstance(payment_option.maxTimeoutSeconds, int) and payment_option.maxTimeoutSeconds > 0:
+                timeout = min(timeout_seconds, payment_option.maxTimeoutSeconds)
+            valid_before = int(time.time()) + timeout
             nonce_bytes = self._generate_nonce()
             nonce_hex = "0x" + nonce_bytes.hex()
             amount = payment_option.maxAmountRequired
