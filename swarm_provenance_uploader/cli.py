@@ -1360,9 +1360,23 @@ def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> 
     message = f"The gateway asked for a payment for the owner-proof upload. {e}"
     _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
-    typer.echo("Nothing was signed or paid. To pay for the upload from the wallet that owns the "
+    typer.echo("No payment was signed or made. To pay for the upload from the wallet that owns the "
                "stamp instead, run the command with --x402 and without --owner-proof.", err=True)
     raise typer.Exit(code=1)
+
+
+def _gateway_error_fields(e: Exception) -> dict:
+    """{"code", "status"} of a gateway refusal behind e, for a JSON error document; {} for other errors.
+
+    A code is included only when the gateway sent one.
+    """
+    cause = e if isinstance(e, exceptions.GatewayHTTPError) else e.__cause__
+    if not isinstance(cause, exceptions.GatewayHTTPError):
+        return {}
+    fields = {"code": cause.code} if cause.code else {}
+    if cause.status_code is not None:
+        fields["status"] = cause.status_code
+    return fields
 
 
 def _report_owner_access_error(e: Exception, proof) -> None:
@@ -1985,7 +1999,8 @@ def upload_collection(
                                         missing="Swarm reference")
         except Exception as e:
             _report_owner_access_error(e, proof)
-            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload")
+            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload",
+                        **_gateway_error_fields(e))
             typer.secho(f"ERROR: Failed uploading collection: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:
