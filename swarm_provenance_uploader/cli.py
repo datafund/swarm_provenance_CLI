@@ -18,6 +18,7 @@ from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
 from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
+from .core.gateway_client import _sanitize_gateway_text
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -773,6 +774,39 @@ def _validated_stamp_id(stamp_id: Optional[str], name: str = "--stamp-id") -> Op
     return stamp_id
 
 
+def _allowance_refusal(e: Exception) -> Optional[dict]:
+    """{"code", "resets_at"} when e comes from a 429 spent pool allowance, else None (#254).
+
+    The gateway answers 429 instead of 402 when paying would not bypass the
+    allowance (x402 off, or a testnet). Its code is DAILY_STAMP_ALLOWANCE_*;
+    resets_at is read from the top level or from detail and cleaned.
+    """
+    cause = e.__cause__
+    if not isinstance(cause, exceptions.GatewayHTTPError) or cause.status_code != 429:
+        return None
+    if not (cause.code or "").startswith("DAILY_STAMP_ALLOWANCE_"):
+        return None
+    resets_at = None
+    try:
+        body = cause.response.json()
+    except (ValueError, AttributeError):
+        body = None
+    if isinstance(body, dict):
+        detail = body.get("detail") if isinstance(body.get("detail"), dict) else {}
+        resets_at = body.get("resets_at") or detail.get("resets_at")
+    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    return {"code": cause.code, **({"resets_at": resets_at} if resets_at else {})}
+
+
+def _print_allowance_alternatives(refusal: dict) -> None:
+    """The alternatives to a spent pool allowance, on stderr (#254)."""
+    typer.echo("Instead, you can:", err=True)
+    for way in free_tier_alternatives(refusal["code"], refusal.get("resets_at"),
+                                      _backend_config["gateway_url"],
+                                      free_tier_used=bool(_backend_config["free_tier"])):
+        typer.echo(f"  - {way}", err=True)
+
+
 def _report_payment_required(e: exceptions.PaymentRequiredError):
     """
     Explain a payment that was not made (declined, over the limit, or x402 off), then exit.
@@ -1118,6 +1152,9 @@ def upload(
             raise typer.Exit(code=1)
         except exceptions.PoolAcquisitionError as e:
             typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            refusal = _allowance_refusal(e)
+            if refusal:
+                _print_allowance_alternatives(refusal)
             if e.available_count > 0:
                 typer.echo(f"Pool shows {e.available_count} stamps available - this may be a race condition.")
                 typer.echo("Try again immediately, or use regular purchase (without --usePool).")
@@ -1808,8 +1845,12 @@ def upload_collection(
         except typer.Exit:
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
-            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp")
+            refusal = _allowance_refusal(e)
+            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp",
+                        **(refusal or {}))
             typer.secho(f"ERROR: Failed acquiring stamp: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            if refusal:
+                _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
 
         # Wait until the stamp is usable: the gateway cannot upload to it before that
