@@ -270,6 +270,8 @@ _x402_config = {
     "max_auto_pay_usd": config.X402_MAX_AUTO_PAY_USD,
     "network": normalize_network(config.X402_NETWORK),
     "expected_pay_to": config.X402_EXPECTED_PAY_TO,
+    # auto | v1 | v2 (#249); kept as written, checked where a client is built
+    "protocol": config.X402_PROTOCOL,
 }
 
 # Payments sent during this command (reset per invocation in main())
@@ -840,6 +842,24 @@ def _report_delivered_not_stored(e: exceptions.PaymentDeliveredNotStoredError, a
     raise typer.Exit(code=1)
 
 
+def _gateway_x402_versions(gateway_url: str, verbose: bool = False):
+    """The x402 versions the gateway accepts, from its health check (GatewayClient.get_x402_versions)."""
+    return GatewayClient(base_url=gateway_url).get_x402_versions(verbose)
+
+
+def _x402_protocol_or_exit() -> str:
+    """The x402 protocol setting (auto, v1 or v2), or exit 1 for an invalid X402_PROTOCOL (#249)."""
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        message = f"Invalid X402_PROTOCOL: {INVALID_PROTOCOL_MESSAGE}."
+        _json_error("invalid_input", message)
+        typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    return protocol
+
+
 def _auto_pay_limit():
     """The auto-pay limit as an exact Decimal, or None if it is not a finite number of 0 or more (#152)."""
     from .core.gateway_client import parse_auto_pay_limit
@@ -924,6 +944,7 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
                 idempotency_key=_command_idempotency_key(),
                 idempotency_key_given=_x402_session["idempotency_key_given"],
                 free_tier=_backend_config["free_tier"],
+                x402_protocol=_x402_protocol_or_exit(),
             )
     else:
         return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2436,6 +2457,27 @@ def x402_status(
     typer.echo(f"  Private key:  {pk_str}")
     if pk_env_name is None:
         typer.secho(f"  WARNING: {INVALID_PRIVATE_KEY_ENV_MESSAGE}; no key is read.", fg=typer.colors.RED)
+
+    # x402 version: the setting, and what the gateway accepts (#249)
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        typer.echo("  Protocol:     invalid")
+        typer.secho(f"  WARNING: X402_PROTOCOL is invalid ({INVALID_PROTOCOL_MESSAGE}); "
+                    "commands that pay will exit with an error.", fg=typer.colors.YELLOW)
+    else:
+        explained = {"auto": "x402 v2 when the gateway offers it, else v1",
+                     "v1": "x402 v1 only (X-PAYMENT)", "v2": "x402 v2 only (PAYMENT-SIGNATURE)"}
+        typer.echo(f"  Protocol:     {protocol} ({explained[protocol]})")
+    if _backend_config["backend"] == "gateway":
+        versions = _gateway_x402_versions(_backend_config["gateway_url"], verbose)
+        if versions is None:
+            offered = "unknown (the gateway's health check could not be read)"
+        elif not versions:
+            offered = "none (x402 is not enabled on this gateway)"
+        else:
+            offered = ", ".join(f"v{v}" for v in versions)
+        typer.echo(f"  Gateway offers: {offered} ({redact_url(_backend_config['gateway_url'])})")
 
     if has_pk and verbose:
         # Show wallet address (safe to display)
@@ -4455,6 +4497,14 @@ def main(
         show_default=False,
         help="Use gateway free tier (X-Payment-Mode: free, rate-limited). --no-free overrides FREE_TIER."
     )] = None,
+    x402_protocol: Annotated[Optional[str], typer.Option(
+        "--x402-protocol",
+        metavar="[auto|v1|v2]",
+        help="x402 version to pay with: 'auto' uses v2 when the gateway offers it, else v1; "
+             "'v1' or 'v2' pays only with that version and refuses a payment request that "
+             "does not offer it. Overrides X402_PROTOCOL.",
+        show_default=config.X402_PROTOCOL,
+    )] = None,
 ):
     """
     Swarm Provenance CLI Toolkit - Wraps and uploads data to Swarm.
@@ -4520,6 +4570,16 @@ def main(
     # x402 status and --help still work with a bad value.
     if max_pay is not None:
         _check_auto_pay_limit("--max-pay")
+
+    # x402 protocol (#249). X402_PROTOCOL is checked when a paying client is built.
+    if x402_protocol is not None:
+        from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+        if parse_protocol(x402_protocol) is None:
+            message = f"Invalid --x402-protocol: {INVALID_PROTOCOL_MESSAGE}."
+            _json_error("invalid_input", message)
+            typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        _x402_config["protocol"] = parse_protocol(x402_protocol)
 
     # Chain configuration
     if chain:

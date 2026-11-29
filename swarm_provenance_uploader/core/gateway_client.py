@@ -230,6 +230,7 @@ class GatewayClient:
         x402_expected_pay_to: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         idempotency_key_given: Optional[bool] = None,
+        x402_protocol: Optional[str] = None,
     ):
         """
         Initialize the gateway client.
@@ -273,6 +274,9 @@ class GatewayClient:
                                    (so a key refused as reused is their
                                    mistake, not a bug). Defaults to whether
                                    idempotency_key was passed.
+            x402_protocol: Which x402 version pays (#249): 'auto' (v2 when the
+                           gateway offers it, else v1), 'v1' or 'v2'. Falls
+                           back to the X402_PROTOCOL env var, then 'auto'.
 
         Raises:
             ValueError: If x402_max_auto_pay_usd is not a number, or is NaN,
@@ -301,6 +305,7 @@ class GatewayClient:
         self.idempotency_key = idempotency_key
         self._idempotency_key_given = (idempotency_key is not None if idempotency_key_given is None
                                        else idempotency_key_given)
+        self._x402_protocol = x402_protocol
 
         if self.x402_enabled and is_insecure_gateway_url(self.base_url):
             warnings.warn(
@@ -319,6 +324,7 @@ class GatewayClient:
                 private_key=self._x402_private_key,
                 network=self._x402_network,
                 expected_pay_to=self._x402_expected_pay_to,
+                protocol=self._x402_protocol,
             )
         return self._x402_client
 
@@ -443,7 +449,7 @@ class GatewayClient:
 
         # Parse and select payment option
         requirements = x402_client.parse_402_response(body, headers=response.headers)
-        # Only x402 v1 is signed until #249: the one place that chooses it.
+        # The one place that chooses the x402 version paid (#249).
         requirements = x402_client.payable_requirements(requirements, body)
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
@@ -537,9 +543,12 @@ class GatewayClient:
         verbose: bool = False,
     ) -> Optional[X402PaymentResponse]:
         """
-        Parse the x-payment-response header from a response.
+        Parse the payment receipt header of a response.
 
-        The header value is base64-encoded JSON containing payment result.
+        The x402 v2 PAYMENT-RESPONSE header is read first, then the v1
+        x-payment-response header, as @x402/core reads them (#249). The
+        gateway sends only the one of the payment's version. Each value is
+        base64-encoded JSON containing the payment result.
 
         Args:
             response: The HTTP response
@@ -548,6 +557,17 @@ class GatewayClient:
         Returns:
             X402PaymentResponse if header present and valid, None otherwise
         """
+        from .x402_client import PAYMENT_RESPONSE_HEADER, decode_payment_response
+
+        v2_value = response.headers.get(PAYMENT_RESPONSE_HEADER)
+        if v2_value:
+            # Strict, as the gateway encodes it; the value is never printed.
+            receipt = decode_payment_response(v2_value)
+            if verbose:
+                print(f"DEBUG: {PAYMENT_RESPONSE_HEADER}: "
+                      + ("read" if receipt is not None else "could not be read"))
+            return receipt
+
         header_value = response.headers.get("x-payment-response")
         if not header_value:
             return None
@@ -595,6 +615,10 @@ class GatewayClient:
             return response
 
         payment_header, amount_usd, option = self._approve_payment(response, verbose, method, url)
+        # X-PAYMENT (x402 v1) or PAYMENT-SIGNATURE (x402 v2), never both. A
+        # retry signs the same option again, so it keeps the version (#249).
+        from .x402_client import payment_header_name
+        header_name = payment_header_name(option) if option is not None else "X-PAYMENT"
         # One key for every attempt of this paid operation (#124); the gateway
         # charges at most one attempt carrying it.
         key = self.idempotency_key or str(uuid.uuid4())
@@ -628,7 +652,7 @@ class GatewayClient:
         while True:
             payment = self._describe_payment(payment_header, amount_usd)
             payment["idempotency_key"] = key
-            kwargs["headers"] = {**base_headers, "X-PAYMENT": payment_header, IDEMPOTENCY_HEADER: key}
+            kwargs["headers"] = {**base_headers, header_name: payment_header, IDEMPOTENCY_HEADER: key}
 
             if verbose:
                 print(f"DEBUG: Sending paid request ({amount_usd}, {IDEMPOTENCY_HEADER}: {key})")
@@ -666,7 +690,8 @@ class GatewayClient:
             if verbose:
                 print(f"DEBUG: Paid request status: {response.status_code}")
 
-            # The payment receipt (X-PAYMENT-RESPONSE). The gateway sends it only
+            # The payment receipt (PAYMENT-RESPONSE for v2, X-PAYMENT-RESPONSE
+            # for v1). The gateway sends it only
             # after a successful settlement and never falls back to the free
             # tier, so a receipt that says success:false contradicts the answer
             # it came with: what happened to the payment is unknown (#143).
@@ -916,7 +941,7 @@ class GatewayClient:
     @staticmethod
     def _describe_payment(payment_header: str, amount_usd: str) -> dict:
         """
-        Identify a signed payment from its own X-PAYMENT header.
+        Identify a signed payment from its own X-PAYMENT or PAYMENT-SIGNATURE header.
 
         Returns the keyword arguments of PaymentOutcomeUnknownError: payer,
         nonce, amount (smallest units), amount_usd, pay_to, network and
@@ -935,10 +960,12 @@ class GatewayClient:
                 nonce=authorization.get("nonce"),
                 amount=authorization.get("value"),
                 pay_to=authorization.get("to"),
-                network=payload.get("network"),
+                # x402 v2 has no top-level network: it is in `accepted` (#249)
+                network=(payload.get("accepted") or {}).get("network")
+                if payload.get("x402Version") == 2 else payload.get("network"),
             )
             details["valid_before"] = int(authorization["validBefore"])
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             pass
         return details
 
@@ -1103,6 +1130,29 @@ class GatewayClient:
                 f"The gateway refused the Idempotency-Key ({code}). {hint} Nothing was charged.",
                 code=code, idempotency_key=key,
             )
+        if code == "IDEMPOTENCY_KEY_VERSION_MISMATCH":
+            # The first request with this key was paid in the other x402
+            # version (#249). Gateway text, cleaned; the version is read only
+            # as the int 1 or 2.
+            gateway_message = _sanitize_gateway_text(body.get("message"), limit=500)
+            original = body.get("original_x402_version")
+            original = original if type(original) is int and original in (1, 2) else None
+            if original is not None and body.get("original_x402_version_accepted") is not False:
+                hint = (f"To get the stored result, repeat the command with the same "
+                        f"--idempotency-key and --x402-protocol v{original} "
+                        f"(or X402_PROTOCOL=v{original}).")
+            elif original is not None:
+                hint = (f"The gateway no longer accepts x402 v{original}, so --x402-protocol "
+                        f"v{original} cannot fetch the stored result; do not pay again for it.")
+            else:
+                hint = ("Repeat the command with the same --idempotency-key and the x402 version "
+                        "of the first run (--x402-protocol v1 or v2).")
+            raise IdempotencyKeyError(
+                f"The gateway refused this retry ({code})"
+                + (f": {gateway_message}" if gateway_message else ".")
+                + f" {hint} This retry was not charged.",
+                code=code, idempotency_key=key,
+            )
         if code == "IDEMPOTENCY_KEY_IN_PROGRESS":
             if outstanding is None:
                 first.update(nonce=None, valid_before=None)
@@ -1195,6 +1245,42 @@ class GatewayClient:
             if verbose:
                 print(f"ERROR: Health check failed: {e}")
             return False
+
+    def get_x402_versions(self, verbose: bool = False) -> Optional[List[int]]:
+        """
+        The x402 versions the gateway accepts a payment in, from its health check (#249).
+
+        swarm_connect lists them in `x402.versions` of GET / (#602), for
+        example [1, 2]. Only the ints 1 and 2 are kept, in order, without
+        duplicates: the answer is gateway input.
+
+        Returns:
+            The versions; [] when the gateway reports x402 as not enabled
+            (no `x402` object, or enabled false); None when it cannot be
+            reached or the answer cannot be read.
+        """
+        url = self._make_url("/")
+        try:
+            response = requests.get(url, timeout=10)
+            body = response.json() if response.status_code == 200 else None
+        except (requests.exceptions.RequestException, ValueError) as e:
+            if verbose:
+                print(f"DEBUG: x402 versions not read: {type(e).__name__}")
+            return None
+        if not isinstance(body, dict):
+            return None
+        x402 = body.get("x402")
+        if x402 is None:
+            return []
+        if not isinstance(x402, dict):
+            return None
+        if x402.get("enabled") is False:
+            return []
+        versions = x402.get("versions")
+        if not isinstance(versions, list):
+            return None
+        kept = [v for v in (1, 2) if any(type(item) is int and item == v for item in versions)]
+        return kept or None
 
     # --- Stamps ---
 
