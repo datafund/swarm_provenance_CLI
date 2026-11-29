@@ -1439,6 +1439,28 @@ skip_if_no_gateway_upload = pytest.mark.skipif(
 )
 
 
+class TestLiveGatewayEnvPinned:
+    """In this module, PROVENANCE_GATEWAY_URL holds the selected gateway, or
+    a dead sentinel when production is refused (#258). Nothing is sent."""
+
+    def test_environment_holds_the_selected_gateway(self):
+        value = os.environ["PROVENANCE_GATEWAY_URL"]
+        assert value == live_gateway.gateway_env_value()
+        if os.environ.get("ALLOW_PRODUCTION_TESTS") != "1":
+            assert not live_gateway.is_production_gateway(value)
+
+    def test_default_gateway_client_uses_it(self):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        assert GatewayClient().base_url == os.environ["PROVENANCE_GATEWAY_URL"].rstrip("/")
+
+    def test_subprocess_with_env_none_sees_it(self):
+        result = subprocess.run(
+            [sys.executable, "-c", "import os; print(os.environ['PROVENANCE_GATEWAY_URL'])"],
+            env=None, capture_output=True, text=True, timeout=30, check=True,
+        )
+        assert result.stdout.strip() == os.environ["PROVENANCE_GATEWAY_URL"]
+
+
 @pytest.mark.integration
 @pytest.mark.gateway
 class TestDemoIntegration:

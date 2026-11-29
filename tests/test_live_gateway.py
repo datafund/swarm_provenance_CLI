@@ -348,3 +348,103 @@ class TestLiveDemoEnvGuard:
             "    env = os.environ.copy()\n"
         )
         assert _live_demo_env_problems(source) == ["test_demo (line 4): uses os.environ.copy()"]
+
+
+SENTINEL = "http://127.0.0.1:9"
+GATEWAY_VARS = ("INTEGRATION_GATEWAY_URL", "PROVENANCE_GATEWAY_URL", "ALLOW_PRODUCTION_TESTS")
+
+
+def _child_gateway_url():
+    """PROVENANCE_GATEWAY_URL as a subprocess started with env=None sees it."""
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.environ.get('PROVENANCE_GATEWAY_URL'))"],
+        env=None, capture_output=True, text=True, timeout=30, check=True,
+    )
+    return result.stdout.strip()
+
+
+class TestPinnedGatewayEnv:
+    """pinned_gateway_env() puts the selected gateway (or a dead sentinel) in
+    os.environ, so default-built clients and inheriting subprocesses never
+    use the production default. No request is sent."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch, requests_mock):
+        _refuse_unregistered(requests_mock)
+        for name in GATEWAY_VARS:
+            monkeypatch.delenv(name, raising=False)
+        yield
+        assert requests_mock.request_history == []
+
+    def test_sentinel_is_unroutable_and_not_production(self):
+        assert live_gateway.REFUSED_GATEWAY_SENTINEL == SENTINEL
+        assert not is_production_gateway(SENTINEL)
+
+    def test_gateway_env_value(self):
+        assert live_gateway.gateway_env_value({}) == STAGING
+        assert live_gateway.gateway_env_value({"PROVENANCE_GATEWAY_URL": "https://gw.example"}) == "https://gw.example"
+        assert live_gateway.gateway_env_value({"PROVENANCE_GATEWAY_URL": PRODUCTION}) == SENTINEL
+        assert live_gateway.gateway_env_value({"INTEGRATION_GATEWAY_URL": PRODUCTION}) == SENTINEL
+        assert live_gateway.gateway_env_value(
+            {"PROVENANCE_GATEWAY_URL": PRODUCTION, "ALLOW_PRODUCTION_TESTS": "1"}) == PRODUCTION
+
+    def test_default_client_uses_staging(self):
+        import os
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        with live_gateway.pinned_gateway_env():
+            assert os.environ["PROVENANCE_GATEWAY_URL"] == STAGING
+            assert GatewayClient().base_url == STAGING
+            assert _child_gateway_url() == STAGING
+        assert "PROVENANCE_GATEWAY_URL" not in os.environ
+        assert GatewayClient().base_url == PRODUCTION  # the CLI default, outside
+
+    def test_default_client_uses_the_selected_url(self, monkeypatch):
+        import os
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        monkeypatch.setenv("INTEGRATION_GATEWAY_URL", "https://int.example")
+        monkeypatch.setenv("PROVENANCE_GATEWAY_URL", "http://localhost:8000")
+        with live_gateway.pinned_gateway_env():
+            assert GatewayClient().base_url == "https://int.example"
+            assert _child_gateway_url() == "https://int.example"
+        assert os.environ["PROVENANCE_GATEWAY_URL"] == "http://localhost:8000"
+
+    @pytest.mark.parametrize("var", ["INTEGRATION_GATEWAY_URL", "PROVENANCE_GATEWAY_URL"])
+    def test_refused_production_becomes_the_sentinel(self, monkeypatch, var):
+        import os
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        monkeypatch.setenv(var, PRODUCTION)
+        with live_gateway.pinned_gateway_env():
+            assert os.environ["PROVENANCE_GATEWAY_URL"] == SENTINEL
+            assert GatewayClient().base_url == SENTINEL
+            assert _child_gateway_url() == SENTINEL
+        assert os.environ.get(var) == PRODUCTION
+        if var == "INTEGRATION_GATEWAY_URL":
+            assert "PROVENANCE_GATEWAY_URL" not in os.environ
+
+    def test_production_with_opt_in(self, monkeypatch):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        monkeypatch.setenv("PROVENANCE_GATEWAY_URL", PRODUCTION)
+        monkeypatch.setenv("ALLOW_PRODUCTION_TESTS", "1")
+        with live_gateway.pinned_gateway_env():
+            assert GatewayClient().base_url == PRODUCTION
+
+    def test_restores_after_an_error(self):
+        import os
+
+        with pytest.raises(RuntimeError):
+            with live_gateway.pinned_gateway_env():
+                raise RuntimeError("boom")
+        assert "PROVENANCE_GATEWAY_URL" not in os.environ
+
+    def test_both_live_modules_use_the_pinning_fixture(self, monkeypatch):
+        fixtures = live_gateway.PINNED_ENV_FIXTURES
+        assert examples_tests._pinned_gateway_env in fixtures
+        module, _ = TestIntegrationModuleUsesSelection()._import(monkeypatch, {})
+        assert module._pinned_gateway_env in fixtures
