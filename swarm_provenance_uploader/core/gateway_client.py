@@ -186,6 +186,10 @@ def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
     return ways
 
 
+# The first suggestion for a 402 that the free tier can get past (#254)
+USE_FREE_TIER = "Use --free for the free tier."
+
+
 def paying_instead_warning(offers_mainnet: bool) -> str:
     """The real-money warning that goes with paying through --x402 instead (#254)."""
     if offers_mainnet:
@@ -410,6 +414,13 @@ class GatewayClient:
                 pass
             if not isinstance(accepts, list):
                 accepts = []
+            from .x402_client import normalize_network
+
+            offers_mainnet = any(
+                isinstance(opt, dict) and normalize_network(opt.get("network")) == "base"
+                for opt in accepts)
+            # --free first where it can help; --x402 only with the real-money warning (#254)
+            free_first = f"{USE_FREE_TIER} {paying_instead_warning(offers_mainnet)}"
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -419,17 +430,12 @@ class GatewayClient:
             code, message = self._gateway_error(response)
             if code or self.free_tier:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
-                from .x402_client import normalize_network
-
-                offers_mainnet = any(
-                    isinstance(opt, dict) and normalize_network(opt.get("network")) == "base"
-                    for opt in accepts)
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
                                              gateway_message=message, resets_at=resets_at,
                                              free_tier_used=bool(self.free_tier),
                                              offers_mainnet=offers_mainnet)
                 if error.free_tier_helps:
-                    hint = "Enable x402 with --x402 flag or use --free for free tier."
+                    hint = free_first
                 else:
                     # The free tier is no way forward (#254): what is, and
                     # paying only with the real-money warning.
@@ -444,13 +450,10 @@ class GatewayClient:
                 amounts = [opt.get("maxAmountRequired", "?") if isinstance(opt, dict) else "?"
                            for opt in accepts]
                 raise PaymentRequiredError(
-                    f"Payment required (amounts: {amounts}). "
-                    "Enable x402 with --x402 flag or use --free for free tier",
-                    payment_options=accepts,
+                    f"Payment required (amounts: {amounts}). {free_first}",
+                    payment_options=accepts, offers_mainnet=offers_mainnet,
                 )
-            raise PaymentRequiredError(
-                "Payment required. Enable x402 with --x402 flag or use --free for free tier"
-            )
+            raise PaymentRequiredError(f"Payment required. {free_first}")
 
         x402_client = self._get_x402_client()
 

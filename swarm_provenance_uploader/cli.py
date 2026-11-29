@@ -17,7 +17,7 @@ from . import config, __version__
 from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
-from .core.gateway_client import free_tier_alternatives, paying_instead_warning
+from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -800,7 +800,8 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                     + (f": {e.gateway_message}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
-            typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+            typer.echo(USE_FREE_TIER, err=True)
+            typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
         else:
             # The free tier is no way forward (#254): never suggest --free
             # again, and name --x402 only with the real-money warning.
@@ -813,7 +814,9 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
             typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
-        typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+        # --free first; --x402 only with the real-money warning (#254)
+        typer.echo(USE_FREE_TIER, err=True)
+        typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
     raise typer.Exit(code=1)
 
 
