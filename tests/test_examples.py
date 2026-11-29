@@ -1433,6 +1433,11 @@ def _live_demo_env(cli_path, environ=None):
 
 _LIVE_DEMO_SKIP_REASON = _live_demo_skip_reason()
 
+# While this module runs, PROVENANCE_GATEWAY_URL holds the selected gateway,
+# or a dead sentinel when production is refused: demos and clients that use
+# the default URL or inherit the environment never reach production (#258).
+_pinned_gateway_env = live_gateway.pinned_gateway_env_fixture()
+
 skip_if_no_gateway_upload = pytest.mark.skipif(
     _LIVE_DEMO_SKIP_REASON is not None,
     reason=_LIVE_DEMO_SKIP_REASON or "",

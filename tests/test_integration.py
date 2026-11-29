@@ -62,6 +62,11 @@ except live_gateway.ProductionGatewayRefused as exc:
     GATEWAY_URL = None
     GATEWAY_REFUSAL = str(exc)
 
+# While this module runs, PROVENANCE_GATEWAY_URL holds GATEWAY_URL, or a dead
+# sentinel when production is refused, so a GatewayClient() with the default
+# URL or a subprocess that inherits the environment never reaches production.
+_pinned_gateway_env = live_gateway.pinned_gateway_env_fixture()
+
 
 @pytest.fixture
 def gateway_url():
