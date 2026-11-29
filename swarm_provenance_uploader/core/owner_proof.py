@@ -80,6 +80,32 @@ class OwnerProof:
         return abs(self.age(now)) <= OWNER_PROOF_WINDOW_SECONDS - margin
 
 
+def _account(private_key: str, key_name: Optional[str] = None):
+    """The eth_account account for private_key; OwnerProofError without the key in the message."""
+    try:
+        from eth_account import Account
+    except ImportError:
+        raise OwnerProofError("Signing an owner proof needs eth-account. Install it with: "
+                              f"{INSTALL_ETH_ACCOUNT}", install=INSTALL_ETH_ACCOUNT) from None
+    try:
+        return Account.from_key(private_key)
+    except Exception:
+        # The original error can repeat the key: drop it.
+        where = f"The key in {key_name}" if key_name else "The owner proof key"
+        raise OwnerProofError(f"{where} is not a valid private key.") from None
+
+
+def owner_proof_address(private_key: str, key_name: Optional[str] = None) -> str:
+    """The address that would sign an owner proof with private_key, without signing.
+
+    Use it to check the key before anything is sent.
+
+    Raises:
+        OwnerProofError: If eth-account is not installed, or the key is not valid.
+    """
+    return _account(private_key, key_name).address
+
+
 def sign_owner_proof(private_key: str, stamp_id: str, timestamp: Optional[int] = None,
                      key_name: Optional[str] = None) -> OwnerProof:
     """Sign an owner proof for one upload to stamp_id.
@@ -98,18 +124,13 @@ def sign_owner_proof(private_key: str, stamp_id: str, timestamp: Optional[int] =
     if timestamp is None:
         timestamp = int(time.time())
     message = owner_proof_message(stamp_id, timestamp)
+    account = _account(private_key, key_name)
+    from eth_account.messages import encode_defunct
+
     try:
-        from eth_account import Account
-        from eth_account.messages import encode_defunct
-    except ImportError:
-        raise OwnerProofError("Signing an owner proof needs eth-account. Install it with: "
-                              f"{INSTALL_ETH_ACCOUNT}", install=INSTALL_ETH_ACCOUNT) from None
-    try:
-        account = Account.from_key(private_key)
         signed = account.sign_message(encode_defunct(text=message))
     except Exception:
-        # The original error can repeat the key: drop it.
         where = f"The key in {key_name}" if key_name else "The owner proof key"
-        raise OwnerProofError(f"{where} is not a valid private key.") from None
+        raise OwnerProofError(f"{where} could not sign the owner proof.") from None
     return OwnerProof(stamp_id=stamp_id.lower(), timestamp=timestamp, signer=account.address,
                       signature="0x" + bytes(signed.signature).hex())

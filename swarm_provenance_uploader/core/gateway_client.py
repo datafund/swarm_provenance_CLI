@@ -1446,6 +1446,45 @@ class GatewayClient:
 
     # --- Data ---
 
+    def _owner_proof_key(self, private_key: Optional[str] = None) -> Tuple[str, Optional[str]]:
+        """The key that signs owner proofs and a printable name of where it came from.
+
+        Raises:
+            OwnerProofError: If no key is configured. The message never contains the key.
+        """
+        from ..exceptions import OwnerProofError
+
+        key = private_key or self._x402_private_key
+        if key:
+            return key, None
+        from .x402_client import (INVALID_PRIVATE_KEY_ENV_MESSAGE, printable_key_env_name,
+                                  resolve_x402_private_key, x402_private_key_env_name)
+        key, key_name = resolve_x402_private_key()
+        if not key:
+            name = x402_private_key_env_name()
+            if name is None:
+                raise OwnerProofError(f"{INVALID_PRIVATE_KEY_ENV_MESSAGE}, so no x402 key was read "
+                                      "to sign the owner proof.")
+            raise OwnerProofError(
+                "An owner proof is signed with the x402 wallet key, and none is set. "
+                f"Put the key of the wallet that bought the stamp in {printable_key_env_name(name)}.")
+        return key, printable_key_env_name(key_name)
+
+    def owner_proof_signer(self, private_key: Optional[str] = None) -> str:
+        """The address that sign_owner_proof() would sign with, without signing anything.
+
+        Finds and checks the key as sign_owner_proof() does, so a caller can
+        stop before any request when owner proofs cannot be signed (#202).
+
+        Raises:
+            OwnerProofError: If no key is configured, the key is not valid, or
+                eth-account is not installed. The message never contains the key.
+        """
+        from .owner_proof import owner_proof_address
+
+        key, key_name = self._owner_proof_key(private_key)
+        return owner_proof_address(key, key_name=key_name)
+
     def sign_owner_proof(self, stamp_id: str, private_key: Optional[str] = None,
                          timestamp: Optional[int] = None):
         """Sign an owner proof for one upload to a stamp this wallet owns (#202).
@@ -1456,6 +1495,7 @@ class GatewayClient:
         found as for payments (X402_PRIVATE_KEY, the variable named by
         X402_PRIVATE_KEY_ENV, or SWARM_X402_PRIVATE_KEY). x402 does not need
         to be enabled. Pass the result to an upload method as `owner_proof`.
+        To check the key earlier without signing, use owner_proof_signer().
 
         Returns:
             OwnerProof
@@ -1465,23 +1505,9 @@ class GatewayClient:
                 eth-account is not installed. The message never contains the key.
             ValueError: If stamp_id is not 64 hex digits.
         """
-        from ..exceptions import OwnerProofError
         from .owner_proof import sign_owner_proof
 
-        key, key_name = private_key or self._x402_private_key, None
-        if not key:
-            from .x402_client import (INVALID_PRIVATE_KEY_ENV_MESSAGE, printable_key_env_name,
-                                      resolve_x402_private_key, x402_private_key_env_name)
-            key, key_name = resolve_x402_private_key()
-            if not key:
-                name = x402_private_key_env_name()
-                if name is None:
-                    raise OwnerProofError(f"{INVALID_PRIVATE_KEY_ENV_MESSAGE}, so no x402 key was read "
-                                          "to sign the owner proof.")
-                raise OwnerProofError(
-                    "An owner proof is signed with the x402 wallet key, and none is set. "
-                    f"Put the key of the wallet that bought the stamp in {printable_key_env_name(name)}.")
-            key_name = printable_key_env_name(key_name)
+        key, key_name = self._owner_proof_key(private_key)
         return sign_owner_proof(key, stamp_id, timestamp=timestamp, key_name=key_name)
 
     def _send_owner_proof_upload(self, url: str, params: dict, files: dict, headers: dict,
