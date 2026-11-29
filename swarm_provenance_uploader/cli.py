@@ -2124,8 +2124,9 @@ def _extend_ownership_hint(gateway_message: Optional[str]) -> None:
                    "extended directly. Take a stamp from the pool with upload --usePool: it is then "
                    "handed to you.", err=True)
     elif "not registered" in reason:
-        typer.echo("No wallet owns this stamp on this gateway, for example because it expired or was "
-                   "bought through another gateway, so this gateway cannot extend it.", err=True)
+        typer.echo("No wallet owns this stamp on this gateway, for example because it was bought "
+                   "outside this gateway or the gateway's ownership records were reset, so this "
+                   "gateway cannot extend it.", err=True)
     elif "stamp owned by" in reason and _backend_config["free_tier"]:
         # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
         typer.echo("A stamp you bought can be extended only with a paid request from the same "

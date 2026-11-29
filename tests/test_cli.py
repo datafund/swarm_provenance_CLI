@@ -8226,8 +8226,9 @@ class TestStampsExtendPaid:
                                     effect=self._denied(self.UNREGISTERED))
         assert result.exit_code == 1
         assert "stamp is not registered to any owner" in result.output
-        assert ("No wallet owns this stamp on this gateway, for example because it expired or was "
-                "bought through another gateway, so this gateway cannot extend it.") in result.output
+        assert ("No wallet owns this stamp on this gateway, for example because it was bought "
+                "outside this gateway or the gateway's ownership records were reset, so this "
+                "gateway cannot extend it.") in result.output
         assert "Run it again" not in result.output
         assert "--x402" not in result.output
 
