@@ -358,6 +358,17 @@ The payment settled, but the Swarm node did not confirm the stamp in time. The g
 
 The full stamp ID is printed when the stamp is bought, and again if the command then fails. Re-run the same command with `--stamp-id <id>` to use that stamp instead of buying another.
 
+### Uploading to your stamp without paying again
+
+A stamp bought with an x402 payment belongs to the paying wallet, and the gateway accepts uploads to it only from that wallet. Without a payment, such an upload fails with `HTTP 403 STAMP_OWNERSHIP_DENIED`. Add `--owner-proof` and `--stamp-id`: the CLI then signs an owner proof with the same x402 key and sends the upload on the free tier, so it is not paid, also with `--x402`:
+
+```bash
+X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
+  swarm-prov-upload upload --file data.txt --stamp-id <your_stamp_id> --owner-proof
+```
+
+The proof is valid for 5 minutes from the gateway's clock, so check the computer's clock if the gateway answers `OWNER_PROOF_INVALID` with "timestamp is stale or in the future". See [Uploading to a stamp you own](../README.md#uploading-to-a-stamp-you-own) for the details.
+
 ### "Refused the gateway's payment request; nothing was signed"
 
 Before signing, the CLI checks the gateway's payment request and refuses an option that:
