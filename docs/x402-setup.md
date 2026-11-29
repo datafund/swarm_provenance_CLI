@@ -117,7 +117,7 @@ Test USDC works only with the staging gateway. Point the CLI at it, in your shel
 
 ```bash
 export PROVENANCE_GATEWAY_URL=https://provenance-gateway.dev.datafund.io
-export X402_NETWORK=base-sepolia   # the default
+# No X402_NETWORK needed: the network follows the gateway (base-sepolia here)
 ```
 
 or in your `.env` file (without `export`), or for one command with `--gateway-url https://provenance-gateway.dev.datafund.io`.
@@ -155,9 +155,11 @@ X402_ENABLED=true
 
 # Wallet private key: not stored here, see "Private key" above
 
-# Network: base-sepolia (test USDC; the staging gateway) or base (real USDC;
-# the default gateway). The CAIP-2 ids eip155:84532 and eip155:8453 also work.
-X402_NETWORK=base-sepolia
+# Optional network: base-sepolia (test USDC; the staging gateway) or base (real
+# USDC; the default gateway). The CAIP-2 ids eip155:84532 and eip155:8453 also
+# work. Not set, the network follows the gateway: base for the default gateway,
+# base-sepolia for the staging gateway and any other URL.
+# X402_NETWORK=base
 
 # Optional: the staging gateway, for testing with test USDC
 # PROVENANCE_GATEWAY_URL=https://provenance-gateway.dev.datafund.io
@@ -167,6 +169,7 @@ X402_AUTO_PAY=false
 
 # Optional: Maximum auto-pay amount per payment in USD, used only with auto-pay
 # (a finite number of 0 or more). Keep it small on the default gateway (real USDC).
+# On Base mainnet, auto-pay needs this (or --max-pay) set above 0.
 X402_MAX_AUTO_PAY_USD=0.05
 
 # Optional: Only pay this recipient (the gateway operator's published pay-to address)
@@ -202,16 +205,16 @@ swarm-prov-upload x402 balance
 
 ### Interactive mode (default)
 
-When x402 is enabled and a request requires payment, you'll see a confirmation prompt. On the staging gateway (test USDC, the default `X402_NETWORK=base-sepolia`):
+When x402 is enabled and a request requires payment, you'll see a confirmation prompt. On the staging gateway (test USDC: with `X402_NETWORK` not set, the network follows the gateway and is `base-sepolia`):
 
 ```bash
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt
 ```
 
-On the default gateway (real USDC), check the amount before you confirm:
+On the default gateway (real USDC, network `base`), check the amount before you confirm. The prompt adds the line `Real money: this pays real USDC on Base mainnet.`:
 
 ```bash
-X402_NETWORK=base swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
 ```
 
 Output (staging):
@@ -236,8 +239,8 @@ Skip prompts for payments at or under your configured limit. On the default gate
 # Enable auto-pay for this command, on the staging gateway (test USDC)
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
 
-# The same on the default gateway (real USDC)
-X402_NETWORK=base swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
+# The same on the default gateway (real USDC): --max-pay is required there
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
 
 # Or set in environment
 export X402_AUTO_PAY=true
@@ -246,6 +249,8 @@ export X402_MAX_AUTO_PAY_USD=0.05
 # Turn it off for one command even if X402_AUTO_PAY=true
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 --no-auto-pay upload --file data.txt
 ```
+
+On Base mainnet, auto-pay is refused before anything is signed unless the limit was set explicitly, above 0, with `--max-pay` or `X402_MAX_AUTO_PAY_USD`. The built-in 1.00 does not count. The refusal also applies when a prompt could be shown: turn auto-pay off to confirm each payment instead.
 
 The limit is per payment. A payment above it is never signed automatically: the CLI asks instead, and library use without a confirmation callback refuses it before signing. `--no-x402` and `--no-free` likewise override `X402_ENABLED` and `FREE_TIER` for one command.
 
@@ -269,7 +274,7 @@ Gateway support: datafund/swarm_connect has it on `dev` (staging) and not yet in
 | | Default gateway (production) | Staging gateway |
 |---|---|---|
 | URL | `https://provenance-gateway.datafund.io` (the CLI's default) | `https://provenance-gateway.dev.datafund.io` |
-| Network | Base mainnet (`X402_NETWORK=base`) | Base Sepolia (`X402_NETWORK=base-sepolia`, the default) |
+| Network | Base mainnet (`base`, the network this gateway gets when none is set) | Base Sepolia (`base-sepolia`, the network this gateway gets when none is set) |
 | Money | **Real USDC**, `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | Test USDC from the faucet, `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
 | Use it for | Paying for real use | Integration testing only. It stores on the real Swarm network |
 
@@ -277,24 +282,26 @@ On both, the facilitator submits the transfer and pays the gas: the wallet needs
 
 The default gateway also has a free tier: `--free`, 3 requests per minute and 3 free small pooled stamps per client per day, no wallet needed.
 
-The CLI's default network stays `base-sepolia`, so nothing is paid by accident: against the default gateway, `--x402` stops with "No payment options for network 'base-sepolia'. Available: ['base']" and the message says how to go on.
+When `X402_NETWORK` and `--x402-network` are not set, the network follows the gateway: `base` for the default gateway and `base-sepolia` for the staging gateway. Any other gateway URL (a local or self-hosted gateway) gets `base-sepolia`, the safe choice; for a custom gateway that charges on Base mainnet, set `X402_NETWORK=base`. A network you set always wins, and `--x402-network` wins over `X402_NETWORK`. `swarm-prov-upload x402 status` shows the network in use and where it came from.
 
-**To test** without real money, use the staging gateway with the default network:
+Nothing is paid by accident: without auto-pay, every payment is prompted, and on Base mainnet auto-pay needs an explicit `--max-pay` or `X402_MAX_AUTO_PAY_USD`.
+
+**To test** without real money, use the staging gateway:
 
 ```bash
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt
 ```
 
-**To pay on the default gateway**, switch the network to `base` and leave auto-pay off. The CLI then asks before every payment, whatever the amount: check the amount in the prompt before you confirm.
+**To pay on the default gateway**, leave auto-pay off. The CLI then asks before every payment, whatever the amount: check the amount in the prompt before you confirm.
 
 ```bash
-X402_NETWORK=base swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
 ```
 
-`--max-pay` (`X402_MAX_AUTO_PAY_USD`) is the per-payment limit for auto-pay only; it does not limit a payment you confirm in the prompt. If you enable auto-pay, keep it small:
+`--max-pay` (`X402_MAX_AUTO_PAY_USD`) is the per-payment limit for auto-pay only; it does not limit a payment you confirm in the prompt. On Base mainnet, auto-pay needs it set above 0. Keep it small:
 
 ```bash
-X402_NETWORK=base swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
 ```
 
 The software is alpha: spend small amounts, and do not expect refunds.
@@ -380,7 +387,7 @@ The gateway's payment request names a different USDC signing domain than the tok
 
 The gateway doesn't support your configured network. Check that `X402_NETWORK` matches what the gateway accepts. The client treats the x402 v1 names and their CAIP-2 chain ids as the same network: `base-sepolia` is `eip155:84532` and `base` is `eip155:8453`.
 
-The common case is the default `base-sepolia` against the default gateway, which takes only `base` (real USDC). The message then says how to go on: set `X402_NETWORK=base` (or the global option `--x402-network base` before the command) to pay real USDC and check the amount in the payment prompt (with auto-pay, `--auto-pay` or `X402_AUTO_PAY=true`, keep `--max-pay` small), or use `--gateway-url https://provenance-gateway.dev.datafund.io` to test with test USDC, or `--free`. See [Production vs staging](#production-vs-staging).
+The common cases are `X402_NETWORK=base-sepolia` against the default gateway, which takes only `base` (real USDC), and a custom gateway that charges on `base` (a custom gateway gets `base-sepolia` when no network is set). The message names the exact option: run the command again with `--x402-network base` (`swarm-prov-upload --x402-network base <command>`), or set `X402_NETWORK=base`, to pay real USDC and check the amount in the payment prompt (with auto-pay, set a small `--max-pay`: auto-pay on Base mainnet needs one), or use `--gateway-url https://provenance-gateway.dev.datafund.io` to test with test USDC, or `--free`. The other way round, the message names `--x402-network base-sepolia`. An offer only on a network this client does not support ends with "This client pays only on base-sepolia or base." See [Production vs staging](#production-vs-staging).
 
 ## Security best practices
 
