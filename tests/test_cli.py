@@ -6167,7 +6167,11 @@ class TestPaymentPromptReviewCases:
         assert "The daily free allowance of 5 small stamps" in result.output
         assert "--x402" in result.output
         assert "2026-10-23T00:00:00Z" in result.output
-        assert "--free" not in result.output
+        # --free does not get past the pool allowance; it is named only for the
+        # direct purchase, which is not drawn from it (#254)
+        assert "--free for the free tier" not in result.output
+        assert result.output.count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
 
     def test_free_tier_402_shows_message_and_no_free_hint(self, requests_mock):
         """#139: with --free, a 402 means the free tier is no way forward (here: disabled)."""
@@ -11765,6 +11769,8 @@ class TestFreeAllowanceRefusal:
         assert result.exit_code == 1
         document = _one_json_document(result)
         assert document["error"] == "payment_required"
+        assert document["message"].startswith(
+            "Payment required (DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED): This client has used")
         assert "This client has used its 3 free small stamps for today." in document["message"]
         assert "real USDC on Base mainnet" in document["message"]
         assert "--free" not in document["message"]
@@ -11816,6 +11822,85 @@ class TestFreeAllowanceRefusal:
         assert result.exit_code == 1
         assert "staging gateway" not in result.output
         assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.output
+
+    @staticmethod
+    def _free_tier_disabled_402():
+        detail = {"x402Version": 1, "error": "Free tier is not available. Payment required.",
+                  "accepts": [{"scheme": "exact", "network": "base", "maxAmountRequired": "50000"}]}
+        return {**detail, "code": "HTTP_402", "message": detail["error"], "detail": detail}
+
+    @staticmethod
+    def _stub_usable_stamp(requests_mock):
+        requests_mock.get(f"{ALLOWANCE_GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "usable": True, "exists": True, "depth": 17, "amount": "1",
+            "bucketDepth": 16, "immutableFlag": False, "batchTTL": 3600})
+
+    def test_free_data_upload_402_with_stamp_id(self, requests_mock):
+        """The free data upload (POST /api/v1/data/) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/", status_code=402,
+                           json=self._free_tier_disabled_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--stamp-id", DUMMY_STAMP])
+        assert result.exit_code == 1
+        assert "Free tier is not available. Payment required." in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "--free" not in result.output
+
+    def test_free_manifest_upload_402_with_stamp_id_json(self, requests_mock):
+        """The free manifest upload (POST /api/v1/data/manifest) with --json: one document."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/manifest", status_code=402,
+                           json=self._free_tier_disabled_402())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--stamp-id", DUMMY_STAMP,
+                                              "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["message"].startswith(
+            "Payment required: Free tier is not available. Payment required.")
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.stderr
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.stderr
+        assert "--free" not in result.stdout + result.stderr
+
+    def test_allowance_402_without_free_suggests_free_direct_purchase(self, requests_mock):
+        """Without --free, a direct purchase needs --free (x402 off), so naming it is right here."""
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
+        assert "--free for the free tier" not in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+
+    def test_staging_hostname_matches_with_other_spelling(self, requests_mock):
+        """The staging check compares hostnames, so a different letter case or a trailing slash still matches."""
+        staging = "https://Provenance-Gateway.dev.datafund.io/"
+        base = "https://provenance-gateway.dev.datafund.io"
+        requests_mock.get(f"{base}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{base}/api/v1/pool/acquire", status_code=402,
+                           json=_allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", staging, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1, result.output
+        assert "staging gateway" not in result.output
 
     # The 429 form (staging, or x402 off): already shown as the gateway's error.
     # These pin that it keeps the reason and reset time and never suggests --free or --x402.

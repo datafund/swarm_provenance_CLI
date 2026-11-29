@@ -4025,3 +4025,15 @@ class TestFreeAllowanceRefusal402:
             client.acquire_stamp_from_pool(size="small")
         assert exc.value.offers_mainnet is False
         assert "on Base mainnet that is real money" in str(exc.value)
+
+    def test_without_free_the_direct_purchase_names_free(self, requests_mock):
+        """Not sent on the free tier: a direct purchase needs --free (x402 off), so it is named."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        text = str(exc.value)
+        assert "buy a stamp directly with --free, without --usePool" in text
+        assert "use --free for free tier" not in text
