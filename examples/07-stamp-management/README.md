@@ -83,7 +83,7 @@ swarm-prov-upload stamps check <stamp_id>
 
 ```bash
 # On the default gateway: a real USDC payment on Base mainnet (asks before it pays)
-X402_NETWORK=base swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48
+swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48
 
 # On the staging gateway (test USDC), for a stamp bought there
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 stamps extend <stamp_id> --duration-hours 48

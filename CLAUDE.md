@@ -124,7 +124,7 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads
 swarm-prov-upload stamps list
 swarm-prov-upload stamps list --full --wallet <address>   # Full IDs + labels, one wallet's stamps
 swarm-prov-upload stamps info <stamp_id>
-X402_NETWORK=base swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48   # Paid (real USDC); owner only
+swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48   # Paid (real USDC on the default gateway); owner only
 swarm-prov-upload stamps check <stamp_id>     # Health check
 swarm-prov-upload stamps pool-status          # Pool availability
 
@@ -145,7 +145,7 @@ swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x40
 
 # Upload with auto-pay (--max-pay is the per-payment limit for auto-pay only; keep it small:
 # the default gateway charges real USDC on Base mainnet)
-X402_NETWORK=base swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file /path/to/data.txt
+swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file /path/to/data.txt
 
 # Notary signing (gateway only)
 swarm-prov-upload notary info                           # Check notary service status

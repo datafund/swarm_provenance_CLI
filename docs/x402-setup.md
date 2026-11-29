@@ -143,7 +143,7 @@ The CLI reads the payment key from the `X402_PRIVATE_KEY` environment variable (
 X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload x402 status
 ```
 
-The same form works for any command, for example `swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt` (staging, test USDC) or `X402_NETWORK=base swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt` (the default gateway, real USDC). If you must keep the key in a `.env` file, make the file readable only by you (`chmod 600 .env`) and never commit it. Use a dedicated wallet that holds only what you plan to spend.
+The same form works for any command, for example `swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt` (staging, test USDC) or `swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt` (the default gateway, real USDC on Base mainnet: the network follows the gateway). If you must keep the key in a `.env` file, make the file readable only by you (`chmod 600 .env`) and never commit it. Use a dedicated wallet that holds only what you plan to spend.
 
 ### Environment variables
 
