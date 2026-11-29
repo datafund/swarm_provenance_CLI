@@ -142,7 +142,7 @@ The hint for `STAMP_OWNERSHIP_DENIED` depends on the gateway's reason:
 - "stamp is not registered to any owner": no wallet owns the stamp on this gateway, for example because it expired or was bought through another gateway. Use a stamp the gateway lists for your wallet (`stamps list --wallet <address>`), or buy a new one.
 - Any other reason: with `--owner-proof`, the hint names the signing wallet; without it, the CLI prints only the gateway's code and message.
 
-With `upload-collection --json`, a refusal by the gateway is `{"error": "upload_failed", "step": "upload", "code": ..., "status": ..., "message": ...}`, for example `"code": "OWNER_PROOF_INVALID", "status": 401`. `code` is left out when the gateway sent none. The document also has `hint` when the CLI gives one.
+With `upload-collection --json`, a refusal by the gateway is `{"error": "upload_failed", "step": "upload", "code": ..., "status": ..., "message": ...}`, for example `"code": "OWNER_PROOF_INVALID", "status": 401`. `status` is also given for an error page the gateway did not write, such as a proxy's 502, and for a refused redirect; `code` is left out when the gateway sent none. The document also has `hint` when the CLI gives one.
 
 ### Gateway errors
 
