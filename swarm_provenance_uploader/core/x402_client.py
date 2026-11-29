@@ -207,18 +207,17 @@ def _network_mismatch_hint(configured: str, available: list) -> str:
     if configured == "base-sepolia" and "base" in available:
         # --max-pay limits auto-pay only; without auto-pay the prompt is the check.
         return ("This gateway charges real USDC on Base mainnet. To pay there, run the command "
-                "again with --x402-network base: swarm-prov-upload --x402-network base <command>. "
-                "Or set X402_NETWORK=base (or the global option --x402-network base before the command). "
+                "again with: swarm-prov-upload --x402 --x402-network base <command>. "
+                "X402_NETWORK=base works too, but only when --x402-network is not given. "
                 "Then check the amount in the payment prompt before you confirm; with auto-pay "
                 "(--auto-pay or X402_AUTO_PAY=true), keep --max-pay small (for example 0.05): "
-                "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD. "
+                "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD above 0. "
                 f"To test with test USDC on Base Sepolia, use --gateway-url {STAGING_GATEWAY_URL}, "
                 "or --free for the rate-limited free tier.")
     if configured == "base" and "base-sepolia" in available:
         return ("This gateway takes test USDC on Base Sepolia. To pay it, run the command again "
-                "with --x402-network base-sepolia: swarm-prov-upload --x402-network base-sepolia <command>. "
-                "Or set X402_NETWORK=base-sepolia "
-                "(or the global option --x402-network base-sepolia before the command).")
+                "with: swarm-prov-upload --x402 --x402-network base-sepolia <command>. "
+                "X402_NETWORK=base-sepolia works too, but only when --x402-network is not given.")
     if not available & {"base", "base-sepolia"}:
         return "This client pays only on base-sepolia or base."
     return ""
