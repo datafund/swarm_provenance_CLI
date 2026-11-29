@@ -516,6 +516,35 @@ def test_max_auto_pay_kept_as_written(tmp_path, raw, kept):
     assert out == [repr(kept)]
 
 
+@pytest.mark.parametrize("raw, is_set", [("0.30", True), ("abc", True), ("0", True),
+                                         ("", False), ("  ", False), (None, False)])
+def test_max_auto_pay_set_only_when_written(tmp_path, raw, is_set):
+    """The built-in 1.00 does not count as a cap set by the user (#257)."""
+    tmp_path = tmp_path / "work"
+    tmp_path.mkdir()
+    env = _clean_env(PYTHONPATH=str(ROOT))
+    env.pop("X402_MAX_AUTO_PAY_USD", None)
+    if raw is not None:
+        env["X402_MAX_AUTO_PAY_USD"] = raw
+    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_MAX_AUTO_PAY_USD_SET))",
+               tmp_path, env)
+    assert out == [repr(is_set)]
+
+
+@pytest.mark.parametrize("raw, network", [("base", "'base'"), (" base ", "'base'"),
+                                          ("", "None"), (None, "None")])
+def test_x402_network_unset_is_none(tmp_path, raw, network):
+    """No built-in network: an unset or blank X402_NETWORK follows the gateway (#257)."""
+    tmp_path = tmp_path / "work"
+    tmp_path.mkdir()
+    env = _clean_env(PYTHONPATH=str(ROOT))
+    env.pop("X402_NETWORK", None)
+    if raw is not None:
+        env["X402_NETWORK"] = raw
+    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_NETWORK))", tmp_path, env)
+    assert out == [network]
+
+
 def test_chain_deploy_block_read_from_env(tmp_path):
     tmp_path = tmp_path / "work"
     tmp_path.mkdir()
