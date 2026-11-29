@@ -4475,7 +4475,15 @@ class TestIdempotencyVersionMismatch:
         assert "paid once, with x402 v1, and its result is stored" in message
         assert "--x402-protocol v1" in message and "X402_PROTOCOL=v1" in message
         assert "same --idempotency-key" in message
-        assert "not charged" in message
+        # The gateway's message already says it; the client does not repeat it
+        assert message.count("not charged") == 1
+
+    def test_says_not_charged_when_the_gateway_does_not(self, signing_x402, requests_mock):
+        answer = {"status_code": 409, "json": {"detail": {
+            "code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": "Paid with x402 v1.",
+            "original_x402_version": 1}}}
+        err = self._run(signing_x402, requests_mock, answer)
+        assert str(err).count("not charged") == 1
 
     def test_original_version_no_longer_accepted(self, signing_x402, requests_mock):
         err = self._run(signing_x402, requests_mock, self._mismatch(
@@ -4611,3 +4619,20 @@ class TestPaymentRequiredV2PaidPath:
         assert "accepts only x402 v1" in str(error)
         assert "--free" not in str(error)
         x402.sign_payment.assert_not_called()
+
+
+class TestVerboseReceiptIsCleaned:
+    """The verbose receipt line prints the cleaned transaction (#249, review round 1)."""
+
+    def test_escape_in_payment_response_is_not_printed(self, signing_x402, requests_mock, capsys):
+        receipt = {"success": True, "transaction": "0x" + "ab" * 32 + "\x1b[2Kevil",
+                   "network": "eip155:84532"}
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {"PAYMENT-RESPONSE": _v2_receipt_header(receipt)}},
+        ])
+        assert _paid_client(signing_x402).purchase_stamp(verbose=True) == DUMMY_STAMP
+        out = capsys.readouterr().out
+        assert "DEBUG: Payment successful" in out
+        assert "\x1b" not in out
+

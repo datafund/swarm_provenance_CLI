@@ -2072,3 +2072,37 @@ class TestV2OfferKeysTheGatewayDrops:
         assert payment["accepted"] == SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0]
         assert payment["resource"] == self.TOP
         assert payment["payload"]["authorization"]["value"] == "50000"
+
+
+class TestValidBeforeCap:
+    """validBefore never outlasts the offer's maxTimeoutSeconds (#249, review round 1)."""
+
+    @pytest.mark.parametrize("source", ["v2 header", "v1 body"])
+    def test_offer_timeout_caps_valid_before(self, real_eth_deps, source):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        if source == "v2 header":
+            requirements = _parsed(client, _with_offer(maxTimeoutSeconds=60), None)
+        else:
+            requirements = client.parse_402_response(
+                {**SAMPLE_402_RESPONSE, "accepts": [{**SAMPLE_402_RESPONSE["accepts"][0], "maxTimeoutSeconds": 60}]})
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(requirements.accepts[0], timeout_seconds=300))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 60)
+
+    def test_shorter_timeout_argument_still_wins(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        option = _parsed(client).accepts[0]  # maxTimeoutSeconds 300
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(option, timeout_seconds=30))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 30)
+
+    def test_offer_without_timeout_uses_the_argument(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        option = client.parse_402_response(SAMPLE_402_RESPONSE).accepts[0]  # no maxTimeoutSeconds
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(option, timeout_seconds=300))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 300)
+

@@ -55,23 +55,29 @@ def fake_gateway(live_check, monkeypatch):
     return made
 
 
+def _refused(live_check, argv, capsys):
+    """main() exits 2, the usage-error code its docstring names, with the reason on stderr."""
+    with pytest.raises(SystemExit) as exc_info:
+        live_check.main(argv)
+    assert exc_info.value.code == 2
+    return capsys.readouterr().err
+
+
 @pytest.mark.parametrize("url", [
     "https://provenance-gateway.datafund.io",
     "https://PROVENANCE-GATEWAY.datafund.io/",
+    "https://provenance-gateway.datafund.io./",
     "http://provenance-gateway.dev.datafund.io",
     "provenance-gateway.dev.datafund.io",
 ])
-def test_refuses_production_and_non_https(live_check, fake_gateway, key_file, url):
-    with pytest.raises(SystemExit) as exc_info:
-        live_check.main([key_file, "--gateway-url", url])
-    assert "Refused" in str(exc_info.value.code)
+def test_refuses_production_and_non_https(live_check, fake_gateway, key_file, url, capsys):
+    assert "Refused" in _refused(live_check, [key_file, "--gateway-url", url], capsys)
     assert fake_gateway == []
 
 
 @pytest.mark.parametrize("max_pay", ["0.11", "1", "0", "-0.05", "nan", "abc"])
-def test_refuses_a_limit_above_ten_cents(live_check, fake_gateway, key_file, max_pay):
-    with pytest.raises(SystemExit):
-        live_check.main([key_file, "--max-pay", max_pay])
+def test_refuses_a_limit_above_ten_cents(live_check, fake_gateway, key_file, max_pay, capsys):
+    assert "--max-pay" in _refused(live_check, [key_file, "--max-pay", max_pay], capsys)
     assert fake_gateway == []
 
 
@@ -112,18 +118,26 @@ def test_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeyp
     assert "cc" * 20 not in out
 
 
-def test_refuses_a_client_not_on_base_sepolia(live_check, monkeypatch, key_file):
+def test_refuses_a_client_not_on_base_sepolia(live_check, monkeypatch, key_file, capsys):
     client = MagicMock()
     client._get_x402_client.return_value = MagicMock(network="base", protocol="v2")
     monkeypatch.setattr(live_check, "GatewayClient", lambda **kwargs: client)
-    with pytest.raises(SystemExit, match="base-sepolia"):
-        live_check.main([key_file])
+    assert "base-sepolia" in _refused(live_check, [key_file], capsys)
     client.acquire_stamp_from_pool.assert_not_called()
 
 
-def test_empty_key_file_is_refused(live_check, fake_gateway, tmp_path):
+def test_empty_key_file_is_refused(live_check, fake_gateway, tmp_path, capsys):
     path = tmp_path / "key"
     path.write_text("\n")
-    with pytest.raises(SystemExit, match="empty"):
-        live_check.main([str(path)])
+    assert "empty" in _refused(live_check, [str(path)], capsys)
     assert fake_gateway == []
+
+
+def test_missing_key_file_is_refused(live_check, fake_gateway, tmp_path, capsys):
+    err = _refused(live_check, [str(tmp_path / "absent")], capsys)
+    assert "key file" in err and str(tmp_path) not in err
+    assert fake_gateway == []
+
+
+def test_argparse_usage_error_is_exit_2(live_check, capsys):
+    _refused(live_check, [], capsys)
