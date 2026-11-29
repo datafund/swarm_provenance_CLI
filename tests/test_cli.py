@@ -8163,7 +8163,9 @@ class TestStampsExtendPaid:
         err = exceptions.PaymentRequiredError("Payment required")
         result, _, _ = self._extend(mocker, "--duration-hours", "48", effect=err)
         assert result.exit_code == 1
-        assert "Use --x402" in result.output
+        # --free first; --x402 only with the real-money warning (#254)
+        assert "Use --free for the free tier." in result.output
+        assert "Paying with --x402 instead spends USDC; on Base mainnet that is real money." in result.output
         assert "Failed to extend stamp" not in result.output
 
     def _denied(self):
