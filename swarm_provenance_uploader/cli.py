@@ -829,7 +829,7 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     # With x402 off and a protocol the 402 does not offer, --x402 alone would
     # be refused: the library names the setting that pays it (#249)
     protocol_hint = getattr(e, "protocol_hint", None)
-    x402_flag = f"--x402 with {protocol_hint}" if protocol_hint else "--x402"
+    x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "

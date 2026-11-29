@@ -209,6 +209,14 @@ def _offered_versions(body, headers) -> set:
     return versions
 
 
+def _enable_x402_hint(x402_flag: str, protocol_hint: Optional[str]) -> str:
+    """The x402-off "enable x402 or use --free" hint (#249). Unchanged without a
+    protocol hint; with one, '--x402 --x402-protocol vN (or auto)' and no "flag"."""
+    if protocol_hint:
+        return f"Enable x402 with {x402_flag}, or use --free for the free tier"
+    return f"Enable x402 with {x402_flag} flag or use --free for free tier"
+
+
 def _generic_reason(message) -> bool:
     """Whether a gateway reason is only the generic "Payment required", which
     would repeat the "Payment required" the message starts with (#248, #249)."""
@@ -483,8 +491,8 @@ class GatewayClient:
             offered = _offered_versions(raw_body, response.headers)
             protocol_hint = None
             if protocol in ("v1", "v2") and len(offered) == 1 and int(protocol[1]) not in offered:
-                protocol_hint = f"--x402-protocol v{offered.pop()} or auto"
-            x402_flag = f"--x402 with {protocol_hint}" if protocol_hint else "--x402"
+                protocol_hint = f"--x402-protocol v{offered.pop()} (or auto)"
+            x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -501,18 +509,21 @@ class GatewayClient:
                                              free_tier_used=bool(self.free_tier))
                 error.protocol_hint = protocol_hint
                 if error.free_tier_helps:
-                    hint = f"Enable x402 with {x402_flag} flag or use --free for free tier"
+                    hint = _enable_x402_hint(x402_flag, protocol_hint)
                 else:
                     hint = f"Enable x402 with {x402_flag} to pay for this request"
                     if resets_at:
                         hint += f", or wait until the allowance resets at {resets_at}"
+                # A full stop between the gateway's reason and the hint, never two
+                reason = (f": {message}" + ("" if message.rstrip()[-1:] in ".!?" else ".")
+                          if message else ".")
                 error.args = ("Payment required" + (f" ({code})" if code else "")
-                              + (f": {message}" if message else ".") + f" {hint}.",)
+                              + reason + f" {hint}.",)
                 raise error
             if accepts:
                 error = PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "
-                    f"Enable x402 with {x402_flag} flag or use --free for free tier",
+                    + _enable_x402_hint(x402_flag, protocol_hint),
                     payment_options=accepts,
                 )
                 error.protocol_hint = protocol_hint
