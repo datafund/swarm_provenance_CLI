@@ -369,6 +369,17 @@ class TestOwnerProofUploads:
         _call(name, _client(base_url="http://localhost:8000"), _signed(), tmp_path)
         assert requests_mock.call_count == 1
 
+    def test_loopback_http_ignores_proxy_settings(self, name, requests_mock, tmp_path, eth, monkeypatch):
+        """A plain-http proof to this machine never goes to an HTTP_PROXY in cleartext."""
+        monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
+        monkeypatch.setenv("http_proxy", "http://proxy.example:3128")
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        path, answer, _ = UPLOADS[name]
+        requests_mock.post(f"http://127.0.0.1:8000{path}", **answer)
+        _call(name, _client(base_url="http://127.0.0.1:8000"), _signed(), tmp_path)
+        assert not requests_mock.request_history[0].proxies
+
     def test_redirect_is_not_followed(self, name, requests_mock, tmp_path, eth):
         path, _, _ = UPLOADS[name]
         requests_mock.post(f"{GW}{path}", status_code=307,
@@ -705,28 +716,74 @@ class TestCliErrors:
         assert TEST_ADDRESS in _out(result)
         assert "paid for it" in _out(result)
 
-    def test_denied_with_proof_json(self, requests_mock, with_key):
-        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: no",
-                     path="/api/v1/data/manifest")
-        result = _collection("--owner-proof", "--json")
-        assert result.exit_code == 1
-        document = _json_document(result)
-        assert document["code"] == "STAMP_OWNERSHIP_DENIED"
-        assert document["status"] == 403
-        assert TEST_ADDRESS in document["hint"]
+    # The three reasons of swarm_connect StampOwnershipManager.check_access, as
+    # _check_stamp_access sends them: "Access denied: <reason>".
+    OWNED = "Access denied: stamp owned by 0x12345678..., not accessible to wallet 0x2ccf1d1d..."
+    OWNED_NO_WALLET = "Access denied: stamp owned by 0x12345678..., not accessible to unauthenticated user"
+    POOL = "Access denied: stamp belongs to the gateway pool; acquire it first"
+    UNREGISTERED = "Access denied: stamp is not registered to any owner"
 
-    def test_denied_without_proof_suggests_the_flag(self, requests_mock):
-        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: not yours")
-        result = _upload(global_args=["--free"])
+    def _denied(self, requests_mock, message, proof, as_json):
+        path = "/api/v1/data/manifest" if as_json else "/api/v1/data/"
+        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", message, path=path)
+        args = ["--owner-proof"] if proof else []
+        global_args = [] if proof else ["--free"]
+        if as_json:
+            result = _collection(*args, "--json", global_args=global_args)
+            assert result.exit_code == 1
+            document = _json_document(result)
+            assert document["error"] == "upload_failed"
+            assert document["code"] == "STAMP_OWNERSHIP_DENIED"
+            assert document["status"] == 403
+            assert message in document["message"]
+            return document["hint"]
+        result = _upload(*args, global_args=global_args)
         assert result.exit_code == 1
         assert "STAMP_OWNERSHIP_DENIED" in _out(result)
-        assert "--owner-proof" in _out(result)
+        assert message in _out(result)
+        return _out(result)
 
-    def test_denied_without_proof_json_suggests_the_flag(self, requests_mock):
-        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: not yours",
-                     path="/api/v1/data/manifest")
-        result = _collection("--json", global_args=["--free"])
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_owned_by_another_wallet_with_proof(self, requests_mock, with_key, as_json):
+        hint = self._denied(requests_mock, self.OWNED, proof=True, as_json=as_json)
+        assert TEST_ADDRESS in hint and "paid for it" in hint
+        assert "--usePool" not in hint
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_owned_without_proof_suggests_the_flag(self, requests_mock, as_json):
+        hint = self._denied(requests_mock, self.OWNED_NO_WALLET, proof=False, as_json=as_json)
+        assert "--owner-proof" in hint
+
+    @pytest.mark.parametrize("proof", [True, False])
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_pool_stamp(self, requests_mock, monkeypatch, eth, proof, as_json):
+        if proof:
+            monkeypatch.setenv("X402_PRIVATE_KEY", TEST_KEY)
+        hint = self._denied(requests_mock, self.POOL, proof=proof, as_json=as_json)
+        assert "pool" in hint and "--usePool" in hint
+        assert "--owner-proof" not in hint
+        assert "set the x402 key" not in hint
+
+    @pytest.mark.parametrize("proof", [True, False])
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_unregistered_stamp(self, requests_mock, monkeypatch, eth, proof, as_json):
+        if proof:
+            monkeypatch.setenv("X402_PRIVATE_KEY", TEST_KEY)
+        hint = self._denied(requests_mock, self.UNREGISTERED, proof=proof, as_json=as_json)
+        assert "No wallet owns this stamp" in hint
+        assert "expired" in hint
+        assert "--owner-proof" not in hint
+        assert "set the x402 key" not in hint
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_unknown_reason_with_proof(self, requests_mock, with_key, as_json):
+        hint = self._denied(requests_mock, "Access denied: something new", proof=True, as_json=as_json)
+        assert TEST_ADDRESS in hint
+        assert "set the x402 key" not in hint and "--usePool" not in hint
+
+    def test_unknown_reason_without_proof_suggests_nothing(self, requests_mock):
+        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: something new")
+        result = _upload(global_args=["--free"])
         assert result.exit_code == 1
-        document = _json_document(result)
-        assert document["code"] == "STAMP_OWNERSHIP_DENIED"
-        assert "--owner-proof" in document["hint"]
+        assert "HTTP 403 STAMP_OWNERSHIP_DENIED: Access denied: something new" in _out(result)
+        assert "--owner-proof" not in _out(result)
