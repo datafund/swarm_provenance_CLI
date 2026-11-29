@@ -286,3 +286,65 @@ def test_no_test_file_hardcodes_production_as_a_live_default():
         text = (tests_dir / name).read_text()
         assert PRODUCTION not in text.replace(STAGING, ""), name
     assert live_gateway.GATEWAY_URL_VARS == ("INTEGRATION_GATEWAY_URL", "PROVENANCE_GATEWAY_URL")
+
+
+def _live_demo_functions(source):
+    """The functions in ``source`` decorated with @skip_if_no_gateway_upload."""
+    import ast
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            isinstance(d, ast.Name) and d.id == "skip_if_no_gateway_upload"
+            for d in node.decorator_list
+        ):
+            found.append(node)
+    return found
+
+
+def _live_demo_env_problems(source):
+    """Live demos that do not build their env with _live_demo_env, or that
+    copy os.environ (which would let the CLI use its production default)."""
+    import ast
+
+    problems = []
+    for func in _live_demo_functions(source):
+        calls = [n for n in ast.walk(func) if isinstance(n, ast.Call)]
+        if not any(isinstance(c.func, ast.Name) and c.func.id == "_live_demo_env" for c in calls):
+            problems.append(f"{func.name} (line {func.lineno}): does not call _live_demo_env")
+        for c in calls:
+            f = c.func
+            if (isinstance(f, ast.Attribute) and f.attr == "copy"
+                    and isinstance(f.value, ast.Attribute) and f.value.attr == "environ"
+                    and isinstance(f.value.value, ast.Name) and f.value.value.id == "os"):
+                problems.append(f"{func.name} (line {c.lineno}): uses os.environ.copy()")
+    return problems
+
+
+class TestLiveDemoEnvGuard:
+    """Every live demo in tests/test_examples.py gets the selected gateway (#258)."""
+
+    SOURCE = (Path(__file__).parent / "test_examples.py").read_text()
+
+    def test_all_live_demos_use_live_demo_env(self):
+        assert len(_live_demo_functions(self.SOURCE)) == 18
+        assert _live_demo_env_problems(self.SOURCE) == []
+
+    def test_guard_finds_os_environ_copy(self):
+        source = (
+            "@skip_if_no_gateway_upload\n"
+            "def test_demo(self):\n"
+            "    env = os.environ.copy()\n"
+        )
+        problems = _live_demo_env_problems(source)
+        assert any("does not call _live_demo_env" in p for p in problems)
+        assert any("uses os.environ.copy()" in p for p in problems)
+
+    def test_guard_finds_os_environ_copy_next_to_live_demo_env(self):
+        source = (
+            "@skip_if_no_gateway_upload\n"
+            "def test_demo(self):\n"
+            "    env = _live_demo_env(cli)\n"
+            "    env = os.environ.copy()\n"
+        )
+        assert _live_demo_env_problems(source) == ["test_demo (line 4): uses os.environ.copy()"]
