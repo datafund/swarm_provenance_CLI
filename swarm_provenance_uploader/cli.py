@@ -786,21 +786,28 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     Raises:
         typer.Exit: Always, with code 1.
     """
-    prefix = "Payment not made" if _x402_config["enabled"] else "Payment required"
-    message = str(e) if str(e).startswith(prefix) else f"{prefix}: {e}"
+    def prefixed(text):
+        # One prefix: the library's text may already start with "Payment required"
+        if text.startswith("Payment required"):
+            return text
+        return f"Payment not made: {text}" if _x402_config["enabled"] else f"Payment required: {text}"
+
     offered = getattr(e, "offered_version", None)
+    # The gateway's code and reset time stay (#139); --free only where it can help
     extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
-    _json_error("x402_version_unsupported", message, x402_enabled=bool(_x402_config["enabled"]),
+    _json_error("x402_version_unsupported", prefixed(str(e)), x402_enabled=bool(_x402_config["enabled"]),
                 offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
-    # The message carries the gateway's code and reason, and --free or the
-    # reset time where they help (GatewayClient._v2_only_paid_error)
-    typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    # The text gives the advice once, below, so the library's own is left out
+    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
+    helps = e.free_tier_helps and not _backend_config.get("free_tier")
+    free = ", or --free for the free tier" if helps else ""
+    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
     if offered in (1, 2):
         typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
-                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or auto).",
-                   err=True)
+                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
+                   f"auto){free}{wait}.", err=True)
     else:
-        typer.echo("Use --x402-protocol auto (or X402_PROTOCOL=auto).", err=True)
+        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
     raise typer.Exit(code=1)
 
 
@@ -813,8 +820,10 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     """
     if isinstance(e, exceptions.X402VersionUnsupportedError):
         _report_x402_version_unsupported(e)  # exits (#248, #249)
+    # One prefix: with x402 off the library's text already starts with "Payment required"
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]),
+                (str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"),
+                x402_enabled=bool(_x402_config["enabled"]),
                 **{k: v for k, v in (("code", getattr(e, "code", None)),
                                      ("resets_at", getattr(e, "resets_at", None))) if v})
     if _x402_config["enabled"]:

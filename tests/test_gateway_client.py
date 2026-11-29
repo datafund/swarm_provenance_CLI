@@ -4100,6 +4100,13 @@ class TestPaymentRequiredV2:
         error = self._disabled_error(requests_mock, "dual")
         assert error.payment_options == V1_402["accepts"]
 
+    def test_x402_disabled_plain_v2_only_starts_with_payment_required(self, requests_mock):
+        """One prefix, and no v2 advice: with x402 off this client pays v2 too (#248, #249)."""
+        error = self._disabled_error(requests_mock, "v2 only")
+        assert str(error).startswith("Payment required (amounts: ['50000']). ")
+        assert str(error).count("Payment required") == 1
+        assert "pays with x402 v2" not in str(error)
+
     def test_x402_disabled_v2_only_says_enable_x402(self, requests_mock):
         """With x402 off nothing is paid, and this client can pay v2: --x402 or --free (#249)."""
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError

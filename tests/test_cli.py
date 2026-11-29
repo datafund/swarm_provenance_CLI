@@ -12172,6 +12172,72 @@ class TestX402VersionThroughTheCli:
         stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
         assert "Free tier is not available. Payment required." in stderr
 
+    # Each piece of advice once in text mode, one prefix (#248, review round 4).
+    # Under #249 x402 off does not refuse a v2-only 402 (the client pays v2):
+    # the "off" cases get the ordinary payment-required advice once, and the
+    # "on" cases (protocol v1) the --x402-protocol advice once.
+    V2_TEXT_CASES = {
+        "off plain": ([], None, None, True),
+        "on plain": (["--x402"], None, None, True),
+        "off coded": ([], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "on coded": (["--x402"], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "off free": (["--free"], None, "Free tier is not available.", False),
+        "on free": (["--x402", "--free"], None, "Free tier is not available.", False),
+    }
+
+    def _case(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self.V2_TEXT_CASES[case]
+        if code or message:
+            self._coded_stub(requests_mock, code=code, message=message)
+        else:
+            self._v2_only(requests_mock)
+        if "--x402" in flags:
+            self._parsing_x402_client(mocker, "v1")
+            flags = [*flags, "--x402-protocol", "v1"]
+        return flags, code, message, free_helps
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_text_gives_each_advice_once(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self._case(requests_mock, mocker, case)
+
+        result = self._upload(*flags, [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "pays with x402 v2" not in stderr and "needs x402 v2" not in stderr
+        if case.startswith("on"):
+            assert stderr.count("--x402-protocol v2 or auto") == 1
+            assert "--x402 to pay" not in stderr and "Enable x402" not in stderr
+        else:
+            assert "--x402-protocol" not in stderr
+            assert stderr.count("Use --x402 to") == 1
+        assert stderr.count("--free for the free tier") == (1 if free_helps else 0)
+        assert stderr.count("wait until the allowance resets") == (1 if code else 0)
+        assert stderr.count("Payment required") <= 1
+        assert stderr.count("Payment not made") <= 1
+        assert "Payment not made: Payment required" not in stderr
+        if code:
+            assert stderr.count(code) == 1
+            assert stderr.count(message) == 1
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_json_message_keeps_the_advice(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self._case(requests_mock, mocker, case)
+
+        result = self._upload(*flags, ["--json"])
+
+        document = _one_json_document(result)
+        if case.startswith("on"):
+            assert document["error"] == "x402_version_unsupported"
+            assert document["message"].count("Set it to auto or v2 to pay with x402 v2") == 1
+            assert ("--free for the free tier" in document["message"]) is free_helps
+        else:
+            assert document["error"] == "payment_required"
+            assert "x402 v2" not in document["message"]
+        assert document["message"].count("Payment required") <= 1
+        assert not document["message"].startswith("Payment not made: Payment required")
+        assert not document["message"].startswith("Payment required: Payment required")
+
     def test_dual_with_x402_off_json_shows_the_header_amount(self, requests_mock):
         """With the default protocol the header's offer would be paid: its price is shown (#249)."""
         requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,

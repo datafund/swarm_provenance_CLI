@@ -106,7 +106,10 @@ class X402VersionUnsupportedError(PaymentRequiredError):
     `protocol` the setting that refused it ("v1" or "v2"). Nothing was
     signed. Auto-pay or a higher --max-pay cannot help; the other protocol
     setting (auto, or the offered version) or the free tier can.
+    `summary` is the message without that advice, or None.
     """
+
+    summary = None
 
     def __init__(self, message: str, payment_options: list = None,
                  offered_version: int = None, protocol: str = None, **kwargs):

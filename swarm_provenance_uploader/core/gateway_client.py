@@ -224,7 +224,9 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
     if resets_at:
         others.append(f"wait until the allowance resets at {resets_at}")
     way = f" Or {', or '.join(others)}." if others else ""
-    error.args = (f"{head}{refusal}{way}",)
+    # summary: the message without the advice, for a caller that gives its own (the CLI)
+    error.summary = f"{head}{refusal}"
+    error.args = (f"{error.summary}{way}",)
     return error
 
 
