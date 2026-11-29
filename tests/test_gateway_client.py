@@ -4212,3 +4212,59 @@ class TestPaymentRequiredV2:
 
         with pytest.raises(PaymentRequiredError, match="Invalid 402 response"):
             client.purchase_stamp()
+
+
+class TestPaymentRequiredV2PaidPath:
+    """With x402 on, a v2-only refusal keeps the gateway's code, reason and reset time (#248)."""
+
+    RESETS_AT = "2026-11-30T00:00:00Z"
+
+    def _refused(self, requests_mock, body, free_tier=False):
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=body,
+                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, free_tier=free_tier)
+        x402 = _parsing_x402_client()
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        x402.sign_payment.assert_not_called()
+        return exc.value
+
+    def test_coded_v2_only_keeps_code_reason_and_reset(self, requests_mock):
+        error = self._refused(requests_mock, {
+            "x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",
+            "message": "The daily free allowance has been used up.", "resets_at": self.RESETS_AT})
+
+        assert error.code == "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
+        assert error.gateway_message == "The daily free allowance has been used up."
+        assert error.resets_at == self.RESETS_AT
+        assert error.free_tier_helps is False
+        assert "DAILY_STAMP_ALLOWANCE_EXHAUSTED" in str(error)
+        assert "--free" not in str(error)
+        assert "Nothing was signed" in str(error)
+        assert len(error.payment_options) == 1
+
+    def test_reset_time_under_detail_is_read_and_cleaned(self, requests_mock):
+        detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",
+                  "message": "Used up.", "resets_at": self.RESETS_AT + "\x1b[8m"}
+        error = self._refused(requests_mock, {"detail": detail})
+        assert error.resets_at == self.RESETS_AT
+        assert "\x1b" not in str(error)
+
+    def test_free_tier_request_is_not_told_to_use_free(self, requests_mock):
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [], "code": "HTTP_402",
+                                              "message": "Free tier is not available."},
+                              free_tier=True)
+        assert error.free_tier_used is True
+        assert error.free_tier_helps is False
+        assert "--free" not in str(error)
+
+    def test_plain_v2_only_still_offers_free(self, requests_mock):
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [], "code": "HTTP_402",
+                                              "message": "Payment required"})
+        assert error.code is None
+        assert error.free_tier_helps is True
+        assert "--free" in str(error)
+        assert "Nothing was signed" in str(error)

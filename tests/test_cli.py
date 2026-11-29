@@ -11884,6 +11884,44 @@ class TestX402VersionThroughTheCli:
         assert "--free" not in document["message"]
         assert "--x402" not in document["message"]
 
+    def test_coded_v2_only_x402_on_text(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        x402 = self._parsing_x402_client(mocker)
+
+        result = self._upload("--x402", [])
+
+        assert result.exit_code == 1
+        stderr = self._assert_v2_advice(result.stderr, free_helps=False)
+        assert self.CODE in stderr
+        assert "The daily free allowance has been used up." in stderr
+        assert self.RESETS_AT in stderr
+        assert "--auto-pay" not in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_coded_v2_only_x402_on_json(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        self._parsing_x402_client(mocker)
+
+        result = self._upload("--x402", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["x402_enabled"] is True
+        assert document["code"] == self.CODE
+        assert document["resets_at"] == self.RESETS_AT
+        assert "The daily free allowance has been used up." in document["message"]
+        assert "--free" not in document["message"]
+
+    def test_free_tier_v2_only_x402_on_text(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+        self._parsing_x402_client(mocker)
+
+        result = self._upload("--x402", "--free", [])
+
+        assert result.exit_code == 1
+        self._assert_v2_advice(result.stderr, free_helps=False)
+
     def test_dual_with_x402_off_json_shows_the_body_amount(self, requests_mock):
         """One payment_required document, priced from the v1 body that would be paid."""
         requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
