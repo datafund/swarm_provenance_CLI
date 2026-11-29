@@ -121,7 +121,7 @@ swarm-prov-upload upload-collection ./mydir --stamp-id <your_stamp_id> --owner-p
 - The CLI signs an owner proof with the x402 key: the key in `X402_PRIVATE_KEY`, in the variable named by `X402_PRIVATE_KEY_ENV`, or in the legacy `SWARM_X402_PRIVATE_KEY`, the same lookup as for payments. `--x402` is not needed. The CLI reads and checks the key before its first request to the gateway (the stamp check): with no key, or a key that is not valid, the command exits with an error and sends nothing. It signs the proof later, just before the upload.
 - The upload goes on the free tier (`X-Payment-Mode: free`, with the free tier's rate limit) and is never paid, also with `--x402`. If the gateway asks for a payment anyway, nothing is signed or paid.
 - The proof is valid for 5 minutes from the gateway's clock and covers one upload. The CLI signs a new one for each command, just before the upload.
-- The proof lets whoever holds it make one upload to your stamp, so the CLI sends it only to the configured gateway: never over plain `http` (except to `localhost`), and not along a redirect. It never prints the signature.
+- The proof lets whoever holds it make one upload to your stamp, so the CLI sends it only to the configured gateway: never over plain `http` (except to this machine (`localhost`, a `127.x.x.x` address or `::1`)), and not along a redirect. Over plain `http` to this machine, it ignores proxy settings such as `HTTP_PROXY`, so the proof does not pass through a proxy in cleartext. It never prints the signature.
 - Requires `eth-account` (included in the `x402` extra).
 
 If the gateway refuses the proof, the CLI prints its code and message with a hint:
@@ -135,7 +135,12 @@ The x402 wallet 0x... does not own this stamp. A stamp belongs to the wallet tha
 
 If the gateway answers `OWNER_PROOF_INVALID` for any other reason (for example "signature is not valid"), it could not read the proof: something on the way, such as a proxy, may have changed or dropped the `X-Owner-*` headers. Run the command again to sign a new proof. A proof signed with the wrong key is still valid; the gateway answers it with `STAMP_OWNERSHIP_DENIED`.
 
-An upload without `--owner-proof` that gets `STAMP_OWNERSHIP_DENIED` on the free tier suggests `--owner-proof`. With `upload-collection --json`, both errors are `{"error": "upload_failed", "step": "upload", "code": "OWNER_PROOF_INVALID", "status": 401, "message": ..., "hint": ...}` (or `STAMP_OWNERSHIP_DENIED` and 403).
+The hint for `STAMP_OWNERSHIP_DENIED` depends on the gateway's reason:
+
+- "stamp owned by ...": with `--owner-proof`, the hint names the x402 wallet that signed and says that the stamp belongs to the wallet that paid for it. Without `--owner-proof`, on an unpaid upload, the hint suggests `--owner-proof`.
+- "stamp belongs to the gateway pool": the stamp is pool inventory that nobody owns yet. Take a stamp with `--usePool` instead of `--stamp-id`.
+- "stamp is not registered to any owner": no wallet owns the stamp on this gateway, for example because it expired or was bought through another gateway. Use a stamp the gateway lists for your wallet (`stamps list --wallet <address>`), or buy a new one.
+- Any other reason: with `--owner-proof`, the hint names the signing wallet; without it, the CLI prints only the gateway's code and message. With `upload-collection --json`, both errors are `{"error": "upload_failed", "step": "upload", "code": "OWNER_PROOF_INVALID", "status": 401, "message": ..., "hint": ...}` (or `STAMP_OWNERSHIP_DENIED` and 403).
 
 ### Gateway errors
 
