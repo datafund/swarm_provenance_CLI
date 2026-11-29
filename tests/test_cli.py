@@ -8191,10 +8191,22 @@ class TestStampsExtendPaid:
         assert "--x402" in result.output
         # --x402 only with the real-money warning; no offer here, so the general wording (#254)
         assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
+                "Run it again without --free.\n"
                 "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") \
             in result.output
         assert result.output.count("--x402") == 1
         assert "use --x402 instead of --free" not in result.output
+
+    def test_ownership_denied_with_x402_and_free_says_only_drop_free(self, mocker):
+        """--x402 is already on: --free makes the request unpaid, so only dropping --free helps (#254)."""
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--x402", "--free"],
+                                    effect=self._denied())
+        assert result.exit_code == 1
+        assert result.output.count("Failed to extend stamp") == 1
+        assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
+                "Run it again without --free.\n") in result.output
+        assert "Paying with --x402 instead" not in result.output
+        assert "--x402" not in result.output
 
     def test_ownership_denied_without_free_tier_has_no_hint(self, mocker):
         result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--x402"],
