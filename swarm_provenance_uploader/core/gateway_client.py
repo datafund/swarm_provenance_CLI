@@ -31,6 +31,7 @@ from ..exceptions import (
     PaymentOutcomeUnknownError,
     PaymentRejectedError,
     PaymentRequiredError,
+    X402VersionUnsupportedError,
     PaymentSettledNotDeliveredError,
     PaymentResultUnreadableError,
     StampPurchasePendingError,
@@ -160,28 +161,37 @@ def _gateway_identifier(value) -> Optional[str]:
     return _sanitize_gateway_text(value) if isinstance(value, str) else None
 
 
-def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list]:
-    """(amounts, payment options) of a 402 shown while x402 is off (#248).
+def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list, bool]:
+    """(amounts, payment options, v2 only) of a 402 shown while x402 is off (#248).
 
-    Read the way a payment reads them: the PAYMENT-REQUIRED header first, then
-    the body, so both 402 shapes show the same price. An x402 v1 body keeps its
-    own offers as the payment options. When neither can be parsed, the body's
-    raw offers are shown as before, with a v2 offer's `amount`.
+    The same choice as X402Client.payable_requirements(): the offer that would
+    be paid. A dual 402 (PAYMENT-REQUIRED plus a v1 body) shows the v1 body's
+    amounts, with the body's raw offers as the payment options. The header is
+    used only when there is no usable v1 body; v2 only is then True. When
+    neither can be parsed, the body's raw offers are shown, with a v2 offer's
+    `amount`.
     """
     from .x402_client import parse_payment_required
 
-    try:
-        requirements = parse_payment_required(body, headers)
-    except PaymentRequiredError:
-        requirements = None
+    def parsed(*args):
+        try:
+            return parse_payment_required(*args)
+        except PaymentRequiredError:
+            return None
+
+    requirements = parsed(body, headers)
+    if requirements is not None and requirements.x402Version != 1:
+        v1 = parsed(body)
+        if v1 is not None and v1.x402Version == 1 and v1.accepts:
+            requirements = v1
     if requirements is not None and requirements.accepts:
         amounts = [option.maxAmountRequired for option in requirements.accepts]
-        if requirements.x402Version == 1 and accepts:
-            return amounts, accepts
-        return amounts, [option.model_dump(exclude_none=True) for option in requirements.accepts]
+        if requirements.x402Version == 1:
+            return amounts, accepts or [o.model_dump(exclude_none=True) for o in requirements.accepts], False
+        return amounts, [o.model_dump(exclude_none=True) for o in requirements.accepts], True
     amounts = [opt.get("maxAmountRequired", opt.get("amount", "?")) if isinstance(opt, dict) else "?"
                for opt in accepts]
-    return amounts, accepts
+    return amounts, accepts, False
 
 
 class GatewayClient:
@@ -394,7 +404,7 @@ class GatewayClient:
             if not isinstance(accepts, list):
                 accepts = []
             # The PAYMENT-REQUIRED header first, as when paying (#248)
-            amounts, accepts = _offered_amounts(raw_body, response.headers, accepts)
+            amounts, accepts, v2_only = _offered_amounts(raw_body, response.headers, accepts)
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -416,6 +426,15 @@ class GatewayClient:
                 error.args = ("Payment required" + (f" ({code})" if code else "")
                               + (f": {message}" if message else ".") + f" {hint}.",)
                 raise error
+            if accepts and v2_only:
+                # --x402 cannot help: this client pays x402 v1 only (#248)
+                raise X402VersionUnsupportedError(
+                    f"Payment required (amounts: {amounts}). This gateway needs x402 v2 "
+                    "payments for this request, and this version of the client pays with "
+                    "x402 v1 only. Use --free for the free tier, or a version of the client "
+                    "that pays with x402 v2",
+                    payment_options=accepts,
+                )
             if accepts:
                 raise PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "

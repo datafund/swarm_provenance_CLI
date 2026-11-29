@@ -24,6 +24,7 @@ from ..exceptions import (
     PaymentRequiredError,
     PaymentRequirementsError,
     X402ConfigurationError,
+    X402VersionUnsupportedError,
     X402NetworkError,
 )
 from ..models import (
@@ -431,9 +432,45 @@ def _header_failure(value) -> Tuple[Optional[dict], Optional[str]]:
     accepts = obj.get("accepts")
     if not isinstance(accepts, list) or not accepts:
         return None, "has no payment offers"
-    if not isinstance(obj.get("resource"), dict):
+    resource = obj.get("resource")
+    if not isinstance(resource, dict):
         return None, "has no resource"
+    if not isinstance(resource.get("url"), str) or not resource["url"]:
+        return None, "has no resource url"
+    for index, offer in enumerate(accepts):
+        failure = _v2_offer_failure(offer)
+        if failure is not None:
+            return None, f"offer {index} {failure}"
     return obj, None
+
+
+# CAIP-2, as swarm_connect app/x402/models_v2.py (and @x402/core) check it.
+_CAIP2_RE = re.compile(r"[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}")
+
+
+def _v2_offer_failure(offer) -> Optional[str]:
+    """Why a v2 offer is one the gateway's own v2 model would refuse, or None.
+
+    The same rules as swarm_connect app/x402/models_v2.py PaymentRequirementsV2:
+    a decimal integer string `amount`, non-empty `scheme`, `asset` and
+    `payTo`, a CAIP-2 `network`, and a positive integer `maxTimeoutSeconds`.
+    Never names the value.
+    """
+    if not isinstance(offer, dict):
+        return "is not an object"
+    amount = offer.get("amount")
+    if not isinstance(amount, str) or not _AMOUNT_RE.fullmatch(amount):
+        return "has no amount as a decimal integer string"
+    for field in ("scheme", "asset", "payTo"):
+        if not isinstance(offer.get(field), str) or not offer[field]:
+            return f"has no {field}"
+    network = offer.get("network")
+    if not isinstance(network, str) or not _CAIP2_RE.fullmatch(network):
+        return "has no CAIP-2 network"
+    timeout = offer.get("maxTimeoutSeconds")
+    if type(timeout) is not int or timeout <= 0:
+        return "has no positive integer maxTimeoutSeconds"
+    return None
 
 
 def _validation_failure(exc: ValidationError) -> str:
@@ -696,7 +733,7 @@ class X402Client:
             v1 = None
         if v1 is not None and v1.x402Version == 1:
             return v1
-        raise PaymentRequiredError(
+        raise X402VersionUnsupportedError(
             "The gateway accepts only x402 v2 payments for this request, and this version "
             "of the client pays with x402 v1 only. Nothing was signed.",
             payment_options=[option.model_dump() for option in requirements.accepts],

@@ -99,6 +99,14 @@ class PaymentRequiredError(X402Error):
         return not self.free_tier_used and self.code not in self.FREE_TIER_DOES_NOT_HELP
 
 
+class X402VersionUnsupportedError(PaymentRequiredError):
+    """The 402 offers only x402 v2 payments, and this client pays with x402 v1 only (#248).
+
+    Nothing was signed. Auto-pay or a higher --max-pay cannot help; the free
+    tier (when the gateway has one) or a client that pays x402 v2 can.
+    """
+
+
 class InsufficientBalanceError(X402Error):
     """Wallet USDC balance too low for required payment."""
 
