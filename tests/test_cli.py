@@ -1068,7 +1068,7 @@ class TestRealMoneyTexts:
         assert "real USDC on Base mainnet" in output
         assert "X402_NETWORK=base " in output
         assert f"--gateway-url {STAGING_GATEWAY}" in output
-        assert "swarm-prov-upload --x402-network base <command>" in output  # the exact option (#257)
+        assert "swarm-prov-upload --x402 --x402-network base <command>" in output  # the exact command (#257)
 
 
 class TestX402GlobalFlags:

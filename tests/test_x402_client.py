@@ -278,7 +278,9 @@ class TestX402ClientSelectPaymentOption:
             f"No payment options for network 'base-sepolia'. Available: ['{gateway_network}']. This gateway")
         assert "real USDC on Base mainnet" in message
         assert "X402_NETWORK=base " in message
-        assert "(or the global option --x402-network base before the command)" in message
+        # The copyable command keeps --x402; no second aside naming the option (#257 review)
+        assert "swarm-prov-upload --x402 --x402-network base <command>" in message
+        assert "(or the global option" not in message
         # --max-pay limits auto-pay only; without auto-pay the prompt is the check (#250 review)
         assert "check the amount in the payment prompt" in message
         assert "with auto-pay (--auto-pay or X402_AUTO_PAY=true), keep --max-pay small" in message
@@ -293,7 +295,8 @@ class TestX402ClientSelectPaymentOption:
 
         assert f"Available: ['{gateway_network}']. This gateway takes test USDC on Base Sepolia" in message
         assert "X402_NETWORK=base-sepolia" in message
-        assert "(or the global option --x402-network base-sepolia before the command)" in message
+        assert "swarm-prov-upload --x402 --x402-network base-sepolia <command>" in message
+        assert "(or the global option" not in message
         assert "real USDC" not in message
 
     @pytest.mark.parametrize("configured, available, expected", [
@@ -1248,15 +1251,16 @@ class TestMismatchHintNamesTheOption:
     def test_mainnet_offer_names_x402_network_base(self, mock_eth_deps):
         message = TestX402ClientSelectPaymentOption._mismatch_message("base-sepolia", "base")
 
-        assert "--x402-network base:" in message
-        assert "swarm-prov-upload --x402-network base <command>" in message
+        assert "run the command again with: swarm-prov-upload --x402 --x402-network base <command>." in message
+        assert "X402_NETWORK=base works too, but only when --x402-network is not given." in message
         assert "real USDC on Base mainnet" in message
-        assert "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD" in message
+        assert "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD above 0." in message
 
     def test_testnet_offer_names_x402_network_base_sepolia(self, mock_eth_deps):
         message = TestX402ClientSelectPaymentOption._mismatch_message("base", "base-sepolia")
 
-        assert "swarm-prov-upload --x402-network base-sepolia <command>" in message
+        assert "run the command again with: swarm-prov-upload --x402 --x402-network base-sepolia <command>." in message
+        assert "X402_NETWORK=base-sepolia works too, but only when --x402-network is not given." in message
         assert "real USDC" not in message
 
     @pytest.mark.parametrize("available", [["polygon"], ["eip155:1"], []])
