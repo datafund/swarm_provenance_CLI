@@ -12006,7 +12006,7 @@ class TestFreeAllowanceRefusal:
         assert "buy a stamp directly" in result.output
         assert ("Instead, you can:\n"
                 f"  - wait until the allowance resets at {ALLOWANCE_RESETS_AT}\n"
-                "  - buy a stamp directly, without --usePool (a direct purchase is not drawn from the "
+                "  - buy a stamp directly without --usePool (a direct purchase is not drawn from the "
                 "pool allowance)\n"
                 "  - test on the staging gateway (--gateway-url https://provenance-gateway.dev.datafund.io)"
                 ) in result.output
