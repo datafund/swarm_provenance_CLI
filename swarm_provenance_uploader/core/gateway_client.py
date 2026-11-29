@@ -194,6 +194,21 @@ def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tu
     return amounts, accepts
 
 
+def _offered_versions(body, headers) -> set:
+    """The x402 versions a 402 offers: 2 for a usable v2 header or v2 body, 1 for a v1 body with offers."""
+    from .x402_client import parse_payment_required
+
+    versions = set()
+    for args in ((body, headers), (body,)):
+        try:
+            requirements = parse_payment_required(*args)
+        except PaymentRequiredError:
+            continue
+        if requirements.accepts:
+            versions.add(requirements.x402Version)
+    return versions
+
+
 def _generic_reason(message) -> bool:
     """Whether a gateway reason is only the generic "Payment required", which
     would repeat the "Payment required" the message starts with (#248, #249)."""
@@ -462,6 +477,14 @@ class GatewayClient:
             protocol = parse_protocol(self._x402_protocol if self._x402_protocol is not None
                                       else os.getenv("X402_PROTOCOL")) or "auto"
             amounts, accepts = _offered_amounts(raw_body, response.headers, accepts, protocol)
+            # With v1 or v2 set and only the other version offered, --x402 alone
+            # would be refused: name the setting that pays it (#249). The
+            # amounts are then those of the offer the 402 has.
+            offered = _offered_versions(raw_body, response.headers)
+            protocol_hint = None
+            if protocol in ("v1", "v2") and len(offered) == 1 and int(protocol[1]) not in offered:
+                protocol_hint = f"--x402-protocol v{offered.pop()} or auto"
+            x402_flag = f"--x402 with {protocol_hint}" if protocol_hint else "--x402"
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -476,21 +499,24 @@ class GatewayClient:
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
                                              gateway_message=message, resets_at=resets_at,
                                              free_tier_used=bool(self.free_tier))
+                error.protocol_hint = protocol_hint
                 if error.free_tier_helps:
-                    hint = "Enable x402 with --x402 flag or use --free for free tier"
+                    hint = f"Enable x402 with {x402_flag} flag or use --free for free tier"
                 else:
-                    hint = "Enable x402 with --x402 to pay for this request"
+                    hint = f"Enable x402 with {x402_flag} to pay for this request"
                     if resets_at:
                         hint += f", or wait until the allowance resets at {resets_at}"
                 error.args = ("Payment required" + (f" ({code})" if code else "")
                               + (f": {message}" if message else ".") + f" {hint}.",)
                 raise error
             if accepts:
-                raise PaymentRequiredError(
+                error = PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "
-                    "Enable x402 with --x402 flag or use --free for free tier",
+                    f"Enable x402 with {x402_flag} flag or use --free for free tier",
                     payment_options=accepts,
                 )
+                error.protocol_hint = protocol_hint
+                raise error
             raise PaymentRequiredError(
                 "Payment required. Enable x402 with --x402 flag or use --free for free tier"
             )
@@ -1220,22 +1246,23 @@ class GatewayClient:
             gateway_message = _sanitize_gateway_text(body.get("message"), limit=500)
             original = body.get("original_x402_version")
             original = original if type(original) is int and original in (1, 2) else None
+            # The gateway's message gives the advice (retry with a newly signed
+            # payment of that version, or do not pay again); the client adds
+            # only what it does not say: the flag that picks the version.
             if original is not None and body.get("original_x402_version_accepted") is not False:
-                hint = (f"To get the stored result, repeat the command with the same "
-                        f"--idempotency-key and --x402-protocol v{original} "
-                        f"(or X402_PROTOCOL=v{original}).")
+                hint = (f"Use --x402-protocol v{original} (or X402_PROTOCOL=v{original}) with "
+                        "the same --idempotency-key.")
             elif original is not None:
-                hint = (f"The gateway no longer accepts x402 v{original}, so --x402-protocol "
-                        f"v{original} cannot fetch the stored result; do not pay again for it.")
+                hint = ("" if gateway_message else
+                        f"The gateway no longer accepts x402 v{original}; do not pay again for it.")
             else:
                 hint = ("Repeat the command with the same --idempotency-key and the x402 version "
                         "of the first run (--x402-protocol v1 or v2).")
+            not_charged = "" if "not charged" in (gateway_message or "") else " This retry was not charged."
             raise IdempotencyKeyError(
                 f"The gateway refused this retry ({code})"
                 + (f": {gateway_message}" if gateway_message else ".")
-                + f" {hint}"
-                # The gateway's message says so already; say it once
-                + ("" if "not charged" in (gateway_message or "") else " This retry was not charged."),
+                + not_charged + (f" {hint}" if hint else ""),
                 code=code, idempotency_key=key,
             )
         if code == "IDEMPOTENCY_KEY_IN_PROGRESS":

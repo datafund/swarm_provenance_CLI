@@ -826,6 +826,10 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                 x402_enabled=bool(_x402_config["enabled"]),
                 **{k: v for k, v in (("code", getattr(e, "code", None)),
                                      ("resets_at", getattr(e, "resets_at", None))) if v})
+    # With x402 off and a protocol the 402 does not offer, --x402 alone would
+    # be refused: the library names the setting that pays it (#249)
+    protocol_hint = getattr(e, "protocol_hint", None)
+    x402_flag = f"--x402 with {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
@@ -837,14 +841,14 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                     + (f": {e.gateway_message}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
-            typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+            typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
         else:
-            typer.echo("Use --x402 to pay for this request"
+            typer.echo(f"Use {x402_flag} to pay for this request"
                        + (f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else "")
                        + ".", err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
-        typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+        typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
     raise typer.Exit(code=1)
 
 
