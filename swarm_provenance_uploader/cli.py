@@ -2582,7 +2582,9 @@ def x402_info():
 
     typer.echo("\n3. Fund the wallet with USDC (no ETH needed: the facilitator pays gas).")
     typer.echo(f"   The default gateway ({config.GATEWAY_DEFAULT_URL}) charges")
-    typer.echo("   real USDC on Base mainnet. Pay it with X402_NETWORK=base (or --x402-network base).")
+    typer.echo("   real USDC on Base mainnet. The network follows the gateway: base (real USDC)")
+    typer.echo("   on the default gateway, base-sepolia on the staging gateway. X402_NETWORK or")
+    typer.echo("   --x402-network sets it for any other gateway.")
     typer.echo("   Test USDC on Base Sepolia (https://faucet.circle.com/) works only with the staging gateway:")
     typer.echo(f"   --gateway-url {config.GATEWAY_STAGING_URL}")
     typer.echo("   Or try the rate-limited free tier first, without a wallet: --free")
@@ -2591,13 +2593,14 @@ def x402_info():
     typer.echo("   On the staging gateway:")
     typer.echo(f"   swarm-prov-upload --gateway-url {config.GATEWAY_STAGING_URL} --x402 upload --file data.txt")
     typer.echo("   On the default gateway (real USDC):")
-    typer.echo("   X402_NETWORK=base swarm-prov-upload --x402 upload --file data.txt")
+    typer.echo("   swarm-prov-upload --x402 upload --file data.txt")
 
     typer.echo("\n5. Without auto-pay (--auto-pay or X402_AUTO_PAY=true), the CLI asks before each")
     typer.echo("   payment: check the amount in the prompt before you confirm.")
     typer.echo("   --max-pay (X402_MAX_AUTO_PAY_USD) is the per-payment limit for auto-pay only.")
-    typer.echo("   If you enable auto-pay, keep it small. This software is alpha; spend small amounts:")
-    typer.echo("   X402_NETWORK=base swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file data.txt")
+    typer.echo("   If you enable auto-pay, keep it small. This software is alpha; spend small amounts.")
+    typer.echo("   On the default gateway, auto-pay needs --max-pay (or X402_MAX_AUTO_PAY_USD) above 0:")
+    typer.echo("   swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file data.txt")
 
     typer.echo("\nConfiguration options (.env or environment):")
     typer.echo("   X402_ENABLED=true          # Enable by default")
@@ -4459,12 +4462,15 @@ def main(
     auto_pay: Annotated[Optional[bool], typer.Option(
         "--auto-pay/--no-auto-pay",
         show_default=False,
-        help="Auto-pay without prompting (up to --max-pay limit). --no-auto-pay overrides X402_AUTO_PAY."
+        help="Auto-pay without prompting, up to the per-payment limit. --no-auto-pay overrides X402_AUTO_PAY. "
+             "On Base mainnet it needs a limit above 0 from X402_MAX_AUTO_PAY_USD or --max-pay; "
+             "the built-in 1.00 does not count."
     )] = None,
     max_pay: Annotated[Optional[str], typer.Option(
         "--max-pay",
         metavar="FLOAT",  # kept as written, then parsed exactly (#152)
-        help="Maximum auto-pay amount in USD per payment, used only with auto-pay (--auto-pay or X402_AUTO_PAY=true).",
+        help="Maximum auto-pay amount in USD per payment, used only with auto-pay (--auto-pay or X402_AUTO_PAY=true). "
+             "Mainnet auto-pay needs it above 0, not the built-in 1.00.",
         show_default=_max_pay_help_default(),  # X402_MAX_AUTO_PAY_USD, as x402 status shows it (#144)
     )] = None,
     x402_network: Annotated[Optional[str], typer.Option(
