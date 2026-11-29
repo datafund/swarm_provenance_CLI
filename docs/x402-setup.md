@@ -233,7 +233,7 @@ The prompt shows the exact amount (all 6 USDC decimals), the network, the recipi
 
 ### Auto-pay mode
 
-Skip prompts for payments at or under your configured limit. On the default gateway these are real USDC payments that nobody confirms, so keep the limit small (the built-in default is 1.00):
+Skip prompts for payments at or under your configured limit. On the default gateway these are real USDC payments that nobody confirms. There you must set the limit yourself, above 0, with `--max-pay` or `X402_MAX_AUTO_PAY_USD`, because the built-in 1.00 does not count. Keep the limit small:
 
 ```bash
 # Enable auto-pay for this command, on the staging gateway (test USDC)
@@ -387,7 +387,7 @@ The gateway's payment request names a different USDC signing domain than the tok
 
 The gateway doesn't support your configured network. Check that `X402_NETWORK` matches what the gateway accepts. The client treats the x402 v1 names and their CAIP-2 chain ids as the same network: `base-sepolia` is `eip155:84532` and `base` is `eip155:8453`.
 
-The common cases are `X402_NETWORK=base-sepolia` against the default gateway, which takes only `base` (real USDC), and a custom gateway that charges on `base` (a custom gateway gets `base-sepolia` when no network is set). The message names the exact option: run the command again with `--x402-network base` (`swarm-prov-upload --x402-network base <command>`), or set `X402_NETWORK=base`, to pay real USDC and check the amount in the payment prompt (with auto-pay, set a small `--max-pay`: auto-pay on Base mainnet needs one), or use `--gateway-url https://provenance-gateway.dev.datafund.io` to test with test USDC, or `--free`. The other way round, the message names `--x402-network base-sepolia`. An offer only on a network this client does not support ends with "This client pays only on base-sepolia or base." See [Production vs staging](#production-vs-staging).
+The common cases are `X402_NETWORK=base-sepolia` against the default gateway, which takes only `base` (real USDC), and a custom gateway that charges on `base` (a custom gateway gets `base-sepolia` when no network is set). The message gives the exact command: run the command again with `swarm-prov-upload --x402 --x402-network base <command>` to pay real USDC, and check the amount in the payment prompt (with auto-pay, set a small `--max-pay`: auto-pay on Base mainnet needs one above 0). `X402_NETWORK=base` works too, but only when `--x402-network` is not given. Or use `--gateway-url https://provenance-gateway.dev.datafund.io` to test with test USDC, or `--free`. The other way round, the message gives `swarm-prov-upload --x402 --x402-network base-sepolia <command>`. An offer only on a network this client does not support ends with "This client pays only on base-sepolia or base." See [Production vs staging](#production-vs-staging).
 
 ## Security best practices
 
