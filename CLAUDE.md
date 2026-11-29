@@ -391,6 +391,7 @@ The test suite has two layers:
 - Gateway selection (`tests/live_gateway.py`, used by `test_integration.py` and the live demos in `test_examples.py`): `INTEGRATION_GATEWAY_URL`, else `PROVENANCE_GATEWAY_URL` (the variable CI sets), else the staging gateway `https://provenance-gateway.dev.datafund.io`. Empty values count as unset. The live demos pass the selected URL to the CLI they run in `PROVENANCE_GATEWAY_URL`
 - A production gateway URL (host `provenance-gateway.datafund.io`) is refused unless `ALLOW_PRODUCTION_TESTS=1` is set: the gateway tests and live demos skip with a message that says so, and nothing is sent to that gateway. These tests buy stamps and upload data
 - `test_live_gateway.py` unit-tests this selection with HTTP stubbed; it runs in the normal unit test run
+- CI integration job (`.github/workflows/ci.yml`, manual run): it sets `PROVENANCE_GATEWAY_URL` from the `GATEWAY_URL` secret. The secret must hold a staging (non-production) URL, or be unset, which selects staging. If it holds the production URL, the job also needs `ALLOW_PRODUCTION_TESTS=1` in its environment, or the gateway tests and live demos skip. The job runs pytest with `-rs`, so the skip reasons, including the production refusal, appear in the job log
 - Blockchain: Local Hardhat at `localhost:8545` with DataProvenance deployed, or Base Sepolia with funded wallet
 
 ## Development guidelines

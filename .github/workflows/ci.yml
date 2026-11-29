@@ -130,4 +130,4 @@ jobs:
           PROVENANCE_WALLET_KEY: ${{ secrets.TEST_WALLET_KEY }}
           PROVENANCE_GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
           RUN_LIVE_TESTS: "1"
-        run: pytest tests/test_integration.py tests/test_examples.py -m integration -v --timeout=300
+        run: pytest tests/test_integration.py tests/test_examples.py -m integration -v -rs --timeout=300

@@ -424,6 +424,8 @@ Integration tests hit real services. They auto-skip if backends are unavailable.
 
 The gateway tests and the live example demos (`RUN_LIVE_TESTS=1 pytest tests/test_examples.py -m integration`) buy stamps and upload data. They use the gateway in `INTEGRATION_GATEWAY_URL`, else the one in `PROVENANCE_GATEWAY_URL`, else the staging gateway, `https://provenance-gateway.dev.datafund.io`. They refuse the production gateway, `https://provenance-gateway.datafund.io`, and skip with a message, unless you also set `ALLOW_PRODUCTION_TESTS=1`.
 
+The CI integration job (a manual run of `.github/workflows/ci.yml`) sets `PROVENANCE_GATEWAY_URL` from the `GATEWAY_URL` secret. Set that secret to a staging URL, or leave it unset to use staging. If it holds the production URL, the job also needs `ALLOW_PRODUCTION_TESTS=1`, or the gateway tests skip. The job prints the skip reasons (`pytest -rs`).
+
 ```bash
 # Run only integration tests
 pytest tests/test_integration.py -v
