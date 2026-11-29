@@ -5846,6 +5846,26 @@ class TestPaymentOutcomeReporting:
         assert "Refunds should not be expected during the alpha" in result.output
         assert "info@datafund.io" in result.output
 
+    @pytest.mark.parametrize("network,explorer", [
+        ("eip155:84532", "https://sepolia.basescan.org"),
+        ("eip155:8453", "https://basescan.org"),
+    ])
+    def test_caip2_network_gets_an_explorer_link(self, mocker, network, explorer):
+        """The explorer is looked up by the v1 name of a CAIP-2 network (#205)."""
+        payment = {**self.PAYMENT, "network": network}
+        err = exceptions.PaymentSettledNotDeliveredError(
+            "The payment was collected but the request failed (HTTP 500).",
+            transaction=self.TX, **payment,
+        )
+        result = self._upload(mocker, upload_data=err)
+
+        assert result.exit_code == 1
+        assert f"{explorer}/tx/{self.TX}" in result.output
+
+        err = exceptions.PaymentOutcomeUnknownError("The paid request did not complete (ReadTimeout).", **payment)
+        result = self._upload(mocker, purchase_stamp=err)
+        assert f"{explorer}/address/{self.PAYMENT['payer']}" in result.output
+
     def test_purchase_pending(self, mocker):
         err = exceptions.StampPurchasePendingError(
             "Payment received, but the Bee node did not confirm the purchase in time.",
@@ -5963,6 +5983,17 @@ class TestPaymentPrompt:
         finally:
             _x402_session.update(spent=0, payments=0, reported=False)
         assert "Already sent in this command: $0.050000 USDC (1 payment(s))" in result.output
+
+    @pytest.mark.parametrize("network,usdc", [
+        ("eip155:84532", "0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+        ("eip155:8453", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+    ])
+    def test_caip2_option_without_asset_shows_the_usdc_contract(self, network, usdc):
+        """The USDC fallback is looked up by the v1 name of a CAIP-2 network (#205)."""
+        option = _payment_option(network=network).model_copy(update={"asset": None})
+        result = _invoke_prompt("n\n", option=option)
+        assert f"Asset:   USDC {usdc}" in result.output
+        assert "USDC ?" not in result.output
 
 
 class TestPaymentFlagOverrides:

@@ -3973,3 +3973,199 @@ class TestExtendStampExpiryTypes:
         client = GatewayClient(base_url=GW)
         assert client.extend_stamp(DUMMY_STAMP, duration_hours=48) == DUMMY_STAMP
         assert client.extend_stamp_details(DUMMY_STAMP, duration_hours=48).expires_at is None
+
+
+# --- x402 v2: the PAYMENT-REQUIRED header (#248) ---
+
+V1_402 = {
+    "x402Version": 1,
+    "error": "Payment required",
+    "accepts": [{
+        "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+        "resource": "/api/v1/stamps/", "description": "Stamp purchase", "mimeType": "application/json",
+        "payTo": PAY_TO, "maxTimeoutSeconds": 300,
+        "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "extra": {"name": "USDC", "version": "2"},
+    }],
+}
+
+V2_PAYMENT_REQUIRED = {
+    "x402Version": 2,
+    "error": "Payment required",
+    "resource": {"url": "/api/v1/stamps/", "description": "Stamp purchase",
+                 "mimeType": "application/json"},
+    "accepts": [{
+        "scheme": "exact", "network": "eip155:84532", "amount": "50000", "payTo": PAY_TO,
+        "maxTimeoutSeconds": 300, "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+        "extra": {"name": "USDC", "version": "2"},
+    }],
+}
+
+
+def _payment_required_header(obj=V2_PAYMENT_REQUIRED):
+    import base64
+    import json
+
+    return base64.b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()
+
+
+# The three shapes a 402 can have: a v1 body, the dual-mode 402 the hosted
+# gateways send (v1 body plus PAYMENT-REQUIRED), and a v2-only 402 (header plus
+# its JSON copy as the body, X402_PROTOCOL_VERSIONS=2).
+SHAPES = {
+    "v1 body": dict(json=V1_402),
+    "dual": dict(json=V1_402, headers={"PAYMENT-REQUIRED": _payment_required_header()}),
+    "v2 only": dict(json={**V2_PAYMENT_REQUIRED, "code": "HTTP_402", "message": "Payment required"},
+                    headers={"PAYMENT-REQUIRED": _payment_required_header()}),
+}
+
+
+def _parsing_x402_client():
+    """A real X402Client for parsing and selection, without eth dependencies or a key."""
+    from unittest.mock import MagicMock
+    from swarm_provenance_uploader.core.x402_client import USDC_CONTRACTS, X402Client
+
+    client = object.__new__(X402Client)
+    client.network = "base-sepolia"
+    client._usdc_address = USDC_CONTRACTS["base-sepolia"]
+    client.expected_pay_to = None
+    client.sign_payment = MagicMock(return_value=_signed_header())
+    return client
+
+
+class TestPaymentRequiredV2:
+    """Both 402 shapes show the same price; only v1 is paid until #249 (#248)."""
+
+    def _disabled_error(self, requests_mock, shape):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        return exc.value
+
+    @pytest.mark.parametrize("shape", list(SHAPES))
+    def test_x402_disabled_shows_the_same_amount(self, requests_mock, shape):
+        error = self._disabled_error(requests_mock, shape)
+        assert str(error) == ("Payment required (amounts: ['50000']). "
+                              "Enable x402 with --x402 flag or use --free for free tier")
+        assert len(error.payment_options) == 1
+
+    def test_x402_disabled_header_only_with_a_non_json_body(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required",
+                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        assert "amounts: ['50000']" in str(exc.value)
+
+    def test_x402_disabled_hostile_header_is_not_shown(self, requests_mock):
+        """A header that is not usable is ignored; the body's offer is shown."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        hostile = _payment_required_header({**V2_PAYMENT_REQUIRED, "x402Version": 1,
+                                            "error": "\x1b[2Kevil"})
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=V1_402,
+                           headers={"PAYMENT-REQUIRED": hostile})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        assert "amounts: ['50000']" in str(exc.value)
+        assert hostile not in str(exc.value) and "evil" not in str(exc.value)
+
+    def test_x402_disabled_v2_body_copy_without_header(self, requests_mock):
+        """A v2 body that does not parse strictly still shows its `amount`."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [{"scheme": "exact", "network": "eip155:84532",
+                                           "amount": "50000"}]})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        assert "amounts: ['50000']" in str(exc.value)
+
+    @pytest.mark.parametrize("shape", ["v1 body", "dual"])
+    def test_prompt_shows_the_same_price(self, requests_mock, shape):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        seen = []
+
+        def callback(amount_usd, description, option=None):
+            seen.append((amount_usd, description, option))
+            return False
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_payment_callback=callback)
+        x402 = _parsing_x402_client()
+        client._x402_client = x402
+
+        with pytest.raises(PaymentRequiredError, match="declined"):
+            client.purchase_stamp()
+
+        [(amount_usd, description, option)] = seen
+        assert amount_usd == "$0.050000"
+        assert option.maxAmountRequired == "50000"
+        # Until #249 the v1 offer is the one prompted for and signed.
+        assert option.network == "base-sepolia"
+        assert "Stamp purchase" in description
+        x402.sign_payment.assert_not_called()
+
+    def test_dual_402_signs_the_v1_offer(self, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **SHAPES["dual"]},
+            {"status_code": 201, "json": {"batchID": DUMMY_STAMP}},
+        ])
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        client._x402_client = x402
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        [call] = x402.sign_payment.call_args_list
+        assert call.args[0].network == "base-sepolia"
+        assert call.args[0].maxAmountRequired == "50000"
+        assert "X-PAYMENT" in requests_mock.request_history[1].headers
+        assert "PAYMENT-SIGNATURE" not in requests_mock.request_history[1].headers
+
+    def test_v2_only_402_is_refused_before_signing(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        callback_calls = []
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES["v2 only"])
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True,
+                               x402_payment_callback=lambda *a, **k: callback_calls.append(a) or True)
+        x402 = _parsing_x402_client()
+        client._x402_client = x402
+
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+
+        assert "x402 v2" in str(exc.value)
+        assert "Nothing was signed" in str(exc.value)
+        x402.sign_payment.assert_not_called()
+        assert callback_calls == []
+        assert len(requests_mock.request_history) == 1
+
+    def test_header_only_402_with_non_json_body_is_parsed(self, requests_mock):
+        """The body is not needed to read the offer, only to pay it with v1."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required",
+                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        client._x402_client = x402
+
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+        assert "x402 v2" in str(exc.value)
+        x402.sign_payment.assert_not_called()
+
+    def test_non_json_body_without_header_keeps_its_error(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required")
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        client._x402_client = _parsing_x402_client()
+
+        with pytest.raises(PaymentRequiredError, match="Invalid 402 response"):
+            client.purchase_stamp()
