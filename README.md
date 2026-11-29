@@ -422,6 +422,8 @@ pytest --ignore=tests/test_integration.py
 
 Integration tests hit real services. They auto-skip if backends are unavailable.
 
+The gateway tests and the live example demos (`RUN_LIVE_TESTS=1 pytest tests/test_examples.py -m integration`) buy stamps and upload data. They use the gateway in `INTEGRATION_GATEWAY_URL`, else the one in `PROVENANCE_GATEWAY_URL`, else the staging gateway, `https://provenance-gateway.dev.datafund.io`. They refuse the production gateway, `https://provenance-gateway.datafund.io`, and skip with a message, unless you also set `ALLOW_PRODUCTION_TESTS=1`.
+
 ```bash
 # Run only integration tests
 pytest tests/test_integration.py -v
@@ -1162,6 +1164,7 @@ swarm_provenance_uploader/
     ├── test_cli.py              # CLI unit tests (mocked)
     ├── test_gateway_client.py   # GatewayClient unit tests (mocked)
     ├── test_integration.py      # Integration tests (real backends)
+    ├── live_gateway.py          # Gateway selection for the live tests
     ├── test_notary_utils.py     # Notary utils unit tests (mocked)
     └── test_x402_client.py      # x402 unit tests (mocked)
 ```
