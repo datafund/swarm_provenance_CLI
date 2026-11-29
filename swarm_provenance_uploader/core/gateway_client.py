@@ -152,15 +152,22 @@ def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str
     return text or None
 
 
+def _same_host(url_a: Optional[str], url_b: Optional[str]) -> bool:
+    """Whether two URLs name the same host (letter case, port and path ignored)."""
+    host_a = urlparse(url_a or "").hostname
+    return bool(host_a) and host_a == urlparse(url_b or "").hostname
+
+
 def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
-                           gateway_url: Optional[str]) -> List[str]:
+                           gateway_url: Optional[str], free_tier_used: bool = True) -> List[str]:
     """What to do instead when the free tier cannot get past a 402 (#254).
 
     Waiting, when the allowance resets; a direct purchase, for a spent pool
-    allowance (DAILY_STAMP_ALLOWANCE_*), because that is not drawn from it;
-    and the staging gateway, unless gateway_url is already that gateway.
-    resets_at must already be cleaned. Paying is not one of these: see
-    paying_instead_warning().
+    allowance (DAILY_STAMP_ALLOWANCE_*), because that is not drawn from it
+    (with --free when the request did not use the free tier yet: with x402
+    off, an unpaid direct purchase needs it); and the staging gateway,
+    unless gateway_url is already on that host. resets_at must already be
+    cleaned. Paying is not one of these: see paying_instead_warning().
     """
     from .x402_client import STAGING_GATEWAY_URL
 
@@ -171,9 +178,10 @@ def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
     elif allowance:
         ways.append("wait until the daily allowance resets")
     if allowance:
-        ways.append("buy a stamp directly, without --usePool (a direct purchase is not "
+        how = "without --usePool" if free_tier_used else "with --free, without --usePool"
+        ways.append(f"buy a stamp directly {how} (a direct purchase is not "
                     "drawn from the pool allowance)")
-    if (gateway_url or "").rstrip("/") != STAGING_GATEWAY_URL:
+    if not _same_host(gateway_url, STAGING_GATEWAY_URL):
         ways.append(f"test on the staging gateway (--gateway-url {STAGING_GATEWAY_URL})")
     return ways
 
@@ -425,7 +433,8 @@ class GatewayClient:
                 else:
                     # The free tier is no way forward (#254): what is, and
                     # paying only with the real-money warning.
-                    ways = free_tier_alternatives(code, resets_at, self.base_url)
+                    ways = free_tier_alternatives(code, resets_at, self.base_url,
+                                                  free_tier_used=bool(self.free_tier))
                     hint = ((f"Instead: {'; or '.join(ways)}. " if ways else "")
                             + paying_instead_warning(offers_mainnet))
                 error.args = ("Payment required" + (f" ({code})" if code else "")

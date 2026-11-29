@@ -783,8 +783,12 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     # The gateway's code and reset time, when it sent them (#254)
     known = {k: v for k, v in (("code", getattr(e, "code", None)),
                                ("resets_at", getattr(e, "resets_at", None))) if v}
-    _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]), **known)
+    if _x402_config["enabled"]:
+        message = f"Payment not made: {e}"
+    else:
+        # The library text often starts with "Payment required" already
+        message = str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"
+    _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]), **known)
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
@@ -800,7 +804,8 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
         else:
             # The free tier is no way forward (#254): never suggest --free
             # again, and name --x402 only with the real-money warning.
-            ways = free_tier_alternatives(e.code, e.resets_at, _backend_config["gateway_url"])
+            ways = free_tier_alternatives(e.code, e.resets_at, _backend_config["gateway_url"],
+                                          free_tier_used=bool(getattr(e, "free_tier_used", False)))
             if ways:
                 typer.echo("Instead, you can:", err=True)
                 for way in ways:
