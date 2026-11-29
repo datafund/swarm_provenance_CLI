@@ -426,6 +426,11 @@ def _collection(*args, global_args=(), stamp=True):
                                    "--stamp-interval", "0", *args])
 
 
+def _out(result):
+    """Everything the command printed, stdout and stderr."""
+    return result.stdout + result.stderr
+
+
 def _json_document(result):
     document, end = json.JSONDecoder().raw_decode(result.stdout.strip())
     assert result.stdout.strip()[end:].strip() == ""
@@ -441,21 +446,21 @@ class TestCliSuccess:
         _mock_stamp(requests_mock)
         requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF})
         result = _upload("--owner-proof")
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 0, _out(result)
         assert REF in result.stdout
         (post,) = _data_requests(requests_mock)
         assert post.headers["X-Payment-Mode"] == "free"
         assert post.headers["X-Owner-Signature"].startswith("0x")
         assert _recover(f"swarm-connect-owner-upload:{STAMP_LOWER}:{post.headers['X-Owner-Timestamp']}",
                         post.headers["X-Owner-Signature"]) == TEST_ADDRESS
-        assert TEST_ADDRESS in result.output
-        assert post.headers["X-Owner-Signature"] not in result.output
+        assert TEST_ADDRESS in _out(result)
+        assert post.headers["X-Owner-Signature"] not in _out(result)
 
     def test_upload_with_signing_and_owner_proof(self, requests_mock, with_key):
         _mock_stamp(requests_mock)
         requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF})
         result = _upload("--owner-proof", "--sign", "notary")
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 0, _out(result)
         (post,) = _data_requests(requests_mock)
         assert post.qs["sign"] == ["notary"]
         assert "X-Owner-Signature" in post.headers
@@ -464,7 +469,7 @@ class TestCliSuccess:
         _mock_stamp(requests_mock)
         requests_mock.post(f"{GW}/api/v1/data/manifest", json={"reference": REF, "file_count": 1})
         result = _collection("--owner-proof", "--json")
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 0, _out(result)
         assert _json_document(result)["swarm_reference"] == REF
         (post,) = _data_requests(requests_mock)
         assert post.headers["X-Payment-Mode"] == "free"
@@ -474,7 +479,7 @@ class TestCliSuccess:
         _mock_stamp(requests_mock)
         requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF})
         result = _upload(global_args=["--free"])
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 0, _out(result)
         (post,) = _data_requests(requests_mock)
         assert "X-Owner-Signature" not in post.headers
         assert "X-Owner-Timestamp" not in post.headers
@@ -491,12 +496,12 @@ class TestCliSuccess:
             result = _upload("--owner-proof", global_args=global_args)
         else:
             result = _collection("--owner-proof", global_args=global_args)
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 0, _out(result)
         sign.assert_not_called()
         (post,) = _data_requests(requests_mock)
         assert post.headers["X-Payment-Mode"] == "free"
         assert "X-PAYMENT" not in post.headers
-        assert "free tier" in result.output and "nothing is paid" in result.output
+        assert "free tier" in _out(result) and "nothing is paid" in _out(result)
 
     def test_with_x402_a_402_is_not_paid(self, requests_mock, with_key, mocker):
         _mock_stamp(requests_mock)
@@ -508,8 +513,8 @@ class TestCliSuccess:
         assert result.exit_code == 1
         sign.assert_not_called()
         assert len(_data_requests(requests_mock)) == 1
-        assert "Free tier is not available" in result.output
-        assert "--owner-proof" in result.output
+        assert "Free tier is not available" in _out(result)
+        assert "--owner-proof" in _out(result)
 
 
 class TestCliValidation:
@@ -517,7 +522,7 @@ class TestCliValidation:
         result = _collection("--owner-proof", "--json", stamp=False)
         assert result.exit_code == 1
         assert _json_document(result)["error"] == "invalid_input"
-        assert "--stamp-id" in result.output
+        assert "--stamp-id" in _out(result)
         assert requests_mock.call_count == 0
 
     def test_upload_needs_stamp_id(self, requests_mock, with_key):
@@ -527,13 +532,13 @@ class TestCliValidation:
                 f.write("data")
             result = runner.invoke(app, ["upload", "--file", "d.txt", "--owner-proof"])
         assert result.exit_code == 1
-        assert "--stamp-id" in result.output
+        assert "--stamp-id" in _out(result)
         assert requests_mock.call_count == 0
 
     def test_local_backend_is_refused(self, requests_mock, with_key):
         result = _upload("--owner-proof", global_args=["--backend", "local"])
         assert result.exit_code == 1
-        assert "gateway" in result.output
+        assert "gateway" in _out(result)
         assert requests_mock.call_count == 0
 
     def test_no_key(self, requests_mock):
@@ -548,7 +553,7 @@ class TestCliValidation:
     def test_plain_http_gateway_is_refused(self, requests_mock, with_key):
         result = _upload("--owner-proof", global_args=["--gateway-url", "http://gateway.example"])
         assert result.exit_code == 1
-        assert "https" in result.output
+        assert "https" in _out(result)
         assert requests_mock.call_count == 0
 
 
@@ -565,17 +570,17 @@ class TestCliErrors:
         self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", self.STALE, headers={"Date": ahead})
         result = _upload("--owner-proof")
         assert result.exit_code == 1
-        assert "OWNER_PROOF_INVALID" in result.output
-        assert self.STALE in result.output
-        assert "clock" in result.output
-        assert "ahead" in result.output  # the measured offset from the Date header
+        assert "OWNER_PROOF_INVALID" in _out(result)
+        assert self.STALE in _out(result)
+        assert "clock" in _out(result)
+        assert "ahead" in _out(result)  # the measured offset from the Date header
 
     def test_stale_proof_without_date_header(self, requests_mock, with_key):
         self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", self.STALE)
         result = _upload("--owner-proof")
         assert result.exit_code == 1
-        assert "clock" in result.output
-        assert "ahead" not in result.output and "behind" not in result.output
+        assert "clock" in _out(result)
+        assert "ahead" not in _out(result) and "behind" not in _out(result)
 
     @pytest.mark.parametrize("reason", [
         "owner proof has already been used; sign a new one",
@@ -586,8 +591,8 @@ class TestCliErrors:
         self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID", f"Owner proof rejected: {reason}")
         result = _upload("--owner-proof")
         assert result.exit_code == 1
-        assert reason in result.output
-        assert "again" in result.output
+        assert reason in _out(result)
+        assert "again" in _out(result)
 
     def test_invalid_proof_json(self, requests_mock, with_key):
         self._refuse(requests_mock, 401, "OWNER_PROOF_INVALID",
@@ -609,10 +614,10 @@ class TestCliErrors:
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", message)
         result = _upload("--owner-proof")
         assert result.exit_code == 1
-        assert "STAMP_OWNERSHIP_DENIED" in result.output
-        assert message in result.output
-        assert TEST_ADDRESS in result.output
-        assert "paid for it" in result.output
+        assert "STAMP_OWNERSHIP_DENIED" in _out(result)
+        assert message in _out(result)
+        assert TEST_ADDRESS in _out(result)
+        assert "paid for it" in _out(result)
 
     def test_denied_with_proof_json(self, requests_mock, with_key):
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: no",
@@ -628,8 +633,8 @@ class TestCliErrors:
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: not yours")
         result = _upload(global_args=["--free"])
         assert result.exit_code == 1
-        assert "STAMP_OWNERSHIP_DENIED" in result.output
-        assert "--owner-proof" in result.output
+        assert "STAMP_OWNERSHIP_DENIED" in _out(result)
+        assert "--owner-proof" in _out(result)
 
     def test_denied_without_proof_json_suggests_the_flag(self, requests_mock):
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: not yours",
