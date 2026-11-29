@@ -194,6 +194,30 @@ def _offered_amounts(body, headers, accepts: list) -> Tuple[list, list, bool]:
     return amounts, accepts, False
 
 
+def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
+                        free_tier_used: bool) -> X402VersionUnsupportedError:
+    """The error for a v2-only 402 while x402 is off (#248).
+
+    It keeps the gateway's code, reason and reset time (#139), and offers
+    --free only where the free tier can get past the 402.
+    """
+    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    error = X402VersionUnsupportedError("", payment_options=accepts, code=code,
+                                        gateway_message=message, resets_at=resets_at,
+                                        free_tier_used=free_tier_used)
+    text = "Payment required" + (f" ({code})" if code else "")
+    if (code or free_tier_used) and message:
+        text += f": {message}"
+    way = ("--free for the free tier, or a version of the client that pays with x402 v2"
+           if error.free_tier_helps else "a version of the client that pays with x402 v2")
+    if resets_at:
+        way += f", or wait until the allowance resets at {resets_at}"
+    error.args = (f"{text.rstrip('.')}. Offered amounts: {amounts}. This gateway needs x402 v2 "
+                  "payments for this request, and this version of the client pays with x402 v1 "
+                  f"only. Use {way}.",)
+    return error
+
+
 class GatewayClient:
     """Client for provenance-gateway.datafund.io API.
 
@@ -412,6 +436,10 @@ class GatewayClient:
             # request already on the free tier (e.g. free tier disabled) is
             # the same: show the gateway's reason, and --free cannot help.
             code, message = self._gateway_error(response)
+            if v2_only:
+                # Neither --x402 nor auto-pay can get past it: x402 v1 only (#248)
+                raise _x402_v2_only_error(amounts, accepts, code, message, resets_at,
+                                          bool(self.free_tier))
             if code or self.free_tier:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
@@ -426,15 +454,6 @@ class GatewayClient:
                 error.args = ("Payment required" + (f" ({code})" if code else "")
                               + (f": {message}" if message else ".") + f" {hint}.",)
                 raise error
-            if accepts and v2_only:
-                # --x402 cannot help: this client pays x402 v1 only (#248)
-                raise X402VersionUnsupportedError(
-                    f"Payment required (amounts: {amounts}). This gateway needs x402 v2 "
-                    "payments for this request, and this version of the client pays with "
-                    "x402 v1 only. Use --free for the free tier, or a version of the client "
-                    "that pays with x402 v2",
-                    payment_options=accepts,
-                )
             if accepts:
                 raise PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "

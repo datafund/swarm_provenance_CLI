@@ -773,6 +773,32 @@ def _validated_stamp_id(stamp_id: Optional[str], name: str = "--stamp-id") -> Op
     return stamp_id
 
 
+def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
+    """
+    Explain a v2-only 402 (#248): auto-pay, --max-pay or --x402 cannot help, then exit.
+
+    Raises:
+        typer.Exit: Always, with code 1.
+    """
+    # With x402 off the library's text already starts with "Payment required"
+    if _x402_config["enabled"]:
+        message = f"Payment not made: {e}"
+    else:
+        message = str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"
+    # The gateway's code and reset time stay (#139); --free only where it can help
+    extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
+    _json_error("x402_version_unsupported", message,
+                x402_enabled=bool(_x402_config["enabled"]), **extra)
+    typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    helps = e.free_tier_helps and not _backend_config.get("free_tier")
+    free = "--free for the free tier, or " if helps else ""
+    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
+    typer.echo("This gateway needs x402 v2 payments, which this version of swarm-prov-upload "
+               f"cannot make. Use {free}a version of swarm-prov-upload that pays with x402 v2{wait}.",
+               err=True)
+    raise typer.Exit(code=1)
+
+
 def _report_payment_required(e: exceptions.PaymentRequiredError):
     """
     Explain a payment that was not made (declined, over the limit, or x402 off), then exit.
@@ -781,16 +807,7 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
         typer.Exit: Always, with code 1.
     """
     if isinstance(e, exceptions.X402VersionUnsupportedError):
-        # A v2-only 402 (#248): auto-pay, --max-pay or --x402 cannot help
-        prefix = "Payment not made" if _x402_config["enabled"] else "Payment required"
-        _json_error("x402_version_unsupported", f"{prefix}: {e}",
-                    x402_enabled=bool(_x402_config["enabled"]))
-        typer.secho(f"\nERROR: {prefix}: {e}", fg=typer.colors.RED, err=True)
-        free = "" if _backend_config.get("free_tier") else "--free for the free tier, or "
-        typer.echo("This gateway needs x402 v2 payments, which this version of swarm-prov-upload "
-                   f"cannot make. Use {free}a version of swarm-prov-upload that pays with x402 v2.",
-                   err=True)
-        raise typer.Exit(code=1)
+        _report_x402_version_unsupported(e)  # exits (#248)
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
                 f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]))
     if _x402_config["enabled"]:
