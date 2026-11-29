@@ -8189,6 +8189,12 @@ class TestStampsExtendPaid:
         assert result.output.count("Failed to extend stamp") == 1
         assert "only with a paid request" in result.output
         assert "--x402" in result.output
+        # --x402 only with the real-money warning; no offer here, so the general wording (#254)
+        assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") \
+            in result.output
+        assert result.output.count("--x402") == 1
+        assert "use --x402 instead of --free" not in result.output
 
     def test_ownership_denied_without_free_tier_has_no_hint(self, mocker):
         result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--x402"],
