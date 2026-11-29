@@ -10,7 +10,7 @@ x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to en
 
 **Key features:**
 - Pay-per-request model (no subscriptions)
-- USDC stablecoin on Base chain
+- USDC stablecoin: real USDC on Base mainnet on the default gateway, test USDC on Base Sepolia on the staging gateway
 - EIP-712 signed messages: you only sign, and the facilitator submits the transfer and pays the gas, so the wallet needs USDC but no ETH
 - A staging gateway that takes test USDC on Base Sepolia, for testing
 
@@ -59,8 +59,9 @@ x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to en
 ```
 
 **Key points:**
+- The diagram shows an answer from the staging gateway (`base-sepolia`). The default gateway offers `base`.
 - Step 3 is done locally - no gas is required for signing
-- USDC uses 6 decimals, so "50000" = $0.05
+- USDC uses 6 decimals, so "50000" = $0.05. The amounts in this guide are examples, not prices: the gateway sets the price, and it depends on the operation, the stamp size and duration, and the current chain price. To see the current prices without paying, ask the gateway with `GET /api/v1/pricing`, for example `curl https://provenance-gateway.datafund.io/api/v1/pricing`. In each quote, `amount` is the price in USDC smallest units.
 - The signature authorizes a one-time USDC transfer
 - If you decline payment, the request fails with PaymentRequiredError
 
@@ -81,7 +82,8 @@ pip install -e .[x402]
 This installs:
 - `eth-account` - Ethereum account management and signing
 - `web3` - Blockchain interaction
-- `x402` - x402 protocol library
+
+The CLI implements the x402 signing itself, so the `x402` Python package is not installed.
 
 ## Step 2: Create or export a wallet
 
@@ -211,13 +213,13 @@ When x402 is enabled and a request requires payment, you'll see a confirmation p
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt
 ```
 
-On the default gateway (real USDC, network `base`), check the amount before you confirm. The prompt adds the line `Real money: this pays real USDC on Base mainnet.`:
+On the default gateway (real USDC, network `base`), check the amount before you confirm. The prompt adds the line `Real money: this pays real USDC on Base mainnet.` `--no-auto-pay` makes sure the prompt is shown even if `X402_AUTO_PAY=true` is set:
 
 ```bash
-swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --no-auto-pay upload --file data.txt
 ```
 
-Output (staging):
+Output (staging; the amount is an example, see `GET /api/v1/pricing` for current prices):
 
 ```
 Payment required: $0.050000 USDC
@@ -267,7 +269,7 @@ Every paid request carries an `Idempotency-Key` header: one random key per comma
 
 When a command fails with an unknown payment outcome, the error shows its key and the command line to repeat it with. `--idempotency-key` is a global option, so it goes before the command (`swarm-prov-upload --idempotency-key <key> upload ...`). That re-run repeats the same requests with the same key: on a gateway that supports it, an operation that already went through is answered from its result instead of being charged again. On a gateway without support (the header is ignored), that re-run pays again, so check the payment first as described below.
 
-Gateway support: datafund/swarm_connect has it on `dev` (staging) and not yet in production.
+Gateway support: datafund/swarm_connect has it on `main`, which the default (production) gateway runs, and on `dev` (staging).
 
 ## Production vs staging
 
@@ -292,10 +294,10 @@ Nothing is paid by accident: without auto-pay, every payment is prompted, and on
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 upload --file data.txt
 ```
 
-**To pay on the default gateway**, leave auto-pay off. The CLI then asks before every payment, whatever the amount: check the amount in the prompt before you confirm.
+**To pay on the default gateway**, turn auto-pay off. The CLI then asks before every payment, whatever the amount: check the amount in the prompt before you confirm. `--no-auto-pay` turns auto-pay off for the command even when `X402_AUTO_PAY=true` is set, for example by the "Or set in environment" lines above:
 
 ```bash
-swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 upload --file data.txt
+swarm-prov-upload --gateway-url https://provenance-gateway.datafund.io --x402 --no-auto-pay upload --file data.txt
 ```
 
 `--max-pay` (`X402_MAX_AUTO_PAY_USD`) is the per-payment limit for auto-pay only; it does not limit a payment you confirm in the prompt. On Base mainnet, auto-pay needs it set above 0. Keep it small:

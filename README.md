@@ -30,26 +30,30 @@ swarm-prov-upload --version
 # Check connectivity
 swarm-prov-upload health
 
+# The default gateway charges for stamps and uploads (real USDC on Base mainnet).
+# These examples use the free tier (--free, rate-limited). Or set FREE_TIER=true,
+# or pay with test USDC on the staging gateway (see "x402 payment mode" below).
+
 # Upload data (purchases stamp with 25 hour validity)
-swarm-prov-upload upload --file /path/to/data.txt
+swarm-prov-upload --free upload --file /path/to/data.txt
 
 # Upload using pooled stamp (faster, ~5s vs >1min)
-swarm-prov-upload upload --file /path/to/data.txt --usePool
+swarm-prov-upload --free upload --file /path/to/data.txt --usePool
 
 # Upload with custom duration (hours)
-swarm-prov-upload upload --file /path/to/data.txt --duration 48
+swarm-prov-upload --free upload --file /path/to/data.txt --duration 48
 
 # Upload with size preset (small, medium, large)
-swarm-prov-upload upload --file /path/to/data.txt --size medium
+swarm-prov-upload --free upload --file /path/to/data.txt --size medium
 
 # Upload with existing stamp (skip purchase)
-swarm-prov-upload upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
+swarm-prov-upload --free upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
 
 # Download (checks content hash and notary signature)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
 
 # Upload with notary signing (gateway only)
-swarm-prov-upload upload --file /path/to/data.txt --sign notary
+swarm-prov-upload --free upload --file /path/to/data.txt --sign notary
 
 # Download (a notary signature that does not verify fails the download)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
@@ -84,12 +88,14 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ### Gateway backend (default)
 No local Bee node required. Uses the Datafund provenance gateway.
 
+The default gateway charges for stamps and uploads in real USDC on Base mainnet. The examples below use the free tier (`--free`); you can also set `FREE_TIER=true`, pay with `--x402` (see [x402 payment mode](#x402-payment-mode-optional)), or test with test USDC on the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io --x402`).
+
 ```bash
 # Uses gateway by default
-swarm-prov-upload upload --file data.txt
+swarm-prov-upload --free upload --file data.txt
 
 # Or explicitly
-swarm-prov-upload --backend gateway upload --file data.txt
+swarm-prov-upload --backend gateway --free upload --file data.txt
 
 # Custom gateway URL
 swarm-prov-upload --gateway-url https://custom.gateway.io upload --file data.txt
@@ -376,7 +382,7 @@ When the RPC in use cannot be reached, times out, or does not answer with JSON-R
 ### Testnet setup
 
 1. **Get testnet ETH** (for gas): https://www.alchemy.com/faucets/base-sepolia
-2. **Get testnet USDC** (if using x402): https://faucet.circle.com/. Test USDC works only with the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`); the default gateway charges real USDC on Base mainnet
+2. **Get testnet USDC** (staging gateway only): https://faucet.circle.com/. Test USDC works only with the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`); the default gateway charges real USDC on Base mainnet
 3. **Configure wallet**: Set `PROVENANCE_WALLET_KEY` with your wallet's private key. Only commands that write to the chain, and `chain balance`, need it. `chain get`, `verify`, `lookup` and `status` (without `--set`) work without a key
 
 See [docs/chain-setup.md](docs/chain-setup.md) for detailed setup instructions and [docs/chain-workflows.md](docs/chain-workflows.md) for workflow diagrams.
@@ -1005,7 +1011,8 @@ See [examples/README.md](examples/README.md) for the full guide with walkthrough
 │  └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘     │
 │                                                                                 │
 │  Networks: Base Sepolia (testnet) | Base (mainnet)                             │
-│  Payment: USDC stablecoin via x402 facilitator (https://x402.org)              │
+│  Payment: USDC stablecoin via the gateway's x402 facilitator                   │
+│           (protocol: https://x402.org)                                         │
 └─────────────────────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────────────────┐

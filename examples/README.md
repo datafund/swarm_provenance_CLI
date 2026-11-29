@@ -10,8 +10,18 @@ Real-world usage examples for the Swarm Provenance CLI toolkit.
    pip install -e ".[blockchain]"        # With on-chain anchoring
    ```
 
-2. **Gateway access** (default, no setup needed):
+2. **Gateway access** (default):
    The CLI uses the public provenance gateway by default. No local Bee node required.
+   That gateway charges for stamps and uploads in real USDC on Base mainnet. To run
+   the examples without paying, use the free tier (rate-limited):
+   ```bash
+   export FREE_TIER=true
+   ```
+   Or use the staging gateway, which takes test USDC on Base Sepolia (with
+   `X402_ENABLED=true`, see [docs/x402-setup.md](../docs/x402-setup.md)):
+   ```bash
+   export PROVENANCE_GATEWAY_URL=https://provenance-gateway.dev.datafund.io
+   ```
 
 3. **Environment** (optional):
    ```bash
@@ -92,6 +102,8 @@ cd examples/01-basic-upload-download
 chmod +x demo.sh
 ./demo.sh
 ```
+
+Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment. Use the free tier or the staging gateway (see [Prerequisites](#prerequisites)).
 
 ### Python demos
 
