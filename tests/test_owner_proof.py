@@ -867,3 +867,28 @@ class TestCliJsonGatewayErrors:
         assert document["error"] == "upload_failed"
         assert document["status"] == 500
         assert "code" not in document
+
+    def test_html_error_page_has_status_only(self, requests_mock):
+        """A proxy page (not the gateway's JSON) still gives the HTTP status."""
+        _mock_stamp(requests_mock)
+        requests_mock.post(f"{GW}/api/v1/data/manifest", status_code=502,
+                           text="<html><body>502 Bad Gateway</body></html>",
+                           headers={"Content-Type": "text/html"})
+        result = _collection("--json", global_args=["--free"])
+        assert result.exit_code == 1
+        document = _json_document(result)
+        assert document["error"] == "upload_failed"
+        assert document["status"] == 502
+        assert "code" not in document
+
+    def test_owner_proof_redirect_has_status(self, requests_mock, with_key):
+        _mock_stamp(requests_mock)
+        requests_mock.post(f"{GW}/api/v1/data/manifest", status_code=307,
+                           headers={"Location": "https://elsewhere.example/api/v1/data/manifest"})
+        result = _collection("--owner-proof", "--json")
+        assert result.exit_code == 1
+        document = _json_document(result)
+        assert document["error"] == "upload_failed"
+        assert document["status"] == 307
+        assert "code" not in document
+        assert "redirect" in document["message"]
