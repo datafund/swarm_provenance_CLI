@@ -1373,8 +1373,10 @@ class TestPaymentRequiredHeader:
         assert client.refusal_reason(option) is None
         assert client.format_amount_usd(option.maxAmountRequired) == "$0.050000"
 
-        bad = parse_payment_required(None, {"PAYMENT-REQUIRED": _encode_header(_with_offer(amount="-1"))})
-        assert "amount" in client.refusal_reason(bad.accepts[0])
+        # An amount that is not a decimal integer string never gets this far:
+        # the header is refused, as the gateway's own model refuses it.
+        with pytest.raises(PaymentRequiredError, match="amount"):
+            parse_payment_required(None, {"PAYMENT-REQUIRED": _encode_header(_with_offer(amount="-1"))})
 
 
 ECHO_MARK = "hostile-gateway-value-marker"
@@ -1418,6 +1420,32 @@ HOSTILE_HEADERS = {
     "resource without url": _encode_header(_with(resource={"description": ECHO_MARK})),
     "resource a string": _encode_header(_with(resource=ECHO_MARK)),
     "two prices": _encode_header(_with_offer(maxAmountRequired="1", payTo=ECHO_MARK)),
+    # What swarm_connect app/x402/models_v2.py refuses (review round 1)
+    "amount negative": _encode_header(_with_offer(amount="-1", payTo=ECHO_MARK)),
+    "amount empty": _encode_header(_with_offer(amount="", payTo=ECHO_MARK)),
+    "amount a fraction": _encode_header(_with_offer(amount="1.5", payTo=ECHO_MARK)),
+    "amount with a space": _encode_header(_with_offer(amount=" 1", payTo=ECHO_MARK)),
+    "amount non-ASCII digits": _encode_header(_with_offer(amount="\uff11\uff12", payTo=ECHO_MARK)),
+    "amount a hex string": _encode_header(_with_offer(amount="0x10", payTo=ECHO_MARK)),
+    "asset empty": _encode_header(_with_offer(asset="", payTo=ECHO_MARK)),
+    "asset missing": _encode_header({**_with(error=ECHO_MARK), "accepts": [
+        {k: v for k, v in SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0].items() if k != "asset"}]}),
+    "payTo empty": _encode_header(_with_offer(payTo="", asset=ECHO_MARK)),
+    "scheme empty": _encode_header(_with_offer(scheme="", payTo=ECHO_MARK)),
+    "network empty": _encode_header(_with_offer(network="", payTo=ECHO_MARK)),
+    "network not CAIP-2": _encode_header(_with_offer(network="base-sepolia", payTo=ECHO_MARK)),
+    "maxTimeoutSeconds missing": _encode_header({**_with(error=ECHO_MARK), "accepts": [
+        {k: v for k, v in SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0].items() if k != "maxTimeoutSeconds"}]}),
+    "maxTimeoutSeconds zero": _encode_header(_with_offer(maxTimeoutSeconds=0, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds negative": _encode_header(_with_offer(maxTimeoutSeconds=-5, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds true": _encode_header(_with_offer(maxTimeoutSeconds=True, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds a fraction": _encode_header(_with_offer(maxTimeoutSeconds=1.5, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds a string": _encode_header(_with_offer(maxTimeoutSeconds="300", payTo=ECHO_MARK)),
+    "resource url empty": _encode_header(_with(resource={"url": "", "description": ECHO_MARK})),
+    "resource url a number": _encode_header(_with(resource={"url": 5, "description": ECHO_MARK})),
+    "second offer bad": _encode_header(_with(accepts=[SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0],
+                                                      {**SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0],
+                                                       "amount": "-1", "payTo": ECHO_MARK}])),
 }
 
 
@@ -1501,8 +1529,11 @@ class TestPayableRequirements:
         headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
         parsed = client.parse_402_response(body, headers=headers)
 
-        with pytest.raises(PaymentRequiredError) as exc_info:
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        with pytest.raises(X402VersionUnsupportedError) as exc_info:
             client.payable_requirements(parsed, body)
+        assert isinstance(exc_info.value, PaymentRequiredError)
         assert "x402 v2" in str(exc_info.value)
         assert "Nothing was signed" in str(exc_info.value)
 
