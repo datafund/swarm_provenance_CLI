@@ -11989,8 +11989,9 @@ class TestFreeAllowanceRefusal:
         assert result.exit_code == 1, result.output
         assert "staging gateway" not in result.output
 
-    # The 429 form (staging, or x402 off): already shown as the gateway's error.
-    # These pin that it keeps the reason and reset time and never suggests --free or --x402.
+    # The 429 form (staging, or x402 off): the gateway's error, then the same
+    # alternatives as the 402, and code and resets_at in the --json document (#254).
+    # It never suggests --free again or names --x402.
 
     def test_free_upload_use_pool_429_keeps_reason(self, requests_mock):
         self._stub_pool(requests_mock, 429, _allowance_429())
@@ -12003,6 +12004,12 @@ class TestFreeAllowanceRefusal:
         assert "HTTP 429 DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in result.output
         assert f"It resets at {ALLOWANCE_RESETS_AT}." in result.output
         assert "buy a stamp directly" in result.output
+        assert ("Instead, you can:\n"
+                f"  - wait until the allowance resets at {ALLOWANCE_RESETS_AT}\n"
+                "  - buy a stamp directly, without --usePool (a direct purchase is not drawn from the "
+                "pool allowance)\n"
+                "  - test on the staging gateway (--gateway-url https://provenance-gateway.dev.datafund.io)"
+                ) in result.output
         assert "--free" not in result.output
         assert "--x402" not in result.output
 
@@ -12021,5 +12028,60 @@ class TestFreeAllowanceRefusal:
         assert document["error"] == "upload_failed"
         assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in document["message"]
         assert f"It resets at {ALLOWANCE_RESETS_AT}." in document["message"]
+        assert document["code"] == "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED"
+        assert document["resets_at"] == ALLOWANCE_RESETS_AT
+        assert document["step"] == "stamp"
+        assert "Instead, you can:" in result.stderr
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.stderr
+        assert "without --usePool" in result.stderr
         assert "--free" not in result.stdout + result.stderr
         assert "--x402" not in result.stdout + result.stderr
+
+    def test_use_pool_429_without_free_names_free_for_the_direct_purchase(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
+        assert "--x402" not in result.output
+
+    def test_use_pool_429_reads_and_cleans_a_top_level_resets_at(self, requests_mock):
+        body = _allowance_429()
+        del body["detail"]["resets_at"]
+        body["resets_at"] = "2026-11-30T00:00:00Z\x1b[2J\u202e"
+        self._stub_pool(requests_mock, 429, body)
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["resets_at"].startswith("2026-11-30T00:00:00Z")
+        assert "\x1b" not in document["resets_at"] and "\u202e" not in document["resets_at"]
+        assert "\x1b" not in result.stderr and "\u202e" not in result.stderr
+
+    def test_use_pool_rate_limit_429_gets_no_allowance_advice(self, requests_mock):
+        """A real rate limit is not a spent allowance: no alternatives, no code or resets_at fields."""
+        self._stub_pool(requests_mock, 429, {
+            "detail": {"code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."},
+            "code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."})
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "upload_failed"
+        assert "code" not in document and "resets_at" not in document
+        assert "Instead, you can:" not in result.stderr
