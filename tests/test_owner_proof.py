@@ -380,6 +380,23 @@ class TestOwnerProofUploads:
         _call(name, _client(base_url="http://127.0.0.1:8000"), _signed(), tmp_path)
         assert not requests_mock.request_history[0].proxies
 
+    def test_https_keeps_proxy_and_ca_settings(self, name, requests_mock, tmp_path, eth, monkeypatch):
+        """Over https the environment applies: a proxy sees only a tunnel, and a custom CA bundle is used."""
+        bundle = tmp_path / "ca.pem"
+        bundle.write_text("")
+        monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+        monkeypatch.setenv("https_proxy", "http://proxy.example:3128")
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(bundle))
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        monkeypatch.delenv("no_proxy", raising=False)
+        monkeypatch.delenv("CURL_CA_BUNDLE", raising=False)
+        path, answer, _ = UPLOADS[name]
+        requests_mock.post(f"{GW}{path}", **answer)
+        _call(name, _client(), _signed(), tmp_path)
+        request = requests_mock.request_history[0]
+        assert request.proxies.get("https") == "http://proxy.example:3128"
+        assert request.verify == str(bundle)
+
     def test_redirect_is_not_followed(self, name, requests_mock, tmp_path, eth):
         path, _, _ = UPLOADS[name]
         requests_mock.post(f"{GW}{path}", status_code=307,
@@ -543,6 +560,8 @@ class TestCliSuccess:
         assert len(_data_requests(requests_mock)) == 1
         assert "Free tier is not available" in _out(result)
         assert "--owner-proof" in _out(result)
+        assert "No payment was signed or made." in _out(result)
+        assert "Nothing was signed" not in _out(result)  # the owner proof was signed and sent
 
 
 class TestCliValidation:
@@ -787,3 +806,64 @@ class TestCliErrors:
         assert result.exit_code == 1
         assert "HTTP 403 STAMP_OWNERSHIP_DENIED: Access denied: something new" in _out(result)
         assert "--owner-proof" not in _out(result)
+
+    @pytest.mark.parametrize("as_json", [False, True])
+    def test_owned_on_paid_upload_does_not_suggest_the_flag(self, requests_mock, mocker, as_json):
+        """A paid upload already identifies the payer: --owner-proof would not help, so it is not suggested."""
+        path = "/api/v1/data/manifest" if as_json else "/api/v1/data/"
+        self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", self.OWNED, path=path)
+        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        global_args = ["--x402", "--auto-pay", "--max-pay", "1"]
+        if as_json:
+            result = _collection("--json", global_args=global_args)
+            document = _json_document(result)
+            assert document["code"] == "STAMP_OWNERSHIP_DENIED"
+            assert document["status"] == 403
+            assert "--owner-proof" not in json.dumps(document)
+        else:
+            result = _upload(global_args=global_args)
+        assert result.exit_code == 1
+        assert self.OWNED in _out(result)
+        assert "--owner-proof" not in _out(result)
+        sign.assert_not_called()
+
+
+class TestCliJsonGatewayErrors:
+    """upload-collection --json carries the gateway's code and status for every refusal, hint or not."""
+
+    def _json(self, requests_mock, status, code, message, args=(), global_args=("--free",)):
+        _mock_stamp(requests_mock)
+        requests_mock.post(f"{GW}/api/v1/data/manifest", status_code=status,
+                           json=_error_body(status, code, message))
+        result = _collection(*args, "--json", global_args=list(global_args))
+        assert result.exit_code == 1
+        document = _json_document(result)
+        assert document["error"] == "upload_failed"
+        assert document["step"] == "upload"
+        assert document["code"] == code
+        assert document["status"] == status
+        assert message in document["message"]
+        return document
+
+    def test_401_without_proof(self, requests_mock):
+        document = self._json(requests_mock, 401, "OWNER_PROOF_INVALID",
+                              "Owner proof rejected: signature is not valid")
+        assert "hint" not in document
+
+    def test_403_unknown_reason_without_proof(self, requests_mock):
+        document = self._json(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", "Access denied: something new")
+        assert "hint" not in document
+
+    def test_other_gateway_error(self, requests_mock):
+        document = self._json(requests_mock, 413, "FILE_TOO_LARGE", "The upload is too large.")
+        assert "hint" not in document
+
+    def test_error_without_code_has_status_only(self, requests_mock):
+        _mock_stamp(requests_mock)
+        requests_mock.post(f"{GW}/api/v1/data/manifest", status_code=500, json={"detail": "Bee is down"})
+        result = _collection("--json", global_args=["--free"])
+        assert result.exit_code == 1
+        document = _json_document(result)
+        assert document["error"] == "upload_failed"
+        assert document["status"] == 500
+        assert "code" not in document
