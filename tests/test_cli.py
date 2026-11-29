@@ -6140,6 +6140,10 @@ class TestPaymentPromptReviewCases:
         assert result.exit_code == 1
         assert "--x402" in result.output
         assert "--free for the free tier" in result.output
+        # --free first; --x402 only with the real-money warning (#254)
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
 
     def test_allowance_402_shows_code_and_no_free_hint(self, requests_mock):
         """#139: the pool's allowance 402 (x402 on, paid bypass honoured) keeps its code and
@@ -11873,6 +11877,69 @@ class TestFreeAllowanceRefusal:
         assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.stderr
         assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.stderr
         assert "--free" not in result.stdout + result.stderr
+
+    def test_free_stamps_extend_402(self, requests_mock):
+        """The free stamp extension (PATCH /api/v1/stamps/<id>/extend) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.patch(f"{ALLOWANCE_GW}/api/v1/stamps/{DUMMY_STAMP}/extend", status_code=402,
+                            json=self._free_tier_disabled_402())
+        result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "stamps", "extend",
+                                     DUMMY_STAMP, "--duration", "48"])
+        assert result.exit_code == 1, result.output
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--free" not in result.output
+
+    def test_free_signed_upload_402(self, requests_mock):
+        """The free notary-signed upload (POST /api/v1/data/?sign=notary) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/?sign=notary", status_code=402,
+                           json=self._free_tier_disabled_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--stamp-id", DUMMY_STAMP,
+                                         "--sign", "notary"])
+        assert result.exit_code == 1, result.output
+        assert requests_mock.last_request.qs.get("sign") == ["notary"]
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--free" not in result.output
+
+    def test_ordinary_402_without_free_names_free_first_then_the_warning(self, requests_mock):
+        """Where --free can help, it comes first; --x402 only with the real-money warning."""
+        accepts = [{"scheme": "exact", "network": "base", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Payment required", "accepts": accepts}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402, json={
+            **detail, "code": "HTTP_402", "message": "Payment required", "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends real USDC on Base mainnet.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
+
+    def test_coded_402_where_free_helps_names_free_first_then_the_warning(self, requests_mock):
+        """A gateway code that --free can get past: the same two lines, testnet wording."""
+        accepts = [{"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Pay for this.", "accepts": accepts,
+                  "code": "SOME_PAID_ONLY_OPTION", "message": "Pay for this."}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402,
+                           json={**detail, "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert "Payment required (SOME_PAID_ONLY_OPTION): Pay for this." in result.output
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
 
     def test_allowance_402_without_free_suggests_free_direct_purchase(self, requests_mock):
         """Without --free, a direct purchase needs --free (x402 off), so naming it is right here."""

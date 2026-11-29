@@ -3514,7 +3514,7 @@ class TestDefaultMode402:
         assert "The daily free allowance of 5 small stamps" in text
         assert "--x402" in text
         # --free is named only for the direct purchase, not drawn from the allowance (#254)
-        assert "use --free for free tier" not in text
+        assert "--free for the free tier" not in text
         assert text.count("--free") == 1
         assert "buy a stamp directly with --free, without --usePool" in text
         assert err.code == "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
@@ -3534,7 +3534,7 @@ class TestDefaultMode402:
 
         assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in str(exc.value)
         # --free is named only for the direct purchase, not drawn from the allowance (#254)
-        assert "use --free for free tier" not in str(exc.value)
+        assert "--free for the free tier" not in str(exc.value)
         assert str(exc.value).count("--free") == 1
         assert "buy a stamp directly with --free, without --usePool" in str(exc.value)
 
@@ -3567,9 +3567,11 @@ class TestDefaultMode402:
         with pytest.raises(PaymentRequiredError) as exc:
             client.purchase_stamp()
 
-        assert str(exc.value) == ("Payment required (amounts: ['50000']). "
-                                  "Enable x402 with --x402 flag or use --free for free tier")
+        assert str(exc.value) == ("Payment required (amounts: ['50000']). Use --free for the free "
+                                  "tier. Paying with --x402 instead spends USDC; on Base mainnet "
+                                  "that is real money.")
         assert exc.value.code is None
+        assert exc.value.offers_mainnet is False
 
 
 def _free_tier_disabled_402():
@@ -3610,9 +3612,10 @@ class TestFreeTier402:
         with pytest.raises(PaymentRequiredError) as exc:
             client.upload_data(b"x", DUMMY_STAMP)
 
-        assert str(exc.value) == ("Payment required (amounts: ['50000']). "
-                                  "Enable x402 with --x402 flag or use --free for free tier")
+        assert str(exc.value) == ("Payment required (amounts: ['50000']). Use --free for the free "
+                                  "tier. Paying with --x402 instead spends real USDC on Base mainnet.")
         assert exc.value.free_tier_helps is True
+        assert exc.value.offers_mainnet is True
 
 
 class TestGatewayMessageLimit:
@@ -4042,4 +4045,29 @@ class TestFreeAllowanceRefusal402:
             client.acquire_stamp_from_pool(size="small")
         text = str(exc.value)
         assert "buy a stamp directly with --free, without --usePool" in text
-        assert "use --free for free tier" not in text
+        assert "--free for the free tier" not in text
+
+    def test_coded_402_where_free_helps_puts_free_first(self, requests_mock):
+        """#254: --free first, --x402 only with the real-money warning."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        accepts = [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Pay for this.", "accepts": accepts,
+                  "code": "SOME_PAID_ONLY_OPTION", "message": "Pay for this."}
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={**detail, "detail": detail})
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+        assert str(exc.value) == ("Payment required (SOME_PAID_ONLY_OPTION): Pay for this. Use --free "
+                                  "for the free tier. Paying with --x402 instead spends real USDC on "
+                                  "Base mainnet.")
+
+    def test_402_without_body_keeps_free_first(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="")
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+        assert str(exc.value) == ("Payment required. Use --free for the free tier. Paying with "
+                                  "--x402 instead spends USDC; on Base mainnet that is real money.")
