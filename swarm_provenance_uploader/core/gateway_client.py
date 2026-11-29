@@ -152,6 +152,39 @@ def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str
     return text or None
 
 
+def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
+                           gateway_url: Optional[str]) -> List[str]:
+    """What to do instead when the free tier cannot get past a 402 (#254).
+
+    Waiting, when the allowance resets; a direct purchase, for a spent pool
+    allowance (DAILY_STAMP_ALLOWANCE_*), because that is not drawn from it;
+    and the staging gateway, unless gateway_url is already that gateway.
+    resets_at must already be cleaned. Paying is not one of these: see
+    paying_instead_warning().
+    """
+    from .x402_client import STAGING_GATEWAY_URL
+
+    allowance = bool(code) and code.startswith("DAILY_STAMP_ALLOWANCE_")
+    ways = []
+    if resets_at:
+        ways.append(f"wait until the allowance resets at {resets_at}")
+    elif allowance:
+        ways.append("wait until the daily allowance resets")
+    if allowance:
+        ways.append("buy a stamp directly, without --usePool (a direct purchase is not "
+                    "drawn from the pool allowance)")
+    if (gateway_url or "").rstrip("/") != STAGING_GATEWAY_URL:
+        ways.append(f"test on the staging gateway (--gateway-url {STAGING_GATEWAY_URL})")
+    return ways
+
+
+def paying_instead_warning(offers_mainnet: bool) -> str:
+    """The real-money warning that goes with paying through --x402 instead (#254)."""
+    if offers_mainnet:
+        return "Paying with --x402 instead spends real USDC on Base mainnet."
+    return "Paying with --x402 instead spends USDC; on Base mainnet that is real money."
+
+
 def _gateway_identifier(value) -> Optional[str]:
     """A gateway-sent identifier (transaction, nonce) cleaned for the payment report.
 
@@ -378,17 +411,25 @@ class GatewayClient:
             code, message = self._gateway_error(response)
             if code or self.free_tier:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+                from .x402_client import normalize_network
+
+                offers_mainnet = any(
+                    isinstance(opt, dict) and normalize_network(opt.get("network")) == "base"
+                    for opt in accepts)
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
                                              gateway_message=message, resets_at=resets_at,
-                                             free_tier_used=bool(self.free_tier))
+                                             free_tier_used=bool(self.free_tier),
+                                             offers_mainnet=offers_mainnet)
                 if error.free_tier_helps:
-                    hint = "Enable x402 with --x402 flag or use --free for free tier"
+                    hint = "Enable x402 with --x402 flag or use --free for free tier."
                 else:
-                    hint = "Enable x402 with --x402 to pay for this request"
-                    if resets_at:
-                        hint += f", or wait until the allowance resets at {resets_at}"
+                    # The free tier is no way forward (#254): what is, and
+                    # paying only with the real-money warning.
+                    ways = free_tier_alternatives(code, resets_at, self.base_url)
+                    hint = ((f"Instead: {'; or '.join(ways)}. " if ways else "")
+                            + paying_instead_warning(offers_mainnet))
                 error.args = ("Payment required" + (f" ({code})" if code else "")
-                              + (f": {message}" if message else ".") + f" {hint}.",)
+                              + (f": {message}" if message else ".") + f" {hint}",)
                 raise error
             if accepts:
                 amounts = [opt.get("maxAmountRequired", "?") if isinstance(opt, dict) else "?"

@@ -71,6 +71,8 @@ class PaymentRequiredError(X402Error):
     hold it, and `resets_at` the time a spent free allowance resets (#139).
     `free_tier_used` is True when the request was sent on the free tier;
     `gateway_message` then holds the gateway's reason even without a code.
+    `offers_mainnet` is True when an offer in the 402 is on Base mainnet
+    (real USDC), so paying instead would spend real money (#254).
     """
 
     # Codes for which the free tier is no way forward: the pool allowance is
@@ -84,7 +86,7 @@ class PaymentRequiredError(X402Error):
 
     def __init__(self, message: str, payment_options: list = None, code: str = None,
                  gateway_message: str = None, resets_at: str = None,
-                 free_tier_used: bool = False):
+                 free_tier_used: bool = False, offers_mainnet: bool = False):
         super().__init__(message)
         self.payment_options = payment_options or []
         self.code = code
@@ -92,6 +94,7 @@ class PaymentRequiredError(X402Error):
         self.resets_at = resets_at
         # The request already asked for the free tier and still got a 402
         self.free_tier_used = free_tier_used
+        self.offers_mainnet = offers_mainnet
 
     @property
     def free_tier_helps(self) -> bool:

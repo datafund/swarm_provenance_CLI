@@ -17,6 +17,7 @@ from . import config, __version__
 from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
+from .core.gateway_client import free_tier_alternatives, paying_instead_warning
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -779,8 +780,11 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     Raises:
         typer.Exit: Always, with code 1.
     """
+    # The gateway's code and reset time, when it sent them (#254)
+    known = {k: v for k, v in (("code", getattr(e, "code", None)),
+                               ("resets_at", getattr(e, "resets_at", None))) if v}
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]))
+                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]), **known)
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
@@ -794,9 +798,14 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
         if e.free_tier_helps:
             typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
         else:
-            typer.echo("Use --x402 to pay for this request"
-                       + (f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else "")
-                       + ".", err=True)
+            # The free tier is no way forward (#254): never suggest --free
+            # again, and name --x402 only with the real-money warning.
+            ways = free_tier_alternatives(e.code, e.resets_at, _backend_config["gateway_url"])
+            if ways:
+                typer.echo("Instead, you can:", err=True)
+                for way in ways:
+                    typer.echo(f"  - {way}", err=True)
+            typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
         typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
