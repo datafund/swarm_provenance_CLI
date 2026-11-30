@@ -4900,7 +4900,10 @@ class TestPaymentRequiredV2PaidPath:
         # The refusal names the protocol setting once; the real-money warning
         # follows without naming it again. A testnet offer: the general wording (#254)
         assert str(error).count("--x402-protocol") == 1
-        assert str(error).endswith("Paying that way spends USDC; on Base mainnet that is real money.")
+        warning = "Paying with x402 v2 spends USDC; on Base mainnet that is real money."
+        assert str(error).count(warning) == 1
+        # Right after the protocol advice, before the wait alternative (#254)
+        assert str(error).index(warning) < str(error).index("wait until the allowance resets")
         assert "Paying with" not in str(error)
 
     def test_mainnet_v2_offer_gets_the_mainnet_wording(self, requests_mock):
@@ -4909,7 +4912,26 @@ class TestPaymentRequiredV2PaidPath:
         error = self._refused(requests_mock, {"x402Version": 2, "accepts": []},
                               header={**V2_PAYMENT_REQUIRED, "accepts": [offer]})
         assert str(error).count("--x402-protocol") == 1
-        assert str(error).endswith("Paying that way spends real USDC on Base mainnet.")
+        assert str(error).count("Paying with x402 v2 spends real USDC on Base mainnet.") == 1
+        assert "Paying that way" not in str(error)
+
+    @pytest.mark.parametrize("free_tier", [False, True])
+    def test_warning_never_follows_the_free_or_wait_alternative(self, requests_mock, free_tier):
+        """#254 final review: the warning names the x402 version and comes right after the
+        protocol advice, so it cannot read as the cost of --free or of waiting."""
+        offer = {**V2_PAYMENT_REQUIRED["accepts"][0], "network": "eip155:8453"}
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [],
+                                              "resets_at": self.RESETS_AT},
+                              free_tier=free_tier, header={**V2_PAYMENT_REQUIRED, "accepts": [offer]})
+        text = str(error)
+        warning = "Paying with x402 v2 spends real USDC on Base mainnet."
+        assert text.count(warning) == 1
+        assert text.count("--x402-protocol") == 1
+        assert f"wait until the allowance resets at {self.RESETS_AT}" in text
+        assert ("use --free for the free tier" in text) is (not free_tier)
+        assert text.index(warning) < text.index(" Or ")
+        assert not text.endswith(warning)
+        assert "free tier. Paying" not in text and "Z. Paying" not in text
 
     def test_mainnet_v1_offer_refused_by_protocol_v2_gets_the_mainnet_wording(self, requests_mock):
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
@@ -4925,7 +4947,7 @@ class TestPaymentRequiredV2PaidPath:
         x402.sign_payment.assert_not_called()
         assert (exc.value.offered_version, exc.value.protocol) == (1, "v2")
         assert str(exc.value).count("--x402-protocol") == 1
-        assert str(exc.value).endswith("Paying that way spends real USDC on Base mainnet.")
+        assert str(exc.value).count("Paying with x402 v1 spends real USDC on Base mainnet.") == 1
 
     def test_reset_time_under_detail_is_read_and_cleaned(self, requests_mock):
         detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",

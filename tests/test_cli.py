@@ -13116,8 +13116,8 @@ class TestX402VersionThroughTheCli:
         return base64.b64encode(json_.dumps(message, separators=(",", ":")).encode()).decode()
 
     @pytest.mark.parametrize("network, warning", [
-        ("eip155:8453", "Paying that way spends real USDC on Base mainnet."),
-        ("eip155:84532", "Paying that way spends USDC; on Base mainnet that is real money."),
+        ("eip155:8453", "Paying with x402 v2 spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying with x402 v2 spends USDC; on Base mainnet that is real money."),
     ])
     def test_x402_on_refusal_names_the_setting_once_with_the_warning(self, requests_mock, mocker,
                                                                       network, warning):
@@ -13136,8 +13136,8 @@ class TestX402VersionThroughTheCli:
         assert "Paying with" not in stderr
 
     @pytest.mark.parametrize("network, warning", [
-        ("eip155:8453", "Paying that way spends real USDC on Base mainnet."),
-        ("eip155:84532", "Paying that way spends USDC; on Base mainnet that is real money."),
+        ("eip155:8453", "Paying with x402 v2 spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying with x402 v2 spends USDC; on Base mainnet that is real money."),
     ])
     def test_x402_on_refusal_json_names_the_setting_once(self, requests_mock, mocker, network,
                                                          warning):
@@ -13151,7 +13151,36 @@ class TestX402VersionThroughTheCli:
         document = _one_json_document(result)
         assert document["error"] == "x402_version_unsupported"
         assert document["message"].count("--x402-protocol") == 1
-        assert document["message"].endswith(warning)
+        assert document["message"].count(warning) == 1
+        # The warning comes right after the protocol advice, before "Or use --free" (#254)
+        assert document["message"].index(warning) < document["message"].index("Or use --free")
+
+    @pytest.mark.parametrize("flags, free_offered", [([], True), (["--free"], False)])
+    def test_x402_on_refusal_warning_never_follows_free_or_wait(self, requests_mock, mocker, flags,
+                                                               free_offered):
+        """#254 final review: text and --json. The warning states the x402 version and comes
+        right after the protocol advice, never right after --free or the reset time."""
+        resets_at = "2026-12-01T00:00:00Z"
+        warning = "Paying with x402 v2 spends real USDC on Base mainnet."
+        body = {"x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required",
+                "resets_at": resets_at}
+        for output in ([], ["--json"]):
+            requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json=body,
+                               headers={"PAYMENT-REQUIRED": self._header_on("eip155:8453")})
+            self._parsing_x402_client(mocker, "v1")
+            result = self._upload("--x402", *flags, "--x402-protocol", "v1", output)
+            assert result.exit_code == 1
+            if output:
+                text = _one_json_document(result)["message"]
+            else:
+                text = " ".join(result.stderr.split())
+            assert text.count(warning) == 1
+            assert text.count("--x402-protocol v2") <= 1 and text.count("--x402-protocol") == 1
+            assert f"wait until the allowance resets at {resets_at}" in text
+            assert ("--free for the free tier" in text) is free_offered
+            assert text.index(warning) < text.index(f"wait until the allowance resets at {resets_at}")
+            assert "free tier. Paying" not in text and "free tier, Paying" not in text
+            assert f"{resets_at}. Paying" not in text and "Paying that way" not in text
 
     def test_x402_on_v1_mainnet_refusal_gets_the_mainnet_wording(self, requests_mock, mocker):
         requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
@@ -13164,7 +13193,7 @@ class TestX402VersionThroughTheCli:
         assert result.exit_code == 1
         stderr = " ".join(result.stderr.split())
         assert stderr.count("--x402-protocol v1") == 1
-        assert stderr.count("Paying that way spends real USDC on Base mainnet.") == 1
+        assert stderr.count("Paying with x402 v1 spends real USDC on Base mainnet.") == 1
 
     def test_hint_without_free_when_the_request_used_it(self, requests_mock, mocker):
         self._v1_only(requests_mock)
@@ -13376,7 +13405,7 @@ class TestX402VersionThroughTheCli:
             # The setting is named once; the real-money warning follows without
             # repeating it (#254)
             assert stderr.count("--x402-protocol v2") == 1
-            assert stderr.count("Paying that way spends") == 1
+            assert stderr.count("Paying with x402 v2 spends") == 1
         else:
             assert "--x402-protocol" not in stderr
             assert stderr.count("Paying with --x402 instead") == 1  # with the warning (#254)
