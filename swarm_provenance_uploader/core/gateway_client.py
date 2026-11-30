@@ -1032,7 +1032,7 @@ class GatewayClient:
         if location:
             # Gateway input: only scheme, host and port, and cleaned before it is shown
             target = _sanitize_gateway_text(redact_url(urljoin(response.url or "", location)), limit=120)
-        return (f"HTTP {response.status_code}: the gateway answered with a redirect"
+        return (f"HTTP {response.status_code}: the request was answered with a redirect"
                 + (f" to {target}" if target else "") + ". The redirect was not followed")
 
     # Longest gateway message shown; the allowance refusals run to about 330.
