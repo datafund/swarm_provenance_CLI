@@ -45,6 +45,7 @@ archive-to-swarm:
   script:
     - pip install "swarm-provenance-uploader @ git+https://github.com/datafund/swarm_provenance_CLI@${SWARM_PROV_CLI_REF}"
     - swarm-prov-upload health
+    # --free is the rate-limited free tier (about 3 requests per minute per IP, and a daily per-client stamp budget); use --x402 for production.
     - swarm-prov-upload --free upload
         --file dist/build_info.json
         --std "CI-ARTIFACT-V1"
