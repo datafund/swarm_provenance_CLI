@@ -12956,3 +12956,43 @@ class TestX402VersionThroughTheCli:
         assert "amounts: ['50000']" in document["message"]
         assert "70000" not in result.stdout
 
+
+
+class TestMainnetCapWithV2OffersCli:
+    """End to end: --x402 --auto-pay against the production gateway with a v2-only
+    eip155:8453 offer and no explicit limit is refused before signing (#257, #249)."""
+
+    def _upload(self, mocker, requests_mock, args):
+        pytest.importorskip("eth_account")
+        pytest.importorskip("web3")
+        from eth_utils import keccak
+        from swarm_provenance_uploader.core import x402_client
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from tests.test_gateway_client import V2_MAINNET_ONLY, V2_TEST_KEY_TEXT
+
+        x402_client._eth_account = x402_client._web3 = None
+        x402 = x402_client.X402Client(private_key="0x" + keccak(text=V2_TEST_KEY_TEXT).hex(),
+                                      network="base", skip_domain_validation=True)
+        sign = mocker.patch.object(x402, "sign_payment", side_effect=RuntimeError("signing reached"))
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        requests_mock.post(f"{PROD_GATEWAY}/api/v1/stamps/", status_code=402, **V2_MAINNET_ONLY)
+        _x402_config.update(network=None, network_source=None)
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", PROD_GATEWAY, *args, "upload", "--file", "d.txt"])
+        return result, sign
+
+    def test_auto_pay_without_a_limit_is_refused(self, mocker, requests_mock):
+        result, sign = self._upload(mocker, requests_mock, ["--x402", "--auto-pay"])
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "--max-pay or X402_MAX_AUTO_PAY_USD" in output
+        assert "real USDC" in output
+        sign.assert_not_called()
+
+    def test_auto_pay_with_a_limit_reaches_signing(self, mocker, requests_mock):
+        result, sign = self._upload(mocker, requests_mock, ["--x402", "--auto-pay", "--max-pay", "0.10"])
+        sign.assert_called_once()
+        assert sign.call_args.args[0].network == "eip155:8453"
+        assert sign.call_args.args[0].x402_version == 2
