@@ -22,7 +22,7 @@ When storing sensitive data (medical records, financial data, PII) on a decentra
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 3. For shell demo: `openssl` (pre-installed on macOS/Linux)
 
 ## Quick start
