@@ -5103,3 +5103,220 @@ class TestMainnetCapWithV2Offers:
         [paid] = _paid_requests(requests_mock)
         payment = json.loads(base64.b64decode(paid.headers["PAYMENT-SIGNATURE"]))
         assert payment["accepted"]["network"] == "eip155:8453"
+
+
+# --- Redirects are not followed on a payable route (#265) ---
+
+REDIRECT_HOST = "https://elsewhere.example"
+from requests_mock import ANY as requests_mock_ANY  # every method
+
+
+def _v2_signed_header():
+    """A PAYMENT-SIGNATURE header shaped like X402Client.sign_payment's v2 output."""
+    import base64
+    import json
+
+    payload = {
+        "x402Version": 2,
+        "accepted": {"scheme": "exact", "network": "eip155:84532", "amount": "50000", "payTo": PAY_TO},
+        "payload": {
+            "signature": "0x" + "ee" * 65,
+            "authorization": {
+                "from": PAYER, "to": PAY_TO, "value": "50000",
+                "validAfter": "0", "validBefore": "9999999999", "nonce": NONCE,
+            },
+        },
+    }
+    return base64.b64encode(json.dumps(payload).encode()).decode()
+
+
+def _v2_option():
+    option = _option()
+    option._x402_version = 2
+    return option
+
+
+def _redirect(status, path="/api/v1/stamps/"):
+    return {"status_code": status, "headers": {"Location": f"{REDIRECT_HOST}{path}"}}
+
+
+def _signed_requests(requests_mock):
+    return [r for r in requests_mock.request_history
+            if "X-PAYMENT" in r.headers or "PAYMENT-SIGNATURE" in r.headers]
+
+
+def _hosts(requests_mock):
+    from urllib.parse import urlparse
+
+    return {urlparse(r.url).hostname for r in requests_mock.request_history}
+
+
+class TestPaidRequestRedirectNotFollowed:
+    """A 3xx answer to a signed request is not followed: the outcome is unknown (#265)."""
+
+    @pytest.fixture(params=["v1", "v2"])
+    def version_client(self, request):
+        from unittest.mock import patch
+
+        header, option, name = ((_signed_header(), None, "X-PAYMENT") if request.param == "v1"
+                                else (_v2_signed_header(), _v2_option(), "PAYMENT-SIGNATURE"))
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        with patch.object(client, "_approve_payment", return_value=(header, "$0.050000", option)):
+            yield client, name
+
+    @pytest.mark.parametrize("status", [302, 307])
+    def test_paid_redirect_is_outcome_unknown_and_not_followed(self, version_client, requests_mock, status):
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        client, header_name = version_client
+        requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, _redirect(status)])
+        target = requests_mock.register_uri(requests_mock_ANY, f"{REDIRECT_HOST}/api/v1/stamps/", json={"batchID": DUMMY_STAMP})
+
+        with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
+            client.purchase_stamp()
+
+        assert not target.called                      # no request to the redirect target
+        assert _hosts(requests_mock) == {"test.gateway.io"}
+        [paid] = _signed_requests(requests_mock)
+        assert header_name in paid.headers
+        assert paid.url.startswith(GW)
+        err = exc_info.value
+        assert err.status_code == status
+        assert f"HTTP {status}" in str(err)
+        assert "not followed" in str(err)
+        assert "may have been taken" in str(err)
+        assert not err.settled
+        assert err.nonce == NONCE and err.payer == PAYER and err.pay_to == PAY_TO
+        assert err.idempotency_key == paid.headers["Idempotency-Key"]
+
+    def test_location_is_redacted(self, paying_client, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        location = f"{REDIRECT_HOST}/secret-path/x?token=s3cr3t"
+        requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 307, "headers": {"Location": location}}])
+        with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
+            paying_client.purchase_stamp()
+        text = str(exc_info.value)
+        assert "elsewhere.example" in text
+        assert "secret-path" not in text and "s3cr3t" not in text
+
+    @pytest.mark.parametrize("call", ["upload", "extend", "pool"])
+    def test_every_paid_route_refuses_the_redirect(self, paying_client, requests_mock, call):
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        target = requests_mock.register_uri(requests_mock_ANY, requests_mock_any_host(REDIRECT_HOST), json={})
+        if call == "upload":
+            requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, _redirect(307, "/api/v1/data/")])
+            run = lambda: paying_client.upload_data(b"x", DUMMY_STAMP)
+        elif call == "extend":
+            requests_mock.patch(f"{GW}/api/v1/stamps/{DUMMY_STAMP}/extend",
+                                [PAYMENT_REQUIRED, _redirect(307, "/x")])
+            run = lambda: paying_client.extend_stamp(DUMMY_STAMP, amount=1000)
+        else:
+            requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, _redirect(307, "/x")])
+            run = lambda: paying_client.acquire_stamp_from_pool(size="small")
+        with pytest.raises(PaymentOutcomeUnknownError):
+            run()
+        assert not target.called
+
+    def test_idempotency_retry_redirect_is_not_followed(self, idem_x402, requests_mock, no_sleep):
+        """The resent authorization after IN_PROGRESS is not followed either."""
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/",
+                           [PAYMENT_REQUIRED, _idem("IDEMPOTENCY_KEY_IN_PROGRESS"), _redirect(307)])
+        target = requests_mock.register_uri(requests_mock_ANY, f"{REDIRECT_HOST}/api/v1/stamps/", json={})
+        client, patcher = _client_with(idem_x402, x402_auto_pay=True)
+        try:
+            with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
+                client.purchase_stamp()
+        finally:
+            patcher.stop()
+        assert not target.called
+        sent = _sent_payments(requests_mock)
+        assert len(sent) == 2 and len({key for key, _ in sent}) == 1
+        assert exc_info.value.idempotency_key == sent[0][0]
+        assert exc_info.value.status_code == 307
+        assert exc_info.value.nonce == NONCES[0]
+
+    def test_resigned_retry_redirect_is_not_followed(self, idem_x402, requests_mock, no_sleep):
+        """A retry signed anew after a timeout is not followed; the timed-out attempt is reported."""
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            PAYMENT_REQUIRED, _idem("IDEMPOTENCY_KEY_IN_PROGRESS"),
+            {"exc": requests.exceptions.ReadTimeout}, _redirect(302),
+        ])
+        target = requests_mock.register_uri(requests_mock_ANY, f"{REDIRECT_HOST}/api/v1/stamps/", json={})
+        client, patcher = _client_with(idem_x402, x402_auto_pay=True)
+        try:
+            with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
+                client.purchase_stamp()
+        finally:
+            patcher.stop()
+        assert not target.called
+        sent = _sent_payments(requests_mock)
+        assert len(sent) == 3 and sent[2][1] != sent[1][1]   # the last one was signed anew
+        assert idem_x402.sign_payment.call_count == 2
+        assert exc_info.value.nonce == NONCES[0]             # the attempt that may have been collected
+        assert "HTTP 302" in str(exc_info.value)
+
+
+def requests_mock_any_host(base):
+    import re
+
+    return re.compile(re.escape(base) + r"/.*")
+
+
+class TestUnpaidRequestOnPayableRoute:
+    """The first, unsigned request of a payable route is not redirected either (#265).
+
+    Before #265 a redirected first request let another host answer with a 402
+    naming its own payTo; the client signed that payment and the paid retry
+    followed the same redirect to that host.
+    """
+
+    @pytest.mark.parametrize("status", [302, 307])
+    def test_redirected_402_is_never_signed(self, mock_x402, requests_mock, status):
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", **_redirect(status))
+        target = requests_mock.register_uri(
+            requests_mock_ANY, f"{REDIRECT_HOST}/api/v1/stamps/",
+            status_code=402, json={"accepts": [{"payTo": "0x" + "99" * 20}]})
+        client, patcher = _client_with(mock_x402, x402_auto_pay=True)
+        try:
+            with pytest.raises(ConnectionError) as exc_info:
+                client.purchase_stamp()
+        finally:
+            patcher.stop()
+        assert not isinstance(exc_info.value, PaymentOutcomeUnknownError)  # nothing was signed
+        assert not target.called
+        mock_x402.sign_payment.assert_not_called()
+        assert _signed_requests(requests_mock) == []
+        assert f"HTTP {status}" in str(exc_info.value)
+        assert "not followed" in str(exc_info.value)
+
+    def test_free_tier_upload_redirect_is_not_followed(self, requests_mock):
+        client = GatewayClient(base_url=GW, free_tier=True)
+        requests_mock.post(f"{GW}/api/v1/data/", **_redirect(307, "/api/v1/data/"))
+        target = requests_mock.register_uri(requests_mock_ANY, f"{REDIRECT_HOST}/api/v1/data/",
+                                            json={"reference": DUMMY_SWARM_REF})
+        with pytest.raises(ConnectionError, match="not followed"):
+            client.upload_data(b"x", DUMMY_STAMP)
+        assert not target.called
+
+    def test_plain_get_still_follows_redirects(self, requests_mock):
+        """Download is not a payable route: its redirects are followed as before."""
+        client = GatewayClient(base_url=GW)
+        requests_mock.get(f"{GW}/api/v1/data/{DUMMY_SWARM_REF}", status_code=302,
+                          headers={"Location": f"{REDIRECT_HOST}/blob"})
+        requests_mock.get(f"{REDIRECT_HOST}/blob", content=b"data")
+        assert client.download_data(DUMMY_SWARM_REF) == b"data"
+
+    def test_stamps_list_still_follows_redirects(self, requests_mock):
+        client = GatewayClient(base_url=GW)
+        requests_mock.get(f"{GW}/api/v1/stamps/", status_code=307,
+                          headers={"Location": f"{REDIRECT_HOST}/api/v1/stamps/"})
+        requests_mock.get(f"{REDIRECT_HOST}/api/v1/stamps/", json={"stamps": [], "total_count": 0})
+        assert client.list_stamps().stamps == []
