@@ -42,9 +42,9 @@ echo "SHA256: $(shasum -a 256 "$SAMPLE_FILE" | cut -d' ' -f1)"
 echo
 
 echo "Uploading (trying pool first, then regular stamp purchase)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" --usePool 2>&1) || {
     echo "Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" 2>&1)
 }
 echo "$UPLOAD_OUTPUT"
 

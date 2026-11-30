@@ -81,7 +81,9 @@ pytest --ignore=tests/test_integration.py -m "not integration"
 # Payment and chain tests need the real signing libraries, or they skip
 pip install -e .[x402,blockchain,testing]
 
-# Run only integration tests (requires real backends)
+# Run only integration tests (requires real backends). They use the staging
+# gateway unless INTEGRATION_GATEWAY_URL or PROVENANCE_GATEWAY_URL is set; a
+# production gateway URL also needs ALLOW_PRODUCTION_TESTS=1, or they skip.
 pytest tests/test_integration.py -v
 
 # Run by marker
@@ -244,6 +246,7 @@ The application follows a modular architecture with clear separation of concerns
 - Handles HTTP 402 Payment Required responses
 - EIP-712 message signing for USDC payments on Base chain
 - Supports Base Sepolia (testnet) and Base (mainnet)
+- Pays x402 v1 (`X-PAYMENT`) or x402 v2 (`PAYMENT-SIGNATURE`), by the `protocol` setting (`X402_PROTOCOL`, `--x402-protocol`; #249). Each `X402PaymentOption` knows the version of the 402 it came from (`option.x402_version`, a private attribute set by `X402PaymentRequirements`), so `sign_payment()` builds the matching envelope and `payment_header_name(option)` names the header. A retry signs the same option, so it keeps the version. The v2 payload is `{x402Version: 2, payload, accepted, resource}`: `accepted` repeats the offer's scheme, network, asset, amount, payTo, maxTimeoutSeconds and extra (`v2_accepted()`; the gateway compares them exactly), `resource` is the 402's top-level resource, and the JSON is compact. Its EIP-712 domain takes name and version from the offer's `extra`, chainId from the network and verifyingContract from the asset (`_eip712_domain()`); `_check_advertised_domain()`, `refusal_reason()` (for v2 also a required asset and positive maxTimeoutSeconds) and `validate_domain()` make that the pinned, on-chain-checked domain. A `PAYMENT-SIGNATURE` over 8192 characters is not sent
 
 **ChainClient** (`core/chain_client.py`):
 - High-level facade for on-chain provenance operations
@@ -275,9 +278,11 @@ The application follows a modular architecture with clear separation of concerns
 - Fields the gateway can send as null are `Optional` here (#143): `StampDetails.usable` and `immutableFlag`, `WalletResponse.bzzBalance`, `ChequebookResponse.availableBalance` and `totalBalance`, `DataDownloadResponse.content_type`. The CLI shows them as `unknown`. Check a new field against swarm_connect `app/api/models` before making it required
 
 **x402 Payment Models**: Schemas for x402 payment handling:
-- `X402PaymentOption`: Individual payment option from 402 response
-- `X402PaymentRequirements`: Parsed 402 response body with accepts array
-- `X402PaymentPayload`: Signed payment payload for X-PAYMENT header
+- `X402PaymentOption`: Individual payment option from 402 response. A v2 offer's `amount` is read into `maxAmountRequired`; an offer with both, and different values, is refused
+- `X402PaymentRequirements`: Parsed 402 response with accepts array: the v2 `PAYMENT-REQUIRED` header or the body. `x402Version` says which shape; a v2 top-level `resource` (`X402ResourceInfo`) fills each offer's `resource`, `description` and `mimeType`
+- `parse_payment_required(body, headers)` in `core/x402_client.py` reads `PAYMENT-REQUIRED` first, with a strict decoder that mirrors swarm_connect `app/x402/codec_v2.py` (8192 characters, canonical base64, JSON object without duplicate keys or NaN, depth 32, `x402Version` 2), then the body. Header failures never quote the value. The header's offers must also pass the offer-field rules of the gateway's `models_v2.py` (decimal `amount`, non-empty `scheme`/`asset`/`payTo`, CAIP-2 `network`, positive int `maxTimeoutSeconds`) or the body is used. `X402Client.payable_requirements()` is the one place that picks what is signed (#249): with `auto`, the v2 offer when the 402 has a usable `PAYMENT-REQUIRED` header (or is a v2 body), else v1; with `v1`, a dual 402 is paid from its v1 body (only when it has offers) and a v2-only 402 is refused; with `v2`, a v1-only 402 is refused. Refusals happen before any prompt or signature, with `X402VersionUnsupportedError` (`offered_version`, `protocol`; `--json` code `x402_version_unsupported`, and the CLI hint names `--x402-protocol v<offered> or auto`). `GatewayClient._approve_payment()` re-raises the refusal through `_v2_only_paid_error()` / `_x402_v2_only_error(..., refusal=...)`, which add the gateway's code, reason, reset time and `free_tier_used` and name `--free` (only where `free_tier_helps`) and the reset time in the message; `cli._report_x402_version_unsupported()` prints its `summary` (the gateway's code and reason, if any, and "Nothing was signed.") with one prefix, then the `--x402-protocol` hint with `--free` and the reset time once; `str(e)` and the `--json` message keep the full text. `GatewayClient._offered_amounts()` makes the same choice for the x402-off message, by the protocol setting (#248, #249). The decoder differs from the gateway's in both directions, without effect on payment: it refuses some headers the gateway's model accepts (`x402Version` 2.0, snake_case keys such as `x402_version` or `pay_to`, a `maxAmountRequired` that differs from `amount`), and the body is then used; it does not check the `ResourceInfo` sub-fields `serviceName`, `tags` and `iconUrl`, or that `extensions` is an object. A v2 offer's own `resource`, `description` and `mimeType` are dropped, as the gateway's model drops them (#249)
+- `X402PaymentPayload`: Signed payment payload for X-PAYMENT header (x402 v1). `X402PaymentPayloadV2`: the x402 v2 payload for PAYMENT-SIGNATURE
+- `X402PaymentResponse`: the payment receipt. `GatewayClient._parse_payment_response()` reads the v2 `PAYMENT-RESPONSE` first, decoded strictly by `decode_payment_response()` (the PAYMENT-REQUIRED rules, and `success` must be a JSON boolean; an unusable value counts as no receipt), then the v1 `X-PAYMENT-RESPONSE` as before
 
 **Notary Models**: Schemas for notary signing:
 - `NotaryInfoResponse`: Status and configuration from /api/v1/notary/info
@@ -358,6 +363,7 @@ Uses python-dotenv for environment configuration. `config.py` loads `find_dotenv
 - `X402_NETWORK`: `base-sepolia` (test USDC, the staging gateway `https://provenance-gateway.dev.datafund.io`; default) or `base` (Base mainnet: the default production gateway charges real USDC there). The CAIP-2 ids `eip155:84532` and `eip155:8453` are accepted too (`normalize_network()` in `core/x402_client.py`); a payment option named either way matches, and the signed payload repeats the option's own name
 - `X402_AUTO_PAY`: Enable auto-pay without prompts (default: false; `--no-auto-pay` overrides it per command)
 - `X402_MAX_AUTO_PAY_USD`: Maximum auto-pay amount per payment, used only with auto-pay (default: 1.00; without auto-pay every payment is prompted). A hard cap: above it the CLI prompts (default No) and library use without a callback refuses before signing. Compared exactly as the decimal value written (`parse_auto_pay_limit()` in `core/gateway_client.py`), so 0.30 allows a payment of 0.30 USDC. `config.X402_MAX_AUTO_PAY_USD` and `--max-pay` are kept as strings (no float round-trip). A value that is not a finite number of 0 or more (`abc`, `nan`, `inf`, `-1`), or is not written in plain ASCII digits (`0_30`), is rejected: `GatewayClient` raises `ValueError`; the CLI exits 1 for `--max-pay` in `main()`, and for the variable in `_get_gateway_client_with_x402()`, so `x402 status` (which warns) and `--help` still work
+- `X402_PROTOCOL`: Which x402 version pays (#249): `auto` (default; v2 when the 402 offers it, else v1), `v1` or `v2`. `--x402-protocol` overrides it; `X402Client(protocol=...)` and `GatewayClient(x402_protocol=...)` in the library. Kept as written in `config.py`; an invalid value makes a paying command exit 1 (`_x402_protocol_or_exit()`), `X402Client` raise `X402ConfigurationError`, and `x402 status` warn. `x402 status` also shows the versions the gateway accepts, from `x402.versions` of its health check (`GatewayClient.get_x402_versions()`, through `cli._gateway_x402_versions`, which `tests/conftest.py` stubs so no test calls a gateway). A retry with an `--idempotency-key` whose first request was paid with the other version gets 409 `IDEMPOTENCY_KEY_VERSION_MISMATCH`: `IdempotencyKeyError` with the cleaned gateway message and a `--x402-protocol` hint
 - `X402_EXPECTED_PAY_TO`: Only sign payments to this address (optional). Independently of it, `X402Client.refusal_reason()` refuses non-`exact` schemes, a non-USDC `asset` and malformed amounts or recipients before signing
 
 **Chain / Blockchain Configuration**:
@@ -379,7 +385,8 @@ The test suite has two layers:
 - `test_gateway_client.py`: GatewayClient tests with mocked HTTP
 - `test_file_utils.py`: TAR creation and directory hashing tests
 - `test_notary_utils.py`: Notary signature verification tests with mocked crypto
-- `test_x402_client.py`: X402Client tests with mocked eth-account/web3
+- `test_x402_client.py`: X402Client tests with mocked eth-account/web3, plus real signing with test keys derived in the tests (the x402 v2 golden payload, #249)
+- `test_x402_live_check.py`: the safety rules of `scripts/x402_live_check.py`, with the gateway client stubbed. The script itself pays one x402 v2 and one v1 request on the staging gateway from a test wallet whose key is in a file; it is run by hand, never in the test suite
 - `test_chain_client.py`: ChainClient tests with mocked web3/eth-account
 - Network calls mocked via `requests-mock`
 - File I/O operations mocked with `pytest-mock`
@@ -389,7 +396,12 @@ The test suite has two layers:
 - `test_integration.py`: Tests against real services
 - Auto-skip when backends unavailable
 - Markers: `@pytest.mark.integration`, `@pytest.mark.local_bee`, `@pytest.mark.gateway`, `@pytest.mark.blockchain`
-- Require: Local Bee at `localhost:1633` and/or gateway at `provenance-gateway.datafund.io`
+- Require: Local Bee at `localhost:1633` and/or a gateway
+- Gateway selection (`tests/live_gateway.py`, used by `test_integration.py` and the live demos in `test_examples.py`): `INTEGRATION_GATEWAY_URL`, else `PROVENANCE_GATEWAY_URL` (the variable CI sets), else the staging gateway `https://provenance-gateway.dev.datafund.io`. Empty values count as unset. The live demos pass the selected URL to the CLI they run in `PROVENANCE_GATEWAY_URL`
+- While `test_integration.py` or `test_examples.py` runs, a module-scoped autouse fixture sets `PROVENANCE_GATEWAY_URL` in `os.environ`, `config.GATEWAY_URL` and the in-process CLI's `_backend_config["gateway_url"]` to the selected URL, or to the unroutable `http://127.0.0.1:9` when production is refused, and restores the old values afterwards. A `GatewayClient()` with the default URL, a subprocess that inherits the environment and a `CliRunner` call therefore never use the production default. `test_live_gateway.py` also checks that the two modules do not use `GatewayClient.DEFAULT_URL` or `GATEWAY_DEFAULT_URL`, and do not build a subprocess environment from scratch (`env={...}` or `env=dict(...)`)
+- A production gateway URL (host `provenance-gateway.datafund.io`) is refused unless `ALLOW_PRODUCTION_TESTS=1` is set: the gateway tests and live demos skip with a message that says so, and nothing is sent to that gateway. These tests buy stamps and upload data
+- `test_live_gateway.py` unit-tests this selection with HTTP stubbed; it runs in the normal unit test run
+- CI integration job (`.github/workflows/ci.yml`, manual run): it sets `PROVENANCE_GATEWAY_URL` from the `GATEWAY_URL` secret. The secret must hold a staging (non-production) URL, or be unset, which selects staging. If it holds the production URL, the job also needs `ALLOW_PRODUCTION_TESTS=1` in its environment, or the gateway tests and live demos skip. The job runs pytest with `-rs`, so the skip reasons, including the production refusal, appear in the job log
 - Blockchain: Local Hardhat at `localhost:8545` with DataProvenance deployed, or Base Sepolia with funded wallet
 
 ## Development guidelines

@@ -110,10 +110,10 @@ def main():
     print(f"Uploading: {first_name}")
     print(f"  SHA256: {original_hash}")
 
-    result = run_cli("upload", "--file", first_file, "--size", "medium", "-v", "--usePool")
+    result = run_cli("--free", "upload", "--file", first_file, "--size", "medium", "-v", "--usePool")
     if result.returncode != 0:
         print("  Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", first_file, "--size", "medium", "-v")
+        result = run_cli("--free", "upload", "--file", first_file, "--size", "medium", "-v")
         if result.returncode != 0:
             print(f"  Upload failed: {result.stderr or result.stdout}")
             sys.exit(1)
@@ -144,12 +144,12 @@ def main():
 
         if stamp_id:
             print("  (reusing stamp)")
-            result = run_cli("upload", "--file", file_path, "--stamp-id", stamp_id)
+            result = run_cli("--free", "upload", "--file", file_path, "--stamp-id", stamp_id)
         else:
-            result = run_cli("upload", "--file", file_path, "--usePool")
+            result = run_cli("--free", "upload", "--file", file_path, "--usePool")
             if result.returncode != 0:
                 print("  Pool not available, falling back to regular stamp purchase...")
-                result = run_cli("upload", "--file", file_path)
+                result = run_cli("--free", "upload", "--file", file_path)
 
         if result.returncode != 0:
             print(f"  Upload failed: {result.stderr or result.stdout}")

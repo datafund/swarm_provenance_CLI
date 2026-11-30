@@ -41,9 +41,9 @@ FIRST_FILE="$SAMPLE_DIR/log_entry_001.json"
 echo "Uploading: log_entry_001.json"
 echo "  SHA256: $(shasum -a 256 "$FIRST_FILE" | cut -d' ' -f1)"
 
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FIRST_FILE" --size medium -v --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FIRST_FILE" --size medium -v --usePool 2>&1) || {
     echo "  Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FIRST_FILE" --size medium -v 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FIRST_FILE" --size medium -v 2>&1)
 }
 
 FIRST_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')
@@ -80,11 +80,11 @@ for entry in "${REMAINING[@]}"; do
 
     if [ -n "$USE_STAMP" ]; then
         # shellcheck disable=SC2086
-        UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" $USE_STAMP 2>&1)
+        UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" $USE_STAMP 2>&1)
     else
-        UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" --usePool 2>&1) || {
+        UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" --usePool 2>&1) || {
             echo "  Pool not available, falling back to regular stamp purchase..."
-            UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" 2>&1)
+            UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" 2>&1)
         }
     fi
 

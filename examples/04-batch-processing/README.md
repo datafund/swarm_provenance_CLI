@@ -41,7 +41,7 @@ python run_demo.py
 The first upload uses `--size medium -v` to get detailed output including the stamp ID:
 
 ```bash
-swarm-prov-upload upload --file sample_files/log_entry_001.json --size medium -v --usePool
+swarm-prov-upload --free upload --file sample_files/log_entry_001.json --size medium -v --usePool
 ```
 
 Extract the stamp ID from the verbose output line: `Stamp ID Received: <64-char-hex>`
@@ -51,8 +51,8 @@ Extract the stamp ID from the verbose output line: `Stamp ID Received: <64-char-
 Subsequent uploads skip stamp purchase by providing the captured stamp ID:
 
 ```bash
-swarm-prov-upload upload --file sample_files/log_entry_002.json --stamp-id <stamp_id>
-swarm-prov-upload upload --file sample_files/log_entry_003.json --stamp-id <stamp_id>
+swarm-prov-upload --free upload --file sample_files/log_entry_002.json --stamp-id <stamp_id>
+swarm-prov-upload --free upload --file sample_files/log_entry_003.json --stamp-id <stamp_id>
 ```
 
 ### 3. Build manifest

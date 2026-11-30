@@ -20,7 +20,7 @@ from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_vali
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
-from .chain.redact import redact_url, redact_urls
+from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
 
 # --json (#211, #241): the stream that gets the command's JSON document (None
 # when JSON output is off), and whether the document has been written.
@@ -270,6 +270,8 @@ _x402_config = {
     "max_auto_pay_usd": config.X402_MAX_AUTO_PAY_USD,
     "network": normalize_network(config.X402_NETWORK),
     "expected_pay_to": config.X402_EXPECTED_PAY_TO,
+    # auto | v1 | v2 (#249); kept as written, checked where a client is built
+    "protocol": config.X402_PROTOCOL,
 }
 
 # Payments sent during this command (reset per invocation in main())
@@ -410,7 +412,8 @@ def _x402_payment_callback(amount_usd: str, description: str, option=None) -> bo
     typer.echo(f"  Network: {network}")
     if option is not None:
         typer.echo(f"  Pay to:  {option.payTo}")
-        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(network, '?')}")
+        # Looked up by the v1 name: the option may name a CAIP-2 id (#205)
+        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(normalize_network(network), '?')}")
     if _x402_session["payments"]:
         typer.echo(
             f"  Already sent in this command: {_format_usdc(_x402_session['spent'])} USDC "
@@ -643,7 +646,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         json_fields["check"] = check  # the command that shows whether it worked (#216)
     _json_error("payment_outcome_unknown", f"{headline} {e}", **json_fields)
 
-    explorer = _X402_EXPLORERS.get(e.network or "")
+    explorer = _X402_EXPLORERS.get(normalize_network(e.network) or "")  # a CAIP-2 id too (#205)
     link = None
     if explorer and e.transaction:
         link = f"{explorer}/tx/{e.transaction}"
@@ -772,6 +775,42 @@ def _validated_stamp_id(stamp_id: Optional[str], name: str = "--stamp-id") -> Op
     return stamp_id
 
 
+def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
+    """
+    Explain a 402 that does not offer the x402 version the protocol setting
+    requires (#248, #249), then exit. Auto-pay and --max-pay cannot help; the
+    protocol setting can, and the free tier where it gets past the 402.
+
+    The gateway's code, reason and reset time are kept (#139).
+
+    Raises:
+        typer.Exit: Always, with code 1.
+    """
+    def prefixed(text):
+        # One prefix: the library's text may already start with "Payment required"
+        if text.startswith("Payment required"):
+            return text
+        return f"Payment not made: {text}" if _x402_config["enabled"] else f"Payment required: {text}"
+
+    offered = getattr(e, "offered_version", None)
+    # The gateway's code and reset time stay (#139); --free only where it can help
+    extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
+    _json_error("x402_version_unsupported", prefixed(str(e)), x402_enabled=bool(_x402_config["enabled"]),
+                offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
+    # The text gives the advice once, below, so the library's own is left out
+    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
+    helps = e.free_tier_helps and not _backend_config.get("free_tier")
+    free = ", or --free for the free tier" if helps else ""
+    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
+    if offered in (1, 2):
+        typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
+                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
+                   f"auto){free}{wait}.", err=True)
+    else:
+        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
+    raise typer.Exit(code=1)
+
+
 def _report_payment_required(e: exceptions.PaymentRequiredError):
     """
     Explain a payment that was not made (declined, over the limit, or x402 off), then exit.
@@ -779,8 +818,18 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     Raises:
         typer.Exit: Always, with code 1.
     """
+    if isinstance(e, exceptions.X402VersionUnsupportedError):
+        _report_x402_version_unsupported(e)  # exits (#248, #249)
+    # One prefix: with x402 off the library's text already starts with "Payment required"
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]))
+                (str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"),
+                x402_enabled=bool(_x402_config["enabled"]),
+                **{k: v for k, v in (("code", getattr(e, "code", None)),
+                                     ("resets_at", getattr(e, "resets_at", None))) if v})
+    # With x402 off and a protocol the 402 does not offer, --x402 alone would
+    # be refused: the library names the setting that pays it (#249)
+    protocol_hint = getattr(e, "protocol_hint", None)
+    x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
@@ -792,14 +841,14 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                     + (f": {e.gateway_message}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
-            typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+            typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
         else:
-            typer.echo("Use --x402 to pay for this request"
+            typer.echo(f"Use {x402_flag} to pay for this request"
                        + (f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else "")
                        + ".", err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
-        typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+        typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
     raise typer.Exit(code=1)
 
 
@@ -837,6 +886,24 @@ def _report_delivered_not_stored(e: exceptions.PaymentDeliveredNotStoredError, a
         typer.echo(f"  swarm-prov-upload stamps list --wallet {e.payer} --full", err=True)
     typer.echo("then run the command again with --stamp-id <id> instead of buying another.", err=True)
     raise typer.Exit(code=1)
+
+
+def _gateway_x402_versions(gateway_url: str, verbose: bool = False):
+    """The x402 versions the gateway accepts, from its health check (GatewayClient.get_x402_versions)."""
+    return GatewayClient(base_url=gateway_url).get_x402_versions(verbose)
+
+
+def _x402_protocol_or_exit() -> str:
+    """The x402 protocol setting (auto, v1 or v2), or exit 1 for an invalid X402_PROTOCOL (#249)."""
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        message = f"Invalid X402_PROTOCOL: {INVALID_PROTOCOL_MESSAGE}."
+        _json_error("invalid_input", message)
+        typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    return protocol
 
 
 def _auto_pay_limit():
@@ -923,9 +990,13 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
                 idempotency_key=_command_idempotency_key(),
                 idempotency_key_given=_x402_session["idempotency_key_given"],
                 free_tier=_backend_config["free_tier"],
+                x402_protocol=_x402_protocol_or_exit(),
             )
     else:
-        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
+        # No payment: the protocol only picks the price shown for a 402 (#249)
+        from .core.x402_client import parse_protocol
+        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"],
+                             x402_protocol=parse_protocol(_x402_config.get("protocol")) or "auto")
 
 @app.command()
 def upload(
@@ -1204,7 +1275,6 @@ def upload(
     if verbose:
         typer.echo(f"    (Using stamp_id: {stamp_id.lower()} in header)")
 
-    signed_document = None
     proof = None
     try:
         if use_gateway:
@@ -1217,7 +1287,6 @@ def upload(
                     final_payload_bytes, stamp_id, sign="notary", verbose=verbose, owner_proof=proof
                 )
                 swarm_ref_hash = result.reference
-                signed_document = result.signed_document
             else:
                 swarm_ref_hash = gw_client.upload_data(final_payload_bytes, stamp_id, verbose=verbose,
                                                        owner_proof=proof)
@@ -1255,31 +1324,97 @@ def upload(
     _echo_x402_spent()
 
     # Display signature info if signing was used
-    if use_signing and signed_document:
-        signatures = signed_document.get("signatures", [])
-        notary_sig = None
-        for sig in signatures:
-            if sig.get("type") == "notary":
-                notary_sig = sig
-                break
+    if use_signing:
+        _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose,
+                                 uploaded=json.loads(final_payload_bytes))
 
-        if notary_sig:
-            typer.echo("\nSignature added:")
-            signer = notary_sig.get("signer", "")
-            signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
-            typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
-            typer.echo(f"  Signer:    {signer_short}")
-            typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
-            if verbose:
-                typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
-                hashed_fields = notary_sig.get("hashed_fields")
-                if hashed_fields:
-                    typer.echo(f"  Hashed fields: {hashed_fields}")
-                msg_format = notary_sig.get("signed_message_format")
-                if msg_format:
-                    typer.echo(f"  Message format: {msg_format}")
-    elif use_signing:
-        typer.secho("\nNote: Signature requested but signed document not returned by gateway.", fg=typer.colors.YELLOW)
+
+def _gateway_option(gateway_url: Optional[str]) -> str:
+    """`--gateway-url <url> ` for a command the user is told to run, or "" for the default gateway.
+
+    Only the scheme, host and port are kept (redact_url): credentials, path
+    and query of the URL are never printed.
+    """
+    if not gateway_url or gateway_url.strip().rstrip("/") == config.GATEWAY_DEFAULT_URL:
+        return ""
+    base = _gateway_base(gateway_url)
+    if base == config.GATEWAY_DEFAULT_URL:
+        return ""
+    return f"--gateway-url {base} "
+
+
+def _gateway_base(gateway_url: str) -> str:
+    """The gateway URL with only its scheme, host and port (redact_url), or "<url>"."""
+    base = redact_url(gateway_url)
+    if base.endswith("/" + REDACTED):
+        base = base[: -len(REDACTED) - 1]
+    base = base.rstrip("/")
+    return "<url>" if base == REDACTED else base
+
+
+def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False,
+                             uploaded: Optional[dict] = None):
+    """
+    After a signed upload, check the notary signature of the stored record and report it.
+
+    The gateway's upload answer carries no signed document, so the record is
+    read back by its reference (a plain GET: no payment, no free-tier request)
+    and checked with the same signature check as `download`, always against
+    the notary address from the gateway's /notary/info (NOTARY_ADDRESS is
+    not used). Prints the signer and time when the signature verifies and the
+    record holds the uploaded `data` and `content_hash` (``uploaded``, the
+    document that was sent), and a warning otherwise. The upload has
+    succeeded either way: this never exits.
+    """
+    from .core.notary_utils import extract_notary_signature, verify_notary_signature
+    from .core.gateway_client import _sanitize_gateway_text
+
+    def _error_text(e: Exception) -> str:
+        # Text from the network: no credentials in URLs, no control or bidi characters
+        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
+
+    def unconfirmed(reason: str):
+        typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
+                    fg=typer.colors.YELLOW, err=True)
+        typer.echo(f"The upload itself succeeded. To check the stored record: "
+                   f"swarm-prov-upload {_gateway_option(gateway_url)}download {reference} --require-signature",
+                   err=True)
+
+    try:
+        document = json.loads(gw_client.download_data(reference, verbose=verbose))
+    except Exception as e:
+        return unconfirmed(f"the stored record could not be read back ({_error_text(e)}).")
+    if uploaded is not None and (not isinstance(document, dict) or any(
+            document.get(field) != uploaded.get(field) for field in ("data", "content_hash"))):
+        return unconfirmed("the stored record does not hold the data that was uploaded.")
+    notary_sig = extract_notary_signature(document)
+    if notary_sig is None:
+        return unconfirmed("the stored record has no notary signature.")
+    try:
+        expected_address = gw_client.get_notary_info(verbose=verbose).address
+    except Exception as e:
+        return unconfirmed(f"the gateway's notary address could not be fetched ({_error_text(e)}).")
+    if not expected_address:
+        return unconfirmed("the gateway reports no notary address.")
+    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    if not is_valid:
+        # error_msg can quote the signer, a value from the stored record
+        return unconfirmed("the signature of the stored record was not verified "
+                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
+
+    typer.echo("\nSignature added (verified on the stored record):")
+    typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
+    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {_gateway_base(gateway_url)})")
+    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
+    if verbose:
+        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
+        hashed_fields = notary_sig.get("hashed_fields")
+        if hashed_fields:
+            typer.echo(f"  Hashed fields: {hashed_fields}")
+        msg_format = notary_sig.get("signed_message_format")
+        if msg_format:
+            typer.echo(f"  Message format: {msg_format}")
+
 
 # --- Owner proofs (#202) ---
 
@@ -2427,6 +2562,8 @@ def stamps_check(
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.RED)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")
@@ -2436,6 +2573,8 @@ def stamps_check(
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.YELLOW)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")
@@ -2619,6 +2758,27 @@ def x402_status(
     typer.echo(f"  Private key:  {pk_str}")
     if pk_env_name is None:
         typer.secho(f"  WARNING: {INVALID_PRIVATE_KEY_ENV_MESSAGE}; no key is read.", fg=typer.colors.RED)
+
+    # x402 version: the setting, and what the gateway accepts (#249)
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        typer.echo("  Protocol:     invalid")
+        typer.secho(f"  WARNING: X402_PROTOCOL is invalid ({INVALID_PROTOCOL_MESSAGE}); "
+                    "commands that pay will exit with an error.", fg=typer.colors.YELLOW)
+    else:
+        explained = {"auto": "x402 v2 when the gateway offers it, else v1",
+                     "v1": "x402 v1 only (X-PAYMENT)", "v2": "x402 v2 only (PAYMENT-SIGNATURE)"}
+        typer.echo(f"  Protocol:     {protocol} ({explained[protocol]})")
+    if _backend_config["backend"] == "gateway":
+        versions = _gateway_x402_versions(_backend_config["gateway_url"], verbose)
+        if versions is None:
+            offered = "unknown (the gateway's health check could not be read)"
+        elif not versions:
+            offered = "none (x402 is not enabled on this gateway)"
+        else:
+            offered = ", ".join(f"v{v}" for v in versions)
+        typer.echo(f"  Gateway offers: {offered} ({redact_url(_backend_config['gateway_url'])})")
 
     if has_pk and verbose:
         # Show wallet address (safe to display)
@@ -4638,6 +4798,14 @@ def main(
         show_default=False,
         help="Use gateway free tier (X-Payment-Mode: free, rate-limited). --no-free overrides FREE_TIER."
     )] = None,
+    x402_protocol: Annotated[Optional[str], typer.Option(
+        "--x402-protocol",
+        metavar="[auto|v1|v2]",
+        help="x402 version to pay with: 'auto' uses v2 when the gateway offers it, else v1; "
+             "'v1' or 'v2' pays only with that version and refuses a payment request that "
+             "does not offer it. Overrides X402_PROTOCOL.",
+        show_default=config.X402_PROTOCOL,
+    )] = None,
 ):
     """
     Swarm Provenance CLI Toolkit - Wraps and uploads data to Swarm.
@@ -4703,6 +4871,16 @@ def main(
     # x402 status and --help still work with a bad value.
     if max_pay is not None:
         _check_auto_pay_limit("--max-pay")
+
+    # x402 protocol (#249). X402_PROTOCOL is checked when a paying client is built.
+    if x402_protocol is not None:
+        from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+        if parse_protocol(x402_protocol) is None:
+            message = f"Invalid --x402-protocol: {INVALID_PROTOCOL_MESSAGE}."
+            _json_error("invalid_input", message)
+            typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        _x402_config["protocol"] = parse_protocol(x402_protocol)
 
     # Chain configuration
     if chain:

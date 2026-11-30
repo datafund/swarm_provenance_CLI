@@ -1186,3 +1186,923 @@ class TestX402ClientSettingsSources:
         assert "d" * 16 not in str(exc_info.value)
         assert "X402_PRIVATE_KEY_ENV is not a valid variable name" in str(exc_info.value)
         mock_eth_deps["account_class"].from_key.assert_not_called()
+
+
+# --- x402 v2: the PAYMENT-REQUIRED header (#248) ---
+
+# The v2 PaymentRequired the gateway sends for SAMPLE_402_RESPONSE's offer
+# (swarm_connect app/x402/advertise_v2.py; docs/adr/x402-v2.md, Question 6).
+SAMPLE_V2_PAYMENT_REQUIRED = {
+    "x402Version": 2,
+    "error": "Payment required",
+    "resource": {
+        "url": "/api/v1/stamps/",
+        "description": "Stamp purchase",
+        "mimeType": "application/json",
+    },
+    "accepts": [
+        {
+            "scheme": "exact",
+            "network": "eip155:84532",
+            "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+            "amount": "50000",
+            "payTo": DUMMY_PAY_TO,
+            "maxTimeoutSeconds": 300,
+            "extra": {"name": "USDC", "version": "2"},
+        }
+    ],
+}
+
+
+def _encode_header(obj):
+    """A PAYMENT-REQUIRED value as @x402/core writes it: base64 of compact JSON."""
+    text = json.dumps(obj, separators=(",", ":"))
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+def _nested(depth):
+    obj = {}
+    for _ in range(depth - 1):
+        obj = {"a": obj}
+    return obj
+
+
+def _with(**changes):
+    obj = json.loads(json.dumps(SAMPLE_V2_PAYMENT_REQUIRED))
+    obj.update(changes)
+    return obj
+
+
+def _with_offer(**changes):
+    obj = json.loads(json.dumps(SAMPLE_V2_PAYMENT_REQUIRED))
+    obj["accepts"][0].update(changes)
+    return obj
+
+
+class TestPaymentRequiredHeader:
+    """parse_payment_required reads PAYMENT-REQUIRED first, then the body (#248)."""
+
+    def test_v1_body_parses_as_before(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        requirements = parse_payment_required(SAMPLE_402_RESPONSE)
+
+        assert requirements.x402Version == 1
+        option = requirements.accepts[0]
+        assert (option.network, option.maxAmountRequired, option.resource) == (
+            "base-sepolia", "50000", "/api/v1/stamps/")
+
+    def test_v2_header_gives_the_same_offer_as_the_v1_body(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        v1 = parse_payment_required(SAMPLE_402_RESPONSE).accepts[0]
+        requirements = parse_payment_required(
+            None, {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+
+        assert requirements.x402Version == 2
+        v2 = requirements.accepts[0]
+        assert v2.maxAmountRequired == v1.maxAmountRequired == "50000"
+        assert v2.resource == v1.resource == "/api/v1/stamps/"
+        assert v2.description == v1.description == "Stamp purchase"
+        assert v2.mimeType == "application/json"
+        assert (v2.payTo, v2.asset, v2.scheme) == (v1.payTo, v1.asset, v1.scheme)
+        assert v2.network == "eip155:84532"
+        assert v2.maxTimeoutSeconds == 300
+        assert v2.extra == {"name": "USDC", "version": "2"}
+        assert requirements.resource.url == "/api/v1/stamps/"
+
+    def test_header_wins_over_the_body(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        header = _encode_header(_with_offer(amount="70000"))
+        requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": header})
+
+        assert requirements.x402Version == 2
+        assert requirements.accepts[0].maxAmountRequired == "70000"
+
+    @pytest.mark.parametrize("name", ["payment-required", "Payment-Required", "PAYMENT-REQUIRED"])
+    def test_header_name_ignores_case(self, name):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        requirements = parse_payment_required(None, {name: _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+        assert requirements.x402Version == 2
+
+    def test_requests_headers_work(self):
+        import requests
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        headers = requests.structures.CaseInsensitiveDict(
+            {"payment-required": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+        assert parse_payment_required({}, headers).x402Version == 2
+
+    def test_no_header_uses_the_body(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        requirements = parse_payment_required({"detail": SAMPLE_402_RESPONSE}, {"Content-Type": "x"})
+        assert requirements.x402Version == 1
+
+    def test_v2_body_copy_parses(self):
+        """With X402_PROTOCOL_VERSIONS=2 the gateway's body is a JSON copy of the header (D10)."""
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        body = {**SAMPLE_V2_PAYMENT_REQUIRED, "code": "HTTP_402", "message": "Payment required"}
+        requirements = parse_payment_required(body)
+
+        assert requirements.x402Version == 2
+        assert requirements.accepts[0].maxAmountRequired == "50000"
+        assert requirements.accepts[0].resource == "/api/v1/stamps/"
+
+    def test_v1_offer_keeps_its_own_resource(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        body = {**SAMPLE_402_RESPONSE, "resource": {"url": "/elsewhere", "description": "other"}}
+        option = parse_payment_required(body).accepts[0]
+        assert (option.resource, option.description) == ("/api/v1/stamps/", "Stamp purchase")
+
+    def test_equal_amount_and_max_amount_required_are_accepted(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        header = _encode_header(_with_offer(maxAmountRequired="50000"))
+        option = parse_payment_required(None, {"PAYMENT-REQUIRED": header}).accepts[0]
+        assert option.maxAmountRequired == "50000"
+
+    def test_different_amount_and_max_amount_required_are_refused(self):
+        """One offer must not name two prices: the prompt and the signer could read different ones."""
+        from swarm_provenance_uploader.models import X402PaymentOption
+
+        with pytest.raises(ValueError):
+            X402PaymentOption.model_validate(
+                {**SAMPLE_402_RESPONSE["accepts"][0], "amount": "1"})
+
+    def test_unusable_header_falls_back_to_the_body(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": "%%%"})
+        assert requirements.x402Version == 1
+        assert requirements.accepts[0].maxAmountRequired == "50000"
+
+    def test_unusable_header_and_body_raise(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            parse_payment_required({"invalid": "data"}, {"PAYMENT-REQUIRED": "%%%"})
+        assert "PAYMENT-REQUIRED" in str(exc_info.value)
+        assert "%%%" not in str(exc_info.value)
+
+    def test_parse_402_response_takes_headers(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(skip_domain_validation=True)
+        header = _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)
+        requirements = client.parse_402_response(SAMPLE_402_RESPONSE, headers={"PAYMENT-REQUIRED": header})
+
+        assert requirements.x402Version == 2
+        assert client.parse_402_response(SAMPLE_402_RESPONSE).x402Version == 1
+
+    def test_v2_offer_selected_and_checked_like_a_v1_offer(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client, parse_payment_required
+
+        client = X402Client(network="base-sepolia", skip_domain_validation=True)
+        requirements = parse_payment_required(
+            None, {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+        option = client.select_payment_option(requirements)
+        assert client.refusal_reason(option) is None
+        assert client.format_amount_usd(option.maxAmountRequired) == "$0.050000"
+
+        # An amount that is not a decimal integer string never gets this far:
+        # the header is refused, as the gateway's own model refuses it.
+        with pytest.raises(PaymentRequiredError, match="amount"):
+            parse_payment_required(None, {"PAYMENT-REQUIRED": _encode_header(_with_offer(amount="-1"))})
+
+
+ECHO_MARK = "hostile-gateway-value-marker"
+
+HOSTILE_HEADERS = {
+    "not text": 12345,
+    "empty": "",
+    "too long": "A" * 8193,
+    "not base64": "!!!not base64!!!",
+    "missing padding": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED).rstrip("="),
+    "whitespace": " " + _encode_header(SAMPLE_V2_PAYMENT_REQUIRED),
+    "newline inside": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)[:8] + "\n"
+                      + _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)[8:],
+    "url-safe alphabet": _encode_header(_with(error="?>?>?>" + ECHO_MARK)).replace("+", "-").replace("/", "_"),
+    "two headers joined": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED) + ", "
+                          + _encode_header(SAMPLE_V2_PAYMENT_REQUIRED),
+    "not UTF-8": _b64(b"\xff\xfe" + ECHO_MARK.encode()),
+    "not JSON": _b64(f"not json {ECHO_MARK}".encode()),
+    "JSON array": _b64(json.dumps([ECHO_MARK]).encode()),
+    "JSON string": _b64(json.dumps(ECHO_MARK).encode()),
+    "JSON null": _b64(b"null"),
+    "duplicate keys": _b64(('{"x402Version":2,"error":"' + ECHO_MARK + '","x402Version":2}').encode()),
+    "NaN": _b64(json.dumps(_with(error=ECHO_MARK, extensions={"n": float("nan")})).encode()),
+    "huge number": _b64(('{"x402Version":2,"error":"' + ECHO_MARK + '","n":1e400}').encode()),
+    "too deep": _encode_header(_with(error=ECHO_MARK, extensions=_nested(40))),
+    "lone surrogate": _b64(('{"x402Version":2,"error":"\\ud800' + ECHO_MARK + '"}').encode()),
+    "version missing": _encode_header({k: v for k, v in _with(error=ECHO_MARK).items() if k != "x402Version"}),
+    "version 1": _encode_header(_with(x402Version=1, error=ECHO_MARK)),
+    "version true": _encode_header(_with(x402Version=True, error=ECHO_MARK)),
+    "version string": _encode_header(_with(x402Version="2", error=ECHO_MARK)),
+    "accepts not a list": _encode_header(_with(accepts={"a": ECHO_MARK})),
+    "accepts empty": _encode_header(_with(accepts=[], error=ECHO_MARK)),
+    "offer not an object": _encode_header(_with(accepts=[ECHO_MARK])),
+    "amount a number": _encode_header(_with_offer(amount=50000, payTo=ECHO_MARK)),
+    "amount missing": _encode_header({**_with_offer(payTo=ECHO_MARK),
+                                      "accepts": [{k: v for k, v in _with_offer(payTo=ECHO_MARK)["accepts"][0].items()
+                                                   if k != "amount"}]}),
+    "network a number": _encode_header(_with_offer(network=84532, payTo=ECHO_MARK)),
+    "payTo a list": _encode_header(_with_offer(payTo=[ECHO_MARK])),
+    "resource missing": _encode_header({k: v for k, v in _with(error=ECHO_MARK).items() if k != "resource"}),
+    "resource without url": _encode_header(_with(resource={"description": ECHO_MARK})),
+    "resource a string": _encode_header(_with(resource=ECHO_MARK)),
+    "two prices": _encode_header(_with_offer(maxAmountRequired="1", payTo=ECHO_MARK)),
+    # What swarm_connect app/x402/models_v2.py refuses (review round 1)
+    "amount negative": _encode_header(_with_offer(amount="-1", payTo=ECHO_MARK)),
+    "amount empty": _encode_header(_with_offer(amount="", payTo=ECHO_MARK)),
+    "amount a fraction": _encode_header(_with_offer(amount="1.5", payTo=ECHO_MARK)),
+    "amount with a space": _encode_header(_with_offer(amount=" 1", payTo=ECHO_MARK)),
+    "amount non-ASCII digits": _encode_header(_with_offer(amount="\uff11\uff12", payTo=ECHO_MARK)),
+    "amount a hex string": _encode_header(_with_offer(amount="0x10", payTo=ECHO_MARK)),
+    "asset empty": _encode_header(_with_offer(asset="", payTo=ECHO_MARK)),
+    "asset missing": _encode_header({**_with(error=ECHO_MARK), "accepts": [
+        {k: v for k, v in SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0].items() if k != "asset"}]}),
+    "payTo empty": _encode_header(_with_offer(payTo="", asset=ECHO_MARK)),
+    "scheme empty": _encode_header(_with_offer(scheme="", payTo=ECHO_MARK)),
+    "network empty": _encode_header(_with_offer(network="", payTo=ECHO_MARK)),
+    "network not CAIP-2": _encode_header(_with_offer(network="base-sepolia", payTo=ECHO_MARK)),
+    "maxTimeoutSeconds missing": _encode_header({**_with(error=ECHO_MARK), "accepts": [
+        {k: v for k, v in SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0].items() if k != "maxTimeoutSeconds"}]}),
+    "maxTimeoutSeconds zero": _encode_header(_with_offer(maxTimeoutSeconds=0, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds negative": _encode_header(_with_offer(maxTimeoutSeconds=-5, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds true": _encode_header(_with_offer(maxTimeoutSeconds=True, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds a fraction": _encode_header(_with_offer(maxTimeoutSeconds=1.5, payTo=ECHO_MARK)),
+    "maxTimeoutSeconds a string": _encode_header(_with_offer(maxTimeoutSeconds="300", payTo=ECHO_MARK)),
+    "resource url empty": _encode_header(_with(resource={"url": "", "description": ECHO_MARK})),
+    "resource url a number": _encode_header(_with(resource={"url": 5, "description": ECHO_MARK})),
+    "second offer bad": _encode_header(_with(accepts=[SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0],
+                                                      {**SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0],
+                                                       "amount": "-1", "payTo": ECHO_MARK}])),
+}
+
+
+class TestHostilePaymentRequiredHeader:
+    """The header is gateway input: every malformed value is refused, never echoed (#248)."""
+
+    @pytest.mark.parametrize("value", list(HOSTILE_HEADERS.values()), ids=list(HOSTILE_HEADERS))
+    def test_decoder_refuses_without_echoing(self, value):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            parse_payment_required(None, {"PAYMENT-REQUIRED": value})
+
+        error = exc_info.value
+        texts = [str(error), repr(error)]
+        if error.__cause__ is not None:
+            texts.append(str(error.__cause__))
+        if error.__context__ is not None:
+            texts.append(str(error.__context__))
+        for text in texts:
+            assert ECHO_MARK not in text
+            if isinstance(value, str) and len(value) > 8:
+                assert value not in text
+        assert "PAYMENT-REQUIRED" in str(error)
+        assert error.__cause__ is None and error.__context__ is None
+
+    @pytest.mark.parametrize("value", list(HOSTILE_HEADERS.values()), ids=list(HOSTILE_HEADERS))
+    def test_body_still_used_after_a_refused_header(self, value):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": value})
+        assert requirements.x402Version == 1
+        assert requirements.accepts[0].maxAmountRequired == "50000"
+
+    def test_largest_allowed_header_is_read(self):
+        from swarm_provenance_uploader.core.x402_client import (
+            MAX_PAYMENT_REQUIRED_CHARS, parse_payment_required)
+
+        assert MAX_PAYMENT_REQUIRED_CHARS == 8192
+        base = _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)
+        padding = "x" * ((MAX_PAYMENT_REQUIRED_CHARS - len(base)) * 3 // 4 - 40)
+        value = _encode_header(_with(error=padding))
+        assert len(value) <= MAX_PAYMENT_REQUIRED_CHARS
+        assert parse_payment_required(None, {"PAYMENT-REQUIRED": value}).x402Version == 2
+
+    def test_nesting_at_the_limit_is_read(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        value = _encode_header(_with(extensions=_nested(31)))
+        assert parse_payment_required(None, {"PAYMENT-REQUIRED": value}).x402Version == 2
+
+
+class TestPayableRequirements:
+    """With the protocol set to v1, only x402 v1 is paid, as before #249; the choice is made in one place."""
+
+    def test_v1_requirements_are_paid_as_they_are(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client, parse_payment_required
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        requirements = parse_payment_required(SAMPLE_402_RESPONSE)
+        assert client.payable_requirements(requirements, SAMPLE_402_RESPONSE) is requirements
+
+    def test_dual_402_pays_from_the_v1_body(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
+        parsed = client.parse_402_response(SAMPLE_402_RESPONSE, headers=headers)
+        payable = client.payable_requirements(parsed, SAMPLE_402_RESPONSE)
+
+        assert parsed.x402Version == 2
+        assert payable.x402Version == 1
+        assert payable.accepts[0].network == "base-sepolia"
+        assert payable.accepts[0].maxAmountRequired == parsed.accepts[0].maxAmountRequired
+
+    @pytest.mark.parametrize("body", [None, {}, {"detail": "x"}, SAMPLE_V2_PAYMENT_REQUIRED])
+    def test_v2_only_402_is_refused_before_signing(self, mock_eth_deps, body):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
+        parsed = client.parse_402_response(body, headers=headers)
+
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        with pytest.raises(X402VersionUnsupportedError) as exc_info:
+            client.payable_requirements(parsed, body)
+        assert isinstance(exc_info.value, PaymentRequiredError)
+        assert "x402 v2" in str(exc_info.value)
+        assert "Nothing was signed" in str(exc_info.value)
+        assert "set to v1" in str(exc_info.value)
+
+    def test_v1_body_without_offers_is_not_paid(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        body = {"x402Version": 1, "accepts": []}
+        parsed = client.parse_402_response(body, headers={"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
+        with pytest.raises(X402VersionUnsupportedError):
+            client.payable_requirements(parsed, body)
+
+    def test_create_payment_header_signs_v1_for_a_dual_402(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
+        with patch.object(client, "sign_payment", return_value="signed") as sign:
+            assert client.create_payment_header(SAMPLE_402_RESPONSE, check_balance=False,
+                                                headers=headers) == "signed"
+        assert sign.call_args.args[0].network == "base-sepolia"
+
+    def test_create_payment_header_refuses_a_v2_only_402(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(skip_domain_validation=True, protocol="v1")
+        headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
+        with patch.object(client, "sign_payment") as sign, pytest.raises(PaymentRequiredError):
+            client.create_payment_header(SAMPLE_V2_PAYMENT_REQUIRED, check_balance=False, headers=headers)
+        sign.assert_not_called()
+
+
+# --- x402 v2: signing and sending (#249) ---
+
+# A test-only key, derived here from a fixed text; it is not a real wallet.
+GOLDEN_KEY_TEXT = "swarm_provenance_CLI x402 v2 golden test key (#249), never funded"
+GOLDEN_TIME = 1_800_000_000
+GOLDEN_NONCE = bytes(range(32))
+SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
+MAINNET_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+# SHA-256 of the PAYMENT-SIGNATURE JSON for the fixed key, time and nonce.
+GOLDEN_V2_SHA256 = "5ddd8b65a469635e537a95ca81616b7e242a4b8ce4a6ac2c64f4a941908786b3"
+
+
+def _golden_key():
+    from eth_utils import keccak
+
+    return "0x" + keccak(text=GOLDEN_KEY_TEXT).hex()
+
+
+def _decode(value):
+    return json.loads(base64.b64decode(value, validate=True))
+
+
+def _parsed(client, payment_required=SAMPLE_V2_PAYMENT_REQUIRED, body=SAMPLE_402_RESPONSE):
+    headers = {"PAYMENT-REQUIRED": _encode_header(payment_required)} if payment_required else None
+    return client.parse_402_response(body, headers=headers)
+
+
+@contextmanager
+def _fixed_time_and_nonce(client):
+    from swarm_provenance_uploader.core import x402_client
+
+    with patch.object(x402_client.time, "time", return_value=GOLDEN_TIME), \
+            patch.object(client, "_generate_nonce", return_value=GOLDEN_NONCE):
+        yield
+
+
+class TestX402ProtocolSetting:
+    """x402.protocol = auto | v1 | v2 (#249)."""
+
+    def test_default_is_auto(self, mock_eth_deps, monkeypatch):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        monkeypatch.delenv("X402_PROTOCOL", raising=False)
+        assert X402Client(skip_domain_validation=True).protocol == "auto"
+
+    @pytest.mark.parametrize("raw, parsed", [("v1", "v1"), ("V2", "v2"), (" auto ", "auto"), ("", "auto")])
+    def test_env_var_is_read(self, mock_eth_deps, monkeypatch, raw, parsed):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        monkeypatch.setenv("X402_PROTOCOL", raw)
+        assert X402Client(skip_domain_validation=True).protocol == parsed
+
+    def test_argument_wins_over_env(self, mock_eth_deps, monkeypatch):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        monkeypatch.setenv("X402_PROTOCOL", "v1")
+        assert X402Client(skip_domain_validation=True, protocol="v2").protocol == "v2"
+
+    @pytest.mark.parametrize("raw", ["v3", "two", "both", "x" * 500])
+    def test_invalid_value_is_refused_without_echoing_it(self, mock_eth_deps, monkeypatch, raw):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        monkeypatch.setenv("X402_PROTOCOL", raw)
+        with pytest.raises(X402ConfigurationError) as exc_info:
+            X402Client(skip_domain_validation=True)
+        assert "X402_PROTOCOL" in str(exc_info.value)
+        assert "'auto', 'v1' or 'v2'" in str(exc_info.value)
+        assert raw not in str(exc_info.value)
+
+    def test_invalid_argument_names_the_argument(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        with pytest.raises(X402ConfigurationError, match=r"\(protocol\)"):
+            X402Client(skip_domain_validation=True, protocol="v9")
+
+    @pytest.mark.parametrize("value, parsed", [(None, "auto"), ("  ", "auto"), ("AUTO", "auto"),
+                                               ("v1", "v1"), ("v2", "v2"), ("1", None), ("v12", None)])
+    def test_parse_protocol(self, value, parsed):
+        from swarm_provenance_uploader.core.x402_client import parse_protocol
+
+        assert parse_protocol(value) == parsed
+
+
+class TestPayableRequirementsByProtocol:
+    """payable_requirements() picks the version by the protocol setting (#249)."""
+
+    V2_ONLY_BODY = {**SAMPLE_V2_PAYMENT_REQUIRED, "code": "HTTP_402"}
+
+    def _client(self, protocol):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        return X402Client(private_key=DUMMY_PRIVATE_KEY, skip_domain_validation=True, protocol=protocol)
+
+    @pytest.mark.parametrize("protocol, header, body, version", [
+        ("auto", None, SAMPLE_402_RESPONSE, 1),                      # v1 body only
+        ("auto", SAMPLE_V2_PAYMENT_REQUIRED, SAMPLE_402_RESPONSE, 2),  # dual: v2 preferred
+        ("auto", SAMPLE_V2_PAYMENT_REQUIRED, V2_ONLY_BODY, 2),       # v2 only
+        ("auto", None, V2_ONLY_BODY, 2),                             # v2 body copy, no header
+        ("v1", None, SAMPLE_402_RESPONSE, 1),
+        ("v1", SAMPLE_V2_PAYMENT_REQUIRED, SAMPLE_402_RESPONSE, 1),  # dual: the v1 body
+        ("v2", SAMPLE_V2_PAYMENT_REQUIRED, SAMPLE_402_RESPONSE, 2),  # dual: the header
+        ("v2", SAMPLE_V2_PAYMENT_REQUIRED, V2_ONLY_BODY, 2),
+    ])
+    def test_version_chosen(self, mock_eth_deps, protocol, header, body, version):
+        client = self._client(protocol)
+        payable = client.payable_requirements(_parsed(client, header, body), body)
+
+        assert payable.x402Version == version
+        assert all(option.x402_version == version for option in payable.accepts)
+
+    def test_v1_refuses_a_v2_only_402(self, mock_eth_deps):
+        client = self._client("v1")
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            client.payable_requirements(_parsed(client, body=self.V2_ONLY_BODY), self.V2_ONLY_BODY)
+        message = str(exc_info.value)
+        assert "accepts only x402 v2" in message and "set to v1" in message
+        assert "Nothing was signed" in message
+        assert exc_info.value.payment_options[0]["maxAmountRequired"] == "50000"
+
+    @pytest.mark.parametrize("body", [SAMPLE_402_RESPONSE, {"detail": SAMPLE_402_RESPONSE}])
+    def test_v2_refuses_a_v1_only_402(self, mock_eth_deps, body):
+        client = self._client("v2")
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            client.payable_requirements(_parsed(client, None, body), body)
+        message = str(exc_info.value)
+        assert "accepts only x402 v1" in message and "set to v2" in message
+        assert "Nothing was signed" in message
+
+    def test_v2_refuses_when_the_header_is_unusable(self, mock_eth_deps):
+        """A header that cannot be used counts as no v2 offer: the body is v1."""
+        client = self._client("v2")
+        headers = {"PAYMENT-REQUIRED": "not base64!"}
+        parsed = client.parse_402_response(SAMPLE_402_RESPONSE, headers=headers)
+        with pytest.raises(PaymentRequiredError, match="accepts only x402 v1"):
+            client.payable_requirements(parsed, SAMPLE_402_RESPONSE)
+
+    @pytest.mark.parametrize("protocol, header, body", [
+        ("v1", SAMPLE_V2_PAYMENT_REQUIRED, V2_ONLY_BODY),
+        ("v2", None, SAMPLE_402_RESPONSE),
+    ])
+    def test_refusal_signs_nothing(self, mock_eth_deps, protocol, header, body):
+        client = self._client(protocol)
+        headers = {"PAYMENT-REQUIRED": _encode_header(header)} if header else None
+        with patch.object(client, "sign_payment") as sign, pytest.raises(PaymentRequiredError):
+            client.create_payment_header(body, check_balance=False, headers=headers)
+        sign.assert_not_called()
+        mock_eth_deps["account"].sign_typed_data.assert_not_called()
+
+    def test_auto_signs_v2_for_a_dual_402(self, mock_eth_deps):
+        client = self._client("auto")
+        headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
+        with patch.object(client, "sign_payment", return_value="signed") as sign:
+            client.create_payment_header(SAMPLE_402_RESPONSE, check_balance=False, headers=headers)
+        option = sign.call_args.args[0]
+        assert option.x402_version == 2
+        assert option.network == "eip155:84532"
+
+    def test_offer_marks_survive_a_copy(self, mock_eth_deps):
+        client = self._client("auto")
+        option = _parsed(client).accepts[0]
+        copy = option.model_copy()
+        assert (copy.x402_version, copy.v2_resource) == (2, option.v2_resource)
+        # The marks are private: listed payment options do not change shape.
+        assert "x402_version" not in option.model_dump()
+        assert "_x402_version" not in option.model_dump()
+
+    def test_option_built_on_its_own_is_v1(self):
+        option = X402PaymentOption(scheme="exact", network="base-sepolia", maxAmountRequired="1",
+                                   resource="/r", payTo=DUMMY_PAY_TO)
+        assert option.x402_version == 1 and option.v2_resource is None
+
+
+class TestV2PaymentSignature:
+    """The x402 v2 payment payload and its PAYMENT-SIGNATURE value (#249)."""
+
+    def _client(self, real_eth_deps, network="base-sepolia", **kwargs):
+        return real_eth_deps.X402Client(private_key=_golden_key(), network=network,
+                                        skip_domain_validation=True, **kwargs)
+
+    def _option(self, client, payment_required=SAMPLE_V2_PAYMENT_REQUIRED):
+        return client.select_payment_option(_parsed(client, payment_required, None))
+
+    def test_golden_payload_matches_the_gateway_structure(self, real_eth_deps):
+        """The structure of docs/adr/x402-v2.md Question 6 and the gateway's
+        checks in swarm_connect app/x402/v2_payment.py (steps 1 to 4)."""
+        import re
+
+        client = self._client(real_eth_deps)
+        option = self._option(client)
+        with _fixed_time_and_nonce(client):
+            value = client.sign_payment(option)
+
+        # Canonical base64 (the gateway re-encodes and compares), within 8192.
+        assert base64.b64encode(base64.b64decode(value, validate=True)).decode() == value
+        assert len(value) <= 8192
+        payment = _decode(value)
+
+        assert set(payment) == {"x402Version", "payload", "accepted", "resource"}
+        assert payment["x402Version"] == 2
+        # No top-level scheme or network in v2.
+        assert set(payment["payload"]) == {"signature", "authorization"}
+        assert set(payment["payload"]["authorization"]) == {
+            "from", "to", "value", "validAfter", "validBefore", "nonce"}
+        # accepted is the offer as sent, field for field (OFFER_FIELDS).
+        assert payment["accepted"] == SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0]
+        assert payment["resource"] == SAMPLE_V2_PAYMENT_REQUIRED["resource"]
+
+        auth = payment["payload"]["authorization"]
+        assert auth == {
+            "from": client.address,
+            "to": DUMMY_PAY_TO,
+            "value": "50000",
+            "validAfter": str(GOLDEN_TIME - 60),
+            "validBefore": str(GOLDEN_TIME + 300),
+            "nonce": "0x" + GOLDEN_NONCE.hex(),
+        }
+        # Step 2 shapes; step 4: the authorization pays the offer.
+        assert re.fullmatch(r"0x[0-9a-fA-F]{40}", auth["from"])
+        assert re.fullmatch(r"0x[0-9a-fA-F]{64}", auth["nonce"])
+        assert re.fullmatch(r"0x(?:[0-9a-fA-F]{2}){65}", payment["payload"]["signature"])
+        assert auth["to"].lower() == payment["accepted"]["payTo"].lower()
+        assert auth["value"] == payment["accepted"]["amount"]
+        for field in ("value", "validAfter", "validBefore"):
+            assert re.fullmatch(r"[0-9]+", auth[field])
+
+    def test_golden_signature_recovers_with_the_domain_from_extra(self, real_eth_deps):
+        """Checked independently of the signer: the EIP-712 message is rebuilt here."""
+        from eth_account import Account
+        from eth_account.messages import encode_typed_data
+
+        client = self._client(real_eth_deps)
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(self._option(client)))
+        auth = payment["payload"]["authorization"]
+        extra = payment["accepted"]["extra"]
+        typed = {
+            "types": {
+                "EIP712Domain": [
+                    {"name": "name", "type": "string"}, {"name": "version", "type": "string"},
+                    {"name": "chainId", "type": "uint256"},
+                    {"name": "verifyingContract", "type": "address"},
+                ],
+                "TransferWithAuthorization": [
+                    {"name": "from", "type": "address"}, {"name": "to", "type": "address"},
+                    {"name": "value", "type": "uint256"}, {"name": "validAfter", "type": "uint256"},
+                    {"name": "validBefore", "type": "uint256"}, {"name": "nonce", "type": "bytes32"},
+                ],
+            },
+            "primaryType": "TransferWithAuthorization",
+            "domain": {"name": extra["name"], "version": extra["version"], "chainId": 84532,
+                       "verifyingContract": payment["accepted"]["asset"]},
+            "message": {"from": auth["from"], "to": auth["to"], "value": int(auth["value"]),
+                        "validAfter": int(auth["validAfter"]), "validBefore": int(auth["validBefore"]),
+                        "nonce": bytes.fromhex(auth["nonce"][2:])},
+        }
+        recovered = Account.recover_message(encode_typed_data(full_message=typed),
+                                            signature=payment["payload"]["signature"])
+        assert recovered == client.address
+
+    def test_golden_value_is_stable(self, real_eth_deps):
+        """Fixed key, time and nonce: the same bytes every time (RFC 6979 signatures).
+
+        A change here changes what the gateway receives; check it against
+        the gateway before updating the pinned value."""
+        import hashlib
+
+        client = self._client(real_eth_deps)
+        with _fixed_time_and_nonce(client):
+            first = client.sign_payment(self._option(client))
+            second = client.sign_payment(self._option(client))
+        assert first == second
+        text = base64.b64decode(first).decode()
+        # Compact JSON, as @x402/core writes it.
+        assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=False)
+        assert hashlib.sha256(text.encode()).hexdigest() == GOLDEN_V2_SHA256
+
+    def test_signature_is_the_same_as_v1_for_the_same_authorization(self, real_eth_deps):
+        """One EIP-3009 signature fits both envelopes (ADR D5): only the wrapper differs."""
+        client = self._client(real_eth_deps)
+        v2_option = self._option(client)
+        v1_option = client.select_payment_option(client.parse_402_response(SAMPLE_402_RESPONSE))
+        with _fixed_time_and_nonce(client):
+            v2 = _decode(client.sign_payment(v2_option))
+            v1 = _decode(client.sign_payment(v1_option))
+        assert v1["x402Version"] == 1 and "accepted" not in v1
+        assert (v1["scheme"], v1["network"]) == ("exact", "base-sepolia")
+        assert v1["payload"] == v2["payload"]
+
+    def test_v1_payload_is_unchanged(self, real_eth_deps):
+        client = self._client(real_eth_deps)
+        option = client.select_payment_option(client.parse_402_response(SAMPLE_402_RESPONSE))
+        with _fixed_time_and_nonce(client):
+            value = client.sign_payment(option)
+        payload = _decode(value)
+        assert list(payload) == ["x402Version", "scheme", "network", "payload"]
+        assert list(payload["payload"]["authorization"]) == [
+            "from", "to", "value", "validAfter", "validBefore", "nonce"]
+        # model_dump_json spacing, as before #249
+        assert base64.b64decode(value).decode().startswith('{"x402Version":1,"scheme":"exact"')
+
+    def test_mainnet_offer_signs_with_usd_coin(self, real_eth_deps):
+        client = self._client(real_eth_deps, network="base")
+        offer = _with_offer(network="eip155:8453", asset=MAINNET_USDC,
+                            extra={"name": "USD Coin", "version": "2"})
+        payment = _decode(client.sign_payment(self._option(client, offer)))
+        assert payment["accepted"]["network"] == "eip155:8453"
+        assert client._eip712_domain(self._option(client, offer)) == {
+            "name": "USD Coin", "version": "2", "chainId": 8453, "verifyingContract": MAINNET_USDC}
+
+    def test_offer_without_extra_uses_the_pinned_domain(self, real_eth_deps):
+        offer = _with_offer()
+        del offer["accepts"][0]["extra"]
+        client = self._client(real_eth_deps)
+        option = self._option(client, offer)
+        assert client._eip712_domain(option) == {
+            "name": "USDC", "version": "2", "chainId": 84532, "verifyingContract": SEPOLIA_USDC}
+        payment = _decode(client.sign_payment(option))
+        assert "extra" not in payment["accepted"]
+
+    def test_numeric_version_in_extra_is_the_same_domain(self, real_eth_deps):
+        client = self._client(real_eth_deps)
+        option = self._option(client, _with_offer(extra={"name": "USDC", "version": 2}))
+        assert client._eip712_domain(option)["version"] == "2"
+        payment = _decode(client.sign_payment(option))
+        # accepted repeats extra exactly as sent
+        assert payment["accepted"]["extra"] == {"name": "USDC", "version": 2}
+
+    def test_extra_keys_are_copied_into_accepted(self, real_eth_deps):
+        client = self._client(real_eth_deps)
+        extra = {"name": "USDC", "version": "2", "note": {"a": [1, 2]}}
+        payment = _decode(client.sign_payment(self._option(client, _with_offer(extra=extra))))
+        assert payment["accepted"]["extra"] == extra
+
+    @pytest.mark.parametrize("extra, field", [
+        ({"name": "USD Coin", "version": "2"}, "name"),   # mainnet name on Sepolia
+        ({"name": "USDC", "version": "1"}, "version"),
+    ])
+    def test_unknown_domain_in_extra_is_refused(self, real_eth_deps, extra, field):
+        client = self._client(real_eth_deps)
+        option = self._option(client, _with_offer(extra=extra))
+        with patch.object(client._account, "sign_typed_data") as sign, \
+                pytest.raises(X402ConfigurationError, match=f"EIP-712 {field}"):
+            client.sign_payment(option)
+        sign.assert_not_called()
+
+    @pytest.mark.parametrize("changes, reason", [
+        ({"asset": MAINNET_USDC}, "is not USDC on base-sepolia"),
+        ({"scheme": "upto"}, "scheme"),
+        ({"payTo": "0x" + "0" * 40}, "zero address"),
+    ])
+    def test_offer_checks_run_before_signing(self, real_eth_deps, changes, reason):
+        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+
+        client = self._client(real_eth_deps)
+        requirements = _parsed(client, _with_offer(**changes), None)
+        with patch.object(client._account, "sign_typed_data") as sign, \
+                pytest.raises(PaymentRequirementsError, match=reason):
+            client.sign_payment(requirements.accepts[0])
+        sign.assert_not_called()
+
+    @pytest.mark.parametrize("changes, reason", [
+        ({"asset": None}, "names no asset"),
+        ({"maxTimeoutSeconds": None}, "no positive maxTimeoutSeconds"),
+        ({"maxTimeoutSeconds": 0}, "no positive maxTimeoutSeconds"),
+    ])
+    def test_v2_offer_without_asset_or_timeout_is_refused(self, real_eth_deps, changes, reason):
+        """The header refuses such an offer (#248); a v2 body copy is checked again before signing."""
+        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+
+        offer = _with_offer(**changes)
+        offer["accepts"][0] = {k: v for k, v in offer["accepts"][0].items() if v is not None}
+        client = self._client(real_eth_deps)
+        requirements = client.parse_402_response(offer)  # the body copy, no header
+        assert requirements.x402Version == 2
+        with patch.object(client._account, "sign_typed_data") as sign, \
+                pytest.raises(PaymentRequirementsError, match=reason):
+            client.sign_payment(requirements.accepts[0])
+        sign.assert_not_called()
+
+    def test_domain_is_validated_on_chain_before_signing(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia")
+        client._web3 = _web3_returning_separator("0x" + "00" * 32)  # not the contract's
+        with patch.object(client._account, "sign_typed_data") as sign, \
+                pytest.raises(X402ConfigurationError, match="domain mismatch"):
+            client.sign_payment(self._option(client))
+        sign.assert_not_called()
+
+    def test_expected_pay_to_still_applies(self, real_eth_deps):
+        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+
+        client = self._client(real_eth_deps, expected_pay_to="0x" + "1" * 40)
+        with pytest.raises(PaymentRequirementsError, match="X402_EXPECTED_PAY_TO"):
+            self._option(client)
+
+    def test_oversized_payment_is_not_sent(self, real_eth_deps):
+        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+
+        client = self._client(real_eth_deps)
+        option = self._option(client)
+        option.extra["padding"] = "x" * 9000
+        with pytest.raises(PaymentRejectedError, match="over the gateway's 8192 limit"):
+            client.sign_payment(option)
+
+    def test_payment_header_name(self, real_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import payment_header_name
+
+        client = self._client(real_eth_deps)
+        assert payment_header_name(self._option(client)) == "PAYMENT-SIGNATURE"
+        v1 = client.select_payment_option(client.parse_402_response(SAMPLE_402_RESPONSE))
+        assert payment_header_name(v1) == "X-PAYMENT"
+
+
+class TestDecodePaymentResponse:
+    """The v2 PAYMENT-RESPONSE receipt is decoded strictly (#249)."""
+
+    def test_success_receipt(self):
+        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+
+        receipt = decode_payment_response(_encode_header({
+            "success": True, "transaction": "0x" + "ab" * 32, "network": "eip155:84532",
+            "payer": DUMMY_ADDRESS, "amount": "50000"}))
+        assert receipt.success is True
+        assert receipt.transaction == "0x" + "ab" * 32
+        assert receipt.network == "eip155:84532"
+
+    def test_refusal_receipt(self):
+        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+
+        receipt = decode_payment_response(_encode_header({
+            "success": False, "errorReason": "invalid_signature", "transaction": "",
+            "network": "eip155:84532"}))
+        assert receipt.success is False and receipt.errorReason == "invalid_signature"
+
+    @pytest.mark.parametrize("value", [
+        "not base64!",
+        _b64(b'{"success": true}') + "\n",
+        _b64(b'{"success": true, "success": false}'),
+        _b64(b'{"success": "true", "transaction": "0x1", "network": "n"}'),
+        _b64(b'{"success": 1}'),
+        _b64(b'[true]'),
+        _b64(b"\xff\xfe"),
+        _encode_header(_nested(40)),
+        "A" * 8200,
+        12,
+    ])
+    def test_unusable_value_is_none(self, value):
+        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+
+        assert decode_payment_response(value) is None
+
+
+class TestV2OfferKeysTheGatewayDrops:
+    """A v2 offer is read as the gateway's PaymentRequirementsV2 reads it (#249).
+
+    swarm_connect app/x402/models_v2.py drops unknown keys: an offer's own
+    resource, description, mimeType and maxAmountRequired mean nothing to
+    the gateway, so they must not change what is shown, signed or compared.
+    """
+
+    TOP = SAMPLE_V2_PAYMENT_REQUIRED["resource"]
+
+    def _body_copy(self, **offer_changes):
+        """The gateway's JSON copy of a v2 402 (no header): the path without the header's checks."""
+        obj = _with_offer(**offer_changes)
+        obj["accepts"][0] = {k: v for k, v in obj["accepts"][0].items() if v is not None}
+        return obj
+
+    @pytest.mark.parametrize("source", ["header", "body copy"])
+    def test_offer_level_resource_does_not_override_the_top_level(self, source):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        offer = dict(resource="/offer-own", description="offer-own text", mimeType="text/evil")
+        obj = self._body_copy(**offer)
+        requirements = (parse_payment_required(None, {"PAYMENT-REQUIRED": _encode_header(obj)})
+                        if source == "header" else parse_payment_required(obj))
+        option = requirements.accepts[0]
+        assert (option.resource, option.description, option.mimeType) == (
+            self.TOP["url"], self.TOP["description"], self.TOP["mimeType"])
+        assert option.v2_resource == self.TOP
+
+    def test_v2_offer_without_amount_is_not_read_from_max_amount_required(self):
+        """The gateway's price is `amount`; a v2 offer naming only maxAmountRequired has none."""
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        obj = self._body_copy(amount=None, maxAmountRequired="1")
+        with pytest.raises(PaymentRequiredError):
+            parse_payment_required(obj)
+
+    def test_v1_offer_keeps_its_own_fields(self):
+        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+
+        option = parse_payment_required(SAMPLE_402_RESPONSE).accepts[0]
+        assert (option.resource, option.maxAmountRequired) == ("/api/v1/stamps/", "50000")
+
+    def test_signed_payload_uses_only_gateway_fields(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        obj = self._body_copy(resource="/offer-own", description="offer-own text", mimeType="text/evil",
+                              maxAmountRequired="50000")
+        option = client.select_payment_option(client.parse_402_response(obj))
+        payment = _decode(client.sign_payment(option))
+        assert payment["accepted"] == SAMPLE_V2_PAYMENT_REQUIRED["accepts"][0]
+        assert payment["resource"] == self.TOP
+        assert payment["payload"]["authorization"]["value"] == "50000"
+
+
+class TestValidBeforeCap:
+    """validBefore never outlasts the offer's maxTimeoutSeconds (#249, review round 1)."""
+
+    @pytest.mark.parametrize("source", ["v2 header", "v1 body"])
+    def test_offer_timeout_caps_valid_before(self, real_eth_deps, source):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        if source == "v2 header":
+            requirements = _parsed(client, _with_offer(maxTimeoutSeconds=60), None)
+        else:
+            requirements = client.parse_402_response(
+                {**SAMPLE_402_RESPONSE, "accepts": [{**SAMPLE_402_RESPONSE["accepts"][0], "maxTimeoutSeconds": 60}]})
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(requirements.accepts[0], timeout_seconds=300))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 60)
+
+    def test_shorter_timeout_argument_still_wins(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        option = _parsed(client).accepts[0]  # maxTimeoutSeconds 300
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(option, timeout_seconds=30))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 30)
+
+    def test_offer_without_timeout_uses_the_argument(self, real_eth_deps):
+        client = real_eth_deps.X402Client(private_key=_golden_key(), network="base-sepolia",
+                                          skip_domain_validation=True)
+        option = client.parse_402_response(SAMPLE_402_RESPONSE).accepts[0]  # no maxTimeoutSeconds
+        with _fixed_time_and_nonce(client):
+            payment = _decode(client.sign_payment(option, timeout_seconds=300))
+        assert payment["payload"]["authorization"]["validBefore"] == str(GOLDEN_TIME + 300)
+

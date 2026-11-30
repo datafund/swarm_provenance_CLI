@@ -60,7 +60,7 @@ def upload_file(file_path: str, std: str, duration: int = None) -> str:
         extra_args += ["--duration", str(duration)]
 
     # Try pool first
-    result = run_cli("upload", "--file", file_path, *extra_args, "--usePool")
+    result = run_cli("--free", "upload", "--file", file_path, *extra_args, "--usePool")
     if result.returncode == 0:
         ref = extract_swarm_ref(result.stdout)
         if ref:
@@ -69,7 +69,7 @@ def upload_file(file_path: str, std: str, duration: int = None) -> str:
 
     # Try without pool
     print("  Pool not available, trying without pool...")
-    result = run_cli("upload", "--file", file_path, *extra_args)
+    result = run_cli("--free", "upload", "--file", file_path, *extra_args)
     if result.returncode == 0:
         ref = extract_swarm_ref(result.stdout)
         if ref:
