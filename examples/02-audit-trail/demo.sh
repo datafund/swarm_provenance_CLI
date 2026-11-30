@@ -45,9 +45,9 @@ for record in "${RECORDS[@]}"; do
     echo "Uploading: $record"
     echo "  SHA256: $(shasum -a 256 "$FILE" | cut -d' ' -f1)"
 
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" --std "AUDIT-LOG-V1" --usePool 2>&1) || {
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" --std "AUDIT-LOG-V1" --usePool 2>&1) || {
         echo "  Pool not available, falling back to regular stamp purchase..."
-        UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" --std "AUDIT-LOG-V1" 2>&1)
+        UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" --std "AUDIT-LOG-V1" 2>&1)
     }
 
     SWARM_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')

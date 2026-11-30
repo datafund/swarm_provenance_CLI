@@ -31,25 +31,25 @@ swarm-prov-upload --version
 swarm-prov-upload health
 
 # Upload data (purchases stamp with 25 hour validity)
-swarm-prov-upload upload --file /path/to/data.txt
+swarm-prov-upload --free upload --file /path/to/data.txt
 
 # Upload using pooled stamp (faster, ~5s vs >1min)
-swarm-prov-upload upload --file /path/to/data.txt --usePool
+swarm-prov-upload --free upload --file /path/to/data.txt --usePool
 
 # Upload with custom duration (hours)
-swarm-prov-upload upload --file /path/to/data.txt --duration 48
+swarm-prov-upload --free upload --file /path/to/data.txt --duration 48
 
 # Upload with size preset (small, medium, large)
-swarm-prov-upload upload --file /path/to/data.txt --size medium
+swarm-prov-upload --free upload --file /path/to/data.txt --size medium
 
 # Upload with existing stamp (skip purchase)
-swarm-prov-upload upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
+swarm-prov-upload --free upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
 
 # Download (checks content hash and notary signature)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
 
 # Upload with notary signing (gateway only)
-swarm-prov-upload upload --file /path/to/data.txt --sign notary
+swarm-prov-upload --free upload --file /path/to/data.txt --sign notary
 
 # Download (a notary signature that does not verify fails the download)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
@@ -190,7 +190,7 @@ On the default gateway (real USDC), the same upload is `X402_NETWORK=base swarm-
 ### x402 commands
 
 ```bash
-# Show configuration status
+# Show configuration status, including the x402 versions the gateway accepts
 swarm-prov-upload x402 status
 
 # Check wallet USDC balance
@@ -208,6 +208,7 @@ swarm-prov-upload x402 info
 | `X402_PRIVATE_KEY` | Wallet private key (keep secret!) | - |
 | `X402_PRIVATE_KEY_ENV` | Name of the variable that holds the key. When set to another name, only that variable is read. A value that is not a valid variable name, or that looks like a key, is rejected and not printed | `X402_PRIVATE_KEY` |
 | `X402_NETWORK` | `base-sepolia` (test USDC, the staging gateway) or `base` (Base mainnet: what the default production gateway charges, in real USDC). The CAIP-2 ids `eip155:84532` and `eip155:8453` also work | `base-sepolia` |
+| `X402_PROTOCOL` | x402 version to pay with: `auto` (x402 v2 when the gateway offers it, else v1), `v1` (`X-PAYMENT` only) or `v2` (`PAYMENT-SIGNATURE` only). A payment request that does not offer the chosen version is refused before anything is signed. The global option `--x402-protocol` overrides it | `auto` |
 | `X402_AUTO_PAY` | Auto-pay without prompts | `false` |
 | `X402_MAX_AUTO_PAY_USD` | Maximum auto-pay amount per payment, used only with auto-pay. A finite number of 0 or more; `inf`, `nan`, negative and non-numeric values are rejected | `1.00` |
 | `X402_EXPECTED_PAY_TO` | Only pay this recipient address (optional) | not set |
@@ -421,6 +422,10 @@ pytest --ignore=tests/test_integration.py
 ### Integration tests (real backends)
 
 Integration tests hit real services. They auto-skip if backends are unavailable.
+
+The gateway tests and the live example demos (`RUN_LIVE_TESTS=1 pytest tests/test_examples.py -m integration`) buy stamps and upload data. They use the gateway in `INTEGRATION_GATEWAY_URL`, else the one in `PROVENANCE_GATEWAY_URL`, else the staging gateway, `https://provenance-gateway.dev.datafund.io`. They refuse the production gateway, `https://provenance-gateway.datafund.io`, and skip with a message, unless you also set `ALLOW_PRODUCTION_TESTS=1`.
+
+The CI integration job (a manual run of `.github/workflows/ci.yml`) sets `PROVENANCE_GATEWAY_URL` from the `GATEWAY_URL` secret. Set that secret to a staging URL, or leave it unset to use staging. If it holds the production URL, the job also needs `ALLOW_PRODUCTION_TESTS=1`, or the gateway tests and the live demos skip. The job prints the skip reasons (`pytest -rs`).
 
 ```bash
 # Run only integration tests
@@ -722,9 +727,9 @@ When you upload with `--sign notary`, the gateway's notary service:
 1. Receives your data payload
 2. Signs a hash of the data + timestamp using EIP-191 (Ethereum signed messages)
 3. Adds the signature to a `signatures` array in the document
-4. Returns the signed document stored on Swarm
+4. Stores the signed document on Swarm and returns its reference
 
-The signature can be verified locally using standard Ethereum signature recovery.
+The signature can be verified locally using standard Ethereum signature recovery. After a signed upload, the CLI reads the stored record back (a plain download: no payment and no free-tier request), checks the signature against the gateway's notary address, and prints the signer and time. If it cannot confirm the signature, it prints a warning and the upload still succeeds.
 
 #### Usage
 
@@ -1162,6 +1167,7 @@ swarm_provenance_uploader/
     ├── test_cli.py              # CLI unit tests (mocked)
     ├── test_gateway_client.py   # GatewayClient unit tests (mocked)
     ├── test_integration.py      # Integration tests (real backends)
+    ├── live_gateway.py          # Gateway selection for the live tests
     ├── test_notary_utils.py     # Notary utils unit tests (mocked)
     └── test_x402_client.py      # x402 unit tests (mocked)
 ```

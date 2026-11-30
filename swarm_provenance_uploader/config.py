@@ -74,6 +74,11 @@ if not X402_MAX_AUTO_PAY_USD.strip():
 # cannot redirect payments.
 X402_EXPECTED_PAY_TO = os.getenv("X402_EXPECTED_PAY_TO") or None
 
+# Which x402 version pays (#249): "auto" (x402 v2 when the gateway offers
+# it, else v1; default), "v1" or "v2". Kept as written: X402Client and the
+# CLI check it, so x402 status still runs with a bad value.
+X402_PROTOCOL = os.getenv("X402_PROTOCOL", "").strip() or "auto"
+
 # --- Free Tier Mode ---
 # Sends X-Payment-Mode: free header (rate-limited to 3 req/min)
 FREE_TIER = os.getenv("FREE_TIER", "false").lower() == "true"

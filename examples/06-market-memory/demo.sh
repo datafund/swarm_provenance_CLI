@@ -49,9 +49,9 @@ echo "SHA256: $(shasum -a 256 "$PREDICTION_FILE" | cut -d' ' -f1)"
 echo
 
 echo "Uploading (trying pool first)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$PREDICTION_FILE" --std "MARKET-MEMORY-V1" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$PREDICTION_FILE" --std "MARKET-MEMORY-V1" --usePool 2>&1) || {
     echo "Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$PREDICTION_FILE" --std "MARKET-MEMORY-V1" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$PREDICTION_FILE" --std "MARKET-MEMORY-V1" 2>&1)
 }
 echo "$UPLOAD_OUTPUT"
 
@@ -90,9 +90,9 @@ echo "SHA256: $(shasum -a 256 "$TEMP_OBS" | cut -d' ' -f1)"
 echo
 
 echo "Uploading (trying pool first)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$TEMP_OBS" --std "MARKET-MEMORY-V1" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$TEMP_OBS" --std "MARKET-MEMORY-V1" --usePool 2>&1) || {
     echo "Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$TEMP_OBS" --std "MARKET-MEMORY-V1" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$TEMP_OBS" --std "MARKET-MEMORY-V1" 2>&1)
 }
 echo "$UPLOAD_OUTPUT"
 
