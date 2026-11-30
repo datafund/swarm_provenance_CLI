@@ -317,3 +317,142 @@ def test_stamps_check_and_pool_status_print_nothing_for_empty_gateway_text(reque
     assert "    [] " in check.output
     assert "      ttl: \n" in check.output
     assert "    utilization: \n" in check.output
+
+
+# --- Sweep: every free-text gateway or Bee value printed by these commands ---------
+
+SPOOF = OSC + CSI  # an OSC title and CSI erase/move sequences
+
+
+def test_stamps_info_amount_is_cleaned(requests_mock):
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}",
+                      json=dict(STAMP_BODY, amount="1000" + SPOOF + "\x1b]8;;https://evil.example\x07x\x1b]8;;\x07"))
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "info", STAMP], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    assert "Amount:      1000" in result.output
+
+
+def test_stamps_info_local_backend_depth_and_amount_are_cleaned(mocker):
+    mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+                 return_value=dict(STAMP_BODY, depth="17" + SPOOF, amount="1000" + SPOOF))
+
+    result = CliRunner().invoke(app, ["--backend", "local", "stamps", "info", STAMP], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    assert "Depth:       17" in result.output
+    assert "Amount:      1000" in result.output
+
+
+def test_upload_verbose_pool_size_name_is_cleaned(mocker, tmp_path):
+    from swarm_provenance_uploader.models import AcquireStampResponse, StampDetails
+
+    data_file = tmp_path / "d.txt"
+    data_file.write_text("x")
+    client = mocker.MagicMock()
+    client.get_pool_available_count.return_value = 1
+    client.acquire_stamp_from_pool.return_value = AcquireStampResponse(
+        success=True, batch_id=STAMP, depth=17, size_name="small" + SPOOF, message="ok", fallback_used=False)
+    client.get_stamp.return_value = StampDetails(**STAMP_BODY)
+    client.upload_data.return_value = "b" * 64
+    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+
+    result = CliRunner().invoke(app, ["upload", "--file", str(data_file), "--usePool", "-v"], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    assert "Size: small" in result.output
+
+
+def test_pool_acquire_debug_line_cleans_size_name(requests_mock, capsys):
+    requests_mock.post(f"{GW}/api/v1/pool/acquire", json={
+        "success": True, "batch_id": STAMP, "depth": 17, "size_name": "small" + SPOOF,
+        "message": "ok", "fallback_used": False})
+
+    GatewayClient(base_url=GW).acquire_stamp_from_pool(verbose=True)
+
+    out = capsys.readouterr().out
+    assert _no_osc_or_csi(out)
+    assert "size=small" in out
+
+
+def test_paid_request_debug_lines_clean_network_and_transaction(requests_mock, capsys):
+    import base64
+    import json
+    from unittest.mock import MagicMock
+    from tests.test_gateway_client import PAYMENT_REQUIRED, _client_with, _option, _signed_header
+
+    x402 = MagicMock()
+    x402.parse_402_response.return_value = MagicMock()
+    x402.select_payment_option.return_value = _option(network="base-sepolia" + SPOOF)
+    x402.format_amount_usd.side_effect = lambda a: "$0.050000"
+    x402.sign_payment.return_value = _signed_header()
+    receipt = base64.b64encode(json.dumps({
+        "success": True, "transaction": "0x" + "ab" * 32 + SPOOF, "network": "base-sepolia",
+        "payer": "0x" + "1" * 40}).encode()).decode()
+    requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
+        "status_code": 201, "json": {"batchID": STAMP}, "headers": {"X-PAYMENT-RESPONSE": receipt}}])
+    client, patcher = _client_with(x402, x402_auto_pay=True, x402_max_auto_pay_usd=1.00)
+    try:
+        assert client.purchase_stamp(verbose=True) == STAMP
+    finally:
+        patcher.stop()
+
+    out = capsys.readouterr().out
+    assert _no_osc_or_csi(out)
+    assert "on base-sepolia" in out
+    assert "tx: 0x" + "ab" * 32 in out
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_local_upload_refuses_a_bee_batch_id_that_is_not_a_stamp_id(requests_mock, tmp_path, verbose):
+    bee = "http://localhost:1633"
+    data_file = tmp_path / "d.txt"
+    data_file.write_text("x")
+    requests_mock.post(f"{bee}/stamps/1000000000/17", json={"batchID": STAMP + SPOOF})
+    args = ["--backend", "local", "upload", "--bee-url", bee, "--file", str(data_file),
+            "--stamp-retries", "1", "--stamp-interval", "0"] + (["-v"] if verbose else [])
+
+    result = CliRunner().invoke(app, args, color=True)
+
+    assert result.exit_code == 1
+    assert _no_osc_or_csi(result.output)
+    assert "SUCCESS" not in result.output
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_local_upload_refuses_a_bee_reference_that_is_not_a_swarm_reference(requests_mock, tmp_path, verbose):
+    bee = "http://localhost:1633"
+    data_file = tmp_path / "d.txt"
+    data_file.write_text("x")
+    requests_mock.get(f"{bee}/stamps/{STAMP}", json=dict(STAMP_BODY, exists=True))
+    requests_mock.post(f"{bee}/bzz", json={"reference": "b" * 64 + SPOOF})
+    args = (["--backend", "local", "upload", "--bee-url", bee, "--file", str(data_file), "--stamp-id", STAMP,
+             "--stamp-retries", "1", "--stamp-interval", "0"]
+            + (["-v"] if verbose else []))
+
+    result = CliRunner().invoke(app, args, color=True)
+
+    assert result.exit_code == 1
+    assert _no_osc_or_csi(result.output)
+    assert "SUCCESS" not in result.output
+
+
+def test_local_upload_verbose_bee_usable_value_is_cleaned(requests_mock, tmp_path):
+    bee = "http://localhost:1633"
+    data_file = tmp_path / "d.txt"
+    data_file.write_text("x")
+    requests_mock.get(f"{bee}/stamps/{STAMP}", json=dict(STAMP_BODY, usable="yes" + SPOOF))
+    requests_mock.post(f"{bee}/bzz", json={"reference": "b" * 64})
+
+    result = CliRunner().invoke(app, ["--backend", "local", "upload", "--bee-url", bee, "--file", str(data_file),
+                                      "--stamp-id", STAMP, "--stamp-retries", "1", "--stamp-interval", "0", "-v"],
+                                color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    assert "Usable=yes" in result.output
