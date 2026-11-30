@@ -14,10 +14,13 @@ except OSError:
 
 # Settings that enable payments, change the gateway or select a signing key.
 # The CLI names the loaded .env and any of these it supplied, so they never
-# take effect silently.
+# take effect silently. Only names are printed, never values: the last three
+# hold keys.
 PAYMENT_SETTING_NAMES = ("X402_ENABLED", "X402_AUTO_PAY", "X402_MAX_AUTO_PAY_USD",
+                         "X402_NETWORK", "X402_EXPECTED_PAY_TO",
                          "PROVENANCE_GATEWAY_URL", "X402_RPC_URL",
-                         "X402_PRIVATE_KEY_ENV", "CHAIN_WALLET_KEY_ENV")
+                         "X402_PRIVATE_KEY_ENV", "CHAIN_WALLET_KEY_ENV",
+                         "X402_PRIVATE_KEY", "SWARM_X402_PRIVATE_KEY", "PROVENANCE_WALLET_KEY")  # gitleaks:allow (names, not keys)
 DOTENV_PATH = _dotenv_path or None
 DOTENV_PAYMENT_SETTINGS = []
 if _dotenv_path:
