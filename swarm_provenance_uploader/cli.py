@@ -16,7 +16,8 @@ import warnings
 from . import config, __version__
 from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
-from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
+from .core.gateway_client import (GatewayClient, _sanitize_gateway_text, is_insecure_gateway_url,
+                                  is_valid_idempotency_key)
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -376,8 +377,9 @@ def _get_chain_client(verbose: bool = False, require_wallet: bool = False):
             # Only commands that sign need the key, so only they name it (#219)
             settings = "CHAIN_NAME, CHAIN_CONTRACT, CHAIN_RPC_URL"
             if require_wallet:
+                from .chain.wallet import printable_chain_key_env_name
                 typer.echo(
-                    f"Check {_chain_config['wallet_key_env']} environment variable and "
+                    f"Check {printable_chain_key_env_name(_chain_config['wallet_key_env'])} environment variable and "
                     f"chain settings ({settings}).",
                     err=True,
                 )
@@ -504,7 +506,8 @@ def _wait_for_stamp_usable(stamp_id: str, get_stamp_info, stamp_source: str,
 
                 if verbose:
                     ttl_str = f"{batch_ttl_seconds // 60}m {batch_ttl_seconds % 60}s" if batch_ttl_seconds is not None else "N/A"
-                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={usable}, TTL={ttl_str}")
+                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={_sanitize_gateway_text(str(usable)) or ''}, "
+                               f"TTL={ttl_str}")
 
                 # Only the usable flag decides; the gateway may send it as null
                 if usable:
@@ -1185,7 +1188,8 @@ def upload(
 
             if verbose:
                 typer.echo(f"    Stamp ID Received: {stamp_id} (Length: {len(stamp_id)})")
-                typer.echo(f"    Depth: {acquire_result.depth}, Size: {acquire_result.size_name}")
+                typer.echo(f"    Depth: {acquire_result.depth}, "
+                           f"Size: {_sanitize_gateway_text(acquire_result.size_name) or 'N/A'}")
                 if acquire_result.fallback_used:
                     typer.secho(f"    Note: Larger stamp substituted (fallback used)", fg=typer.colors.YELLOW)
             else:
@@ -1431,16 +1435,18 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         return unconfirmed("the signature of the stored record was not verified "
                            f"({_sanitize_gateway_text(error_msg, limit=200)}).")
 
+    # Fields of the stored record: control characters removed before printing
     typer.echo("\nSignature added (verified on the stored record):")
-    typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
-    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {_gateway_base(gateway_url)})")
-    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
+    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'notary'}")
+    typer.echo(f"  Signer:    {_sanitize_gateway_text(notary_sig.get('signer')) or ''} "
+               f"(the notary of {_gateway_base(gateway_url)})")
+    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'N/A'}")
     if verbose:
-        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
-        hashed_fields = notary_sig.get("hashed_fields")
+        typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'N/A'}")
+        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = notary_sig.get("signed_message_format")
+        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
@@ -2317,8 +2323,13 @@ def stamps_list(
         typer.echo(header + (" Label" if full else ""))
         typer.echo("-" * (len(header) - 1 + (6 if full else 0)))
 
+        from .core.file_utils import is_stamp_id
         for stamp in result.stamps:
-            stamp_id_str = stamp.batchID if full else f"{stamp.batchID[:8]}...{stamp.batchID[-8:]}"
+            # Gateway-sent: printed only when it is a stamp ID, so it cannot carry terminal controls
+            if not is_stamp_id(stamp.batchID):
+                stamp_id_str = "(not a stamp ID)"
+            else:
+                stamp_id_str = stamp.batchID if full else f"{stamp.batchID[:8]}...{stamp.batchID[-8:]}"
             # Pad before styling: colour codes would count towards the width
             usable_str = _format_usable(stamp.usable, 8)
             ttl_str = _format_ttl(stamp.batchTTL)
@@ -2368,13 +2379,13 @@ def stamps_info(
                 raise typer.Exit(code=1)
 
             typer.echo(f"\nStamp Details:")
-            typer.echo(f"  Batch ID:    {stamp.batchID}")
+            typer.echo(f"  Batch ID:    {stamp_id}")  # the validated ID asked for, not the gateway's text
             typer.echo(f"  Usable:      {_format_usable(stamp.usable)}")
             # `local`: the batch is on this gateway's node. The gateway sends no `exists`.
             typer.echo(f"  Local:       {'Unknown' if stamp.local is None else 'Yes' if stamp.local else 'No'}")
             typer.echo(f"  TTL:         {_format_ttl(stamp.batchTTL)}")
             typer.echo(f"  Depth:       {stamp.depth}")
-            typer.echo(f"  Amount:      {stamp.amount}")
+            typer.echo(f"  Amount:      {_sanitize_gateway_text(stamp.amount) or 'N/A'}")
             typer.echo(f"  Utilization: {_format_utilization(stamp.utilizationPercent)}")
             if stamp.label:
                 typer.echo(f"  Label:       {_sanitize_label(stamp.label)}")
@@ -2385,13 +2396,14 @@ def stamps_info(
                 raise typer.Exit(code=1)
 
             typer.echo(f"\nStamp Details:")
-            typer.echo(f"  Batch ID:    {stamp_info.get('batchID', 'N/A')}")
+            typer.echo(f"  Batch ID:    {stamp_id}")
             typer.echo(f"  Usable:      {'Yes' if stamp_info.get('usable') else 'No'}")
             typer.echo(f"  Exists:      {'Yes' if stamp_info.get('exists') else 'No'}")
             ttl = stamp_info.get('batchTTL')
             typer.echo(f"  TTL:         {_format_ttl(ttl) if ttl else 'N/A'}")
-            typer.echo(f"  Depth:       {stamp_info.get('depth', 'N/A')}")
-            typer.echo(f"  Amount:      {stamp_info.get('amount', 'N/A')}")
+            # Bee-sent values: cleaned of control characters before printing
+            typer.echo(f"  Depth:       {_sanitize_gateway_text(str(stamp_info.get('depth', 'N/A'))) or 'N/A'}")
+            typer.echo(f"  Amount:      {_sanitize_gateway_text(str(stamp_info.get('amount', 'N/A'))) or 'N/A'}")
 
     except typer.Exit:
         raise
@@ -2447,16 +2459,17 @@ def stamps_extend(
         result = gw_client.extend_stamp_details(stamp_id, amount=amount, duration_hours=duration_hours,
                                                 verbose=verbose)
         typer.secho(f"SUCCESS: Stamp extended.", fg=typer.colors.GREEN)
-        typer.echo(f"Batch ID: {result.batchID}")
+        # The operator's own validated stamp ID, never the gateway's text
+        typer.echo(f"Batch ID: {stamp_id}")
         # The gateway reads the expiry right after the top-up, so it may not
         # include this extension yet
         if _is_iso_timestamp(result.expires_at):
             typer.echo(f"Expiry reported by the gateway: {result.expires_at} (an estimate at today's "
                        "price, read right after the top-up; it may not include this extension yet. "
-                       f"Check with: swarm-prov-upload stamps info {result.batchID})")
+                       f"Check with: swarm-prov-upload stamps info {stamp_id})")
         else:
             typer.echo("Expiry: not available. Check with: "
-                       f"swarm-prov-upload stamps info {result.batchID}")
+                       f"swarm-prov-upload stamps info {stamp_id}")
     except exceptions.PaymentRequiredError as e:
         _report_payment_required(e)
     except exceptions.PaymentOutcomeUnknownError as e:
@@ -2528,23 +2541,24 @@ def stamps_pool_status(
         typer.echo(f"\n  Availability by size:")
         size_names = {"17": "small", "20": "medium", "22": "large"}
         for depth_str, count in status.current_levels.items():
-            size_name = size_names.get(depth_str, f"depth-{depth_str}")
+            # Gateway-sent text below is cleaned of control characters before printing
+            size_name = size_names.get(depth_str, f"depth-{_sanitize_gateway_text(str(depth_str), limit=10) or ''}")
             target = status.reserve_config.get(depth_str, 0)
             available = len(status.available_stamps.get(depth_str, []))
             status_color = typer.colors.GREEN if available > 0 else typer.colors.RED
-            typer.echo(f"    {size_name:<8} (depth {depth_str}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
+            typer.echo(f"    {size_name:<8} (depth {_sanitize_gateway_text(str(depth_str), limit=10) or ''}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
 
         # Maintenance info
         if status.last_check:
-            typer.echo(f"\n  Last check:   {status.last_check}")
+            typer.echo(f"\n  Last check:   {_sanitize_gateway_text(status.last_check) or ''}")
         if status.next_check:
-            typer.echo(f"  Next check:   {status.next_check}")
+            typer.echo(f"  Next check:   {_sanitize_gateway_text(status.next_check) or ''}")
 
         # Errors
         if status.errors:
             typer.echo(f"\n  Errors:")
             for error in status.errors:
-                typer.secho(f"    - {error}", fg=typer.colors.RED)
+                typer.secho(f"    - {_sanitize_gateway_text(str(error), limit=500) or ''}", fg=typer.colors.RED)
 
     except exceptions.PoolNotEnabledError:
         typer.secho("Pool is not enabled on this gateway.", fg=typer.colors.YELLOW)
@@ -2578,7 +2592,8 @@ def stamps_check(
 
         typer.echo(f"\nStamp Health Check:")
         typer.echo("-" * 50)
-        typer.echo(f"  Stamp ID:   {health.stamp_id[:16]}...{health.stamp_id[-8:]}")
+        # The validated ID asked for, not the gateway's text; other gateway text is cleaned
+        typer.echo(f"  Stamp ID:   {stamp_id[:16]}...{stamp_id[-8:]}")
 
         # Can upload status
         if health.can_upload:
@@ -2590,29 +2605,33 @@ def stamps_check(
         if health.errors:
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
-                typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.RED)
+                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
+                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.RED)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {issue.suggestion}")
+                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {key}: {value}")
+                        typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
+                                   f"{_sanitize_gateway_text(str(value), limit=200) or ''}")
 
         # Warnings (non-blocking)
         if health.warnings:
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
-                typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.YELLOW)
+                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
+                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {issue.suggestion}")
+                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {key}: {value}")
+                        typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
+                                   f"{_sanitize_gateway_text(str(value), limit=200) or ''}")
 
         # Detailed status (verbose only)
         if health.status and verbose:
             typer.echo(f"\n  Detailed status:")
             for key, value in health.status.items():
-                typer.echo(f"    {key}: {value}")
+                typer.echo(f"    {_sanitize_gateway_text(str(key)) or ''}: {_sanitize_gateway_text(str(value), limit=200) or ''}")
 
         # Exit with error code if can't upload
         if not health.can_upload:
@@ -4868,6 +4887,12 @@ def main(
     """
     _x402_session.update(spent=0, payments=0, reported=False,
                          idempotency_key=None, idempotency_key_given=False)
+    if config.DOTENV_PATH:
+        shown_path = _sanitize_gateway_text(config.DOTENV_PATH, limit=500)
+        typer.echo(f"Loaded settings from {shown_path}", err=True)
+        if config.DOTENV_PAYMENT_SETTINGS:
+            typer.secho(f"Payment settings taken from that file: {', '.join(config.DOTENV_PAYMENT_SETTINGS)}",
+                        fg=typer.colors.YELLOW, err=True)
     if idempotency_key is not None:
         if not is_valid_idempotency_key(idempotency_key):
             _json_error("invalid_input", "--idempotency-key must be 1-255 printable ASCII characters.")

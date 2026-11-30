@@ -200,7 +200,7 @@ X402_EXPECTED_PAY_TO=0x...
 
 `X402_RPC_URL` applies whichever `X402_NETWORK` is selected, the same way `CHAIN_RPC_URLS` does. If you switch networks, change the URL too.
 
-The CLI reads the `.env` of the folder you run it in, or the nearest `.env` in a parent folder. Variables already set in your environment take precedence.
+The CLI reads the `.env` of the folder you run it in, or the nearest `.env` in a parent folder. Variables already set in your environment take precedence. When a `.env` is found, every command prints its path on stderr (`Loaded settings from <path>`), followed by the names, never the values, of any payment, gateway or key-selecting settings it supplied (`Payment settings taken from that file: ...`; these are `X402_ENABLED`, `X402_AUTO_PAY`, `X402_MAX_AUTO_PAY_USD`, `X402_NETWORK`, `X402_EXPECTED_PAY_TO`, `PROVENANCE_GATEWAY_URL`, `X402_RPC_URL`, `X402_PRIVATE_KEY_ENV`, `CHAIN_WALLET_KEY_ENV`, `X402_PRIVATE_KEY`, `SWARM_X402_PRIVATE_KEY` and `PROVENANCE_WALLET_KEY`, plus the variable that `X402_PRIVATE_KEY_ENV` or `CHAIN_WALLET_KEY_ENV` names when the file supplies it); a setting already set in your environment is not listed. The notice also appears before a subcommand's `--help`, but not before `swarm-prov-upload --help`.
 
 The key is looked up in this order, for both signing and `x402 status`:
 
