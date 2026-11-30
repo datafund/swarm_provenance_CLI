@@ -100,14 +100,22 @@ class PaymentRequiredError(X402Error):
 
 
 class X402VersionUnsupportedError(PaymentRequiredError):
-    """The 402 offers only x402 v2 payments, and this client pays with x402 v1 only (#248).
+    """The 402 does not offer the x402 version the protocol setting requires (#248, #249).
 
-    Nothing was signed. Auto-pay or a higher --max-pay cannot help; the free
-    tier (when the gateway has one) or a client that pays x402 v2 can.
+    `offered_version` is the one version the 402 offers (1 or 2), and
+    `protocol` the setting that refused it ("v1" or "v2"). Nothing was
+    signed. Auto-pay or a higher --max-pay cannot help; the other protocol
+    setting (auto, or the offered version) or the free tier can.
     `summary` is the message without that advice, or None.
     """
 
     summary = None
+
+    def __init__(self, message: str, payment_options: list = None,
+                 offered_version: int = None, protocol: str = None, **kwargs):
+        super().__init__(message, payment_options=payment_options, **kwargs)
+        self.offered_version = offered_version
+        self.protocol = protocol
 
 
 class InsufficientBalanceError(X402Error):

@@ -4034,14 +4034,14 @@ def _parsing_x402_client():
 
 
 class TestPaymentRequiredV2:
-    """Both 402 shapes show the same price; only v1 is paid until #249 (#248)."""
+    """Both 402 shapes show the same price (#248); with the protocol set to v1, only v1 is paid (#249)."""
 
-    def _disabled_error(self, requests_mock, shape):
+    def _disabled_error(self, requests_mock, shape, protocol=None):
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
         with pytest.raises(PaymentRequiredError) as exc:
-            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol=protocol).purchase_stamp()
         return exc.value
 
     @pytest.mark.parametrize("shape", ["v1 body", "dual"])
@@ -4052,12 +4052,25 @@ class TestPaymentRequiredV2:
         assert len(error.payment_options) == 1
 
     def test_x402_disabled_dual_keeps_the_raw_v1_offers(self, requests_mock):
-        """The payment options of a dual 402 are the body's own offers, as before the header."""
-        error = self._disabled_error(requests_mock, "dual")
+        """With the protocol set to v1, the payment options of a dual 402 are the body's own offers."""
+        error = self._disabled_error(requests_mock, "dual", protocol="v1")
         assert error.payment_options == V1_402["accepts"]
 
-    def test_x402_disabled_dual_shows_the_body_amount_like_the_prompt(self, requests_mock):
-        """When header and body disagree, the message shows what would be paid: the v1 body."""
+    def test_x402_disabled_dual_lists_the_v2_offer_with_auto(self, requests_mock):
+        """With auto, the header's offer would be paid, so it is the one listed (#249)."""
+        error = self._disabled_error(requests_mock, "dual")
+        [option] = error.payment_options
+        assert option["network"] == "eip155:84532"
+        assert option["maxAmountRequired"] == "50000"
+
+    @pytest.mark.parametrize("protocol, shown, prompted", [
+        ("v1", "50000", "$0.050000"),     # the v1 body is paid
+        ("auto", "70000", "$0.070000"),   # the header is paid (#249)
+        ("v2", "70000", "$0.070000"),
+    ])
+    def test_x402_disabled_dual_shows_the_amount_like_the_prompt(self, requests_mock, protocol,
+                                                                 shown, prompted):
+        """When header and body disagree, the message shows what would be paid, as the prompt does."""
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
 
         header = _payment_required_header({**V2_PAYMENT_REQUIRED, "accepts": [
@@ -4065,9 +4078,9 @@ class TestPaymentRequiredV2:
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=V1_402,
                            headers={"PAYMENT-REQUIRED": header})
         with pytest.raises(PaymentRequiredError) as exc:
-            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
-        assert "amounts: ['50000']" in str(exc.value)
-        assert "70000" not in str(exc.value)
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol=protocol).purchase_stamp()
+        assert f"amounts: ['{shown}']" in str(exc.value)
+        assert ({"50000", "70000"} - {shown}).pop() not in str(exc.value)
 
         seen = []
 
@@ -4077,24 +4090,77 @@ class TestPaymentRequiredV2:
 
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_payment_callback=callback)
         client._x402_client = _parsing_x402_client()
+        client._x402_client.protocol = protocol
         with pytest.raises(PaymentRequiredError, match="declined"):
             client.purchase_stamp()
-        assert seen == ["$0.050000"]
+        assert seen == [prompted]
+
+    @pytest.mark.parametrize("protocol, shape, needed", [("v1", "v2 only", "v2"), ("v2", "v1 body", "v1")])
+    def test_x402_disabled_names_the_protocol_that_pays(self, requests_mock, protocol, shape, needed):
+        """With a protocol the 402 does not offer, --x402 alone would be refused (#249, round 2)."""
+        error = self._disabled_error(requests_mock, shape, protocol=protocol)
+        assert str(error).count(f"--x402-protocol {needed} (or auto)") == 1
+        assert error.protocol_hint == f"--x402-protocol {needed} (or auto)"
+        # Review round 3: one "with", no stray "flag" (#249)
+        assert (f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
+                "or use --free for the free tier") in str(error)
+        assert "flag" not in str(error) and "with --x402 with" not in str(error)
+        assert "amounts: ['50000']" in str(error)
+
+    def test_x402_disabled_coded_402_names_the_protocol_that_pays(self, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up."})
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False, x402_protocol="v2").purchase_stamp()
+        assert str(exc.value).count("--x402-protocol v1 (or auto)") == 1
+        assert ("Enable x402 with --x402 --x402-protocol v1 (or auto) to pay for this request"
+                in str(exc.value))
+
+    @pytest.mark.parametrize("reason, shown", [
+        ("pool spent", "pool spent. Enable"),
+        ("Used up.", "Used up. Enable"),
+        ("Really?", "Really? Enable"),
+        ("Stop!", "Stop! Enable"),
+    ])
+    def test_x402_disabled_coded_reason_ends_with_a_full_stop(self, requests_mock, reason, shown):
+        """Review round 3: a full stop between the gateway's reason and the hint, never two."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": reason})
+        with pytest.raises(PaymentRequiredError) as exc:
+            GatewayClient(base_url=GW, x402_enabled=False).purchase_stamp()
+        assert shown in str(exc.value)
+        assert ".." not in str(exc.value)
+
+    @pytest.mark.parametrize("protocol, shape", [("auto", "v2 only"), ("v1", "dual"), ("v2", "dual"),
+                                                 ("v1", "v1 body")])
+    def test_x402_disabled_without_a_mismatch_names_no_protocol(self, requests_mock, protocol, shape):
+        error = self._disabled_error(requests_mock, shape, protocol=protocol)
+        assert "--x402-protocol" not in str(error)
+        assert getattr(error, "protocol_hint", None) is None
+
+    def test_x402_disabled_protocol_falls_back_to_the_env(self, requests_mock, monkeypatch):
+        monkeypatch.setenv("X402_PROTOCOL", "v1")
+        error = self._disabled_error(requests_mock, "dual")
+        assert error.payment_options == V1_402["accepts"]
 
     def test_x402_disabled_plain_v2_only_starts_with_payment_required(self, requests_mock):
+        """One prefix, and no v2 advice: with x402 off this client pays v2 too (#248, #249)."""
         error = self._disabled_error(requests_mock, "v2 only")
-        assert str(error).startswith("Payment required. Offered amounts: ['50000']. ")
-        assert str(error).count("pays with x402 v2") == 1
+        assert str(error).startswith("Payment required (amounts: ['50000']). ")
+        assert str(error).count("Payment required") == 1
+        assert "pays with x402 v2" not in str(error)
 
-    def test_x402_disabled_v2_only_says_the_gateway_needs_v2(self, requests_mock):
+    def test_x402_disabled_v2_only_says_enable_x402(self, requests_mock):
+        """With x402 off nothing is paid, and this client can pay v2: --x402 or --free (#249)."""
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
 
         error = self._disabled_error(requests_mock, "v2 only")
-        assert isinstance(error, X402VersionUnsupportedError)
-        assert "amounts: ['50000']" in str(error)
-        assert "x402 v2" in str(error)
-        assert "--free" in str(error)
-        assert "--x402" not in str(error)
+        assert not isinstance(error, X402VersionUnsupportedError)
+        assert str(error) == ("Payment required (amounts: ['50000']). "
+                              "Enable x402 with --x402 flag or use --free for free tier")
         assert len(error.payment_options) == 1
 
     def test_x402_disabled_header_only_with_a_non_json_body(self, requests_mock):
@@ -4143,6 +4209,7 @@ class TestPaymentRequiredV2:
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_payment_callback=callback)
         x402 = _parsing_x402_client()
+        x402.protocol = "v1"
         client._x402_client = x402
 
         with pytest.raises(PaymentRequiredError, match="declined"):
@@ -4151,7 +4218,7 @@ class TestPaymentRequiredV2:
         [(amount_usd, description, option)] = seen
         assert amount_usd == "$0.050000"
         assert option.maxAmountRequired == "50000"
-        # Until #249 the v1 offer is the one prompted for and signed.
+        # With the protocol set to v1, the v1 offer is the one prompted for and signed.
         assert option.network == "base-sepolia"
         assert "Stamp purchase" in description
         x402.sign_payment.assert_not_called()
@@ -4163,6 +4230,7 @@ class TestPaymentRequiredV2:
         ])
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
         x402 = _parsing_x402_client()
+        x402.protocol = "v1"
         client._x402_client = x402
 
         assert client.purchase_stamp() == DUMMY_STAMP
@@ -4180,6 +4248,7 @@ class TestPaymentRequiredV2:
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True,
                                x402_payment_callback=lambda *a, **k: callback_calls.append(a) or True)
         x402 = _parsing_x402_client()
+        x402.protocol = "v1"
         client._x402_client = x402
 
         with pytest.raises(PaymentRequiredError) as exc:
@@ -4201,6 +4270,7 @@ class TestPaymentRequiredV2:
                            headers={"PAYMENT-REQUIRED": _payment_required_header()})
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
         x402 = _parsing_x402_client()
+        x402.protocol = "v1"
         client._x402_client = x402
 
         with pytest.raises(PaymentRequiredError) as exc:
@@ -4219,8 +4289,340 @@ class TestPaymentRequiredV2:
             client.purchase_stamp()
 
 
+# --- x402 v2: signing and sending (#249) ---
+
+V2_TEST_KEY_TEXT = "swarm_provenance_CLI gateway v2 test key (#249), never funded"
+V2_ONLY = SHAPES["v2 only"]
+DUAL = SHAPES["dual"]
+
+
+@pytest.fixture
+def signing_x402():
+    """A real X402Client with a key derived in the test; no RPC, no domain check."""
+    pytest.importorskip("eth_account")
+    pytest.importorskip("web3")
+    from eth_utils import keccak
+    from swarm_provenance_uploader.core import x402_client
+
+    x402_client._eth_account = x402_client._web3 = None  # not a mock cached by another test
+
+    def make(protocol="auto"):
+        return x402_client.X402Client(private_key="0x" + keccak(text=V2_TEST_KEY_TEXT).hex(),
+                                      network="base-sepolia", skip_domain_validation=True,
+                                      protocol=protocol)
+    return make
+
+
+def _paid_client(signing_x402, protocol="auto", **kwargs):
+    kwargs.setdefault("x402_auto_pay", True)
+    client = GatewayClient(base_url=GW, x402_enabled=True, x402_protocol=protocol, **kwargs)
+    client._x402_client = signing_x402(protocol)
+    return client
+
+
+def _paid_requests(requests_mock):
+    return [r for r in requests_mock.request_history
+            if "X-PAYMENT" in r.headers or "PAYMENT-SIGNATURE" in r.headers]
+
+
+def _v2_receipt_header(obj):
+    import base64
+    import json
+
+    return base64.b64encode(json.dumps(obj, separators=(",", ":")).encode()).decode()
+
+
+V2_RECEIPT = {"success": True, "transaction": TX_HASH, "network": "eip155:84532", "amount": "50000"}
+
+
+class TestV2Payments:
+    """GatewayClient pays x402 v2 with PAYMENT-SIGNATURE (#249)."""
+
+    @pytest.mark.parametrize("shape", ["dual", "v2 only"])
+    def test_auto_pays_v2_in_payment_signature(self, signing_x402, requests_mock, shape):
+        import base64
+        import json
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [{"status_code": 402, **SHAPES[shape]}, CREATED])
+        client = _paid_client(signing_x402)
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        [paid] = _paid_requests(requests_mock)
+        assert "X-PAYMENT" not in paid.headers
+        assert paid.headers["Idempotency-Key"]
+        payment = json.loads(base64.b64decode(paid.headers["PAYMENT-SIGNATURE"]))
+        assert payment["x402Version"] == 2
+        assert payment["accepted"] == V2_PAYMENT_REQUIRED["accepts"][0]
+        assert payment["resource"] == V2_PAYMENT_REQUIRED["resource"]
+
+    def test_protocol_v1_pays_a_dual_402_in_x_payment(self, signing_x402, requests_mock):
+        import base64
+        import json
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [{"status_code": 402, **DUAL}, CREATED])
+        client = _paid_client(signing_x402, protocol="v1")
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        [paid] = _paid_requests(requests_mock)
+        assert "PAYMENT-SIGNATURE" not in paid.headers
+        payment = json.loads(base64.b64decode(paid.headers["X-PAYMENT"]))
+        assert (payment["x402Version"], payment["network"]) == (1, "base-sepolia")
+
+    @pytest.mark.parametrize("protocol, shape, says", [
+        ("v1", "v2 only", "accepts only x402 v2"),
+        ("v2", "v1 body", "accepts only x402 v1"),
+    ])
+    def test_wrong_version_is_refused_before_prompt_and_signing(self, signing_x402, requests_mock,
+                                                                protocol, shape, says):
+        from unittest.mock import patch
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        asked = []
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
+        client = _paid_client(signing_x402, protocol, x402_auto_pay=False,
+                              x402_payment_callback=lambda *a, **k: asked.append(a) or True)
+        with patch.object(client._x402_client, "sign_payment") as sign, \
+                pytest.raises(PaymentRequiredError, match=says) as exc_info:
+            client.purchase_stamp()
+        assert "Nothing was signed" in str(exc_info.value)
+        sign.assert_not_called()
+        assert asked == []
+        assert len(requests_mock.request_history) == 1
+
+    def test_protocol_setting_reaches_the_x402_client(self, mocker):
+        constructor = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client")
+        GatewayClient(base_url=GW, x402_enabled=True, x402_protocol="v2")._get_x402_client()
+        assert constructor.call_args.kwargs["protocol"] == "v2"
+
+    def test_payment_response_gives_the_transaction(self, signing_x402, requests_mock):
+        sent = []
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {"PAYMENT-RESPONSE": _v2_receipt_header(V2_RECEIPT)}},
+        ])
+        client = _paid_client(signing_x402, x402_on_payment_sent=sent.append)
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        [payment] = sent
+        assert payment["transaction"] == TX_HASH
+        # v2 has no top-level network: the report reads accepted.network.
+        assert payment["network"] == "eip155:84532"
+        assert payment["amount"] == "50000"
+        assert payment["valid_before"] and payment["nonce"].startswith("0x")
+
+    def test_payment_response_is_read_before_x_payment_response(self, signing_x402, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {
+                "PAYMENT-RESPONSE": _v2_receipt_header(V2_RECEIPT),
+                "X-PAYMENT-RESPONSE": _v2_receipt_header({"success": False, "errorReason": "x"})}},
+        ])
+        assert _paid_client(signing_x402).purchase_stamp() == DUMMY_STAMP
+
+    def test_failed_v2_receipt_is_an_unknown_outcome(self, signing_x402, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {"PAYMENT-RESPONSE": _v2_receipt_header(
+                {"success": False, "errorReason": "invalid_signature", "transaction": "",
+                 "network": "eip155:84532"})}},
+        ])
+        with pytest.raises(PaymentOutcomeUnknownError, match="invalid_signature") as exc_info:
+            _paid_client(signing_x402).purchase_stamp()
+        assert exc_info.value.network == "eip155:84532"
+
+    @pytest.mark.parametrize("value", ["not base64!", "A" * 9000,
+                                       _v2_receipt_header({"success": "false", "transaction": "", "network": "n"})])
+    def test_unusable_payment_response_is_ignored_and_not_quoted(self, signing_x402, requests_mock,
+                                                                 value, capsys):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {"PAYMENT-RESPONSE": value,
+                                    "X-Payment-Transaction": TX_HASH}},
+        ])
+        sent = []
+        client = _paid_client(signing_x402, x402_on_payment_sent=sent.append)
+        assert client.purchase_stamp(verbose=True) == DUMMY_STAMP
+        assert sent[0]["transaction"] == TX_HASH
+        assert value not in capsys.readouterr().out
+
+    def test_settled_not_delivered_is_reported_for_v2(self, signing_x402, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {"status_code": 500, "json": {"code": "DELIVERY_FAILED_AFTER_PAYMENT",
+                                          "message": "Contact the operator."},
+             "headers": {"X-Payment-Transaction": TX_HASH, "X-Payment-Status": "settled_not_delivered"}},
+        ])
+        with pytest.raises(PaymentSettledNotDeliveredError) as exc_info:
+            _paid_client(signing_x402).purchase_stamp()
+        err = exc_info.value
+        assert err.transaction == TX_HASH
+        assert err.network == "eip155:84532"
+        assert err.nonce and err.payer
+
+    def test_retries_keep_v2_and_the_key(self, signing_x402, requests_mock, no_sleep):
+        used = {"status_code": 402, **V2_ONLY, "json": {"detail": {
+            "x402Version": 1, "error": "This payment authorization has already been used. Sign a new payment.",
+            "accepts": V1_402["accepts"]}}}
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY}, _idem("IDEMPOTENCY_KEY_IN_PROGRESS"), used, CREATED])
+        client = _paid_client(signing_x402)
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        paid = _paid_requests(requests_mock)
+        assert len(paid) == 3
+        assert all("PAYMENT-SIGNATURE" in r.headers and "X-PAYMENT" not in r.headers for r in paid)
+        assert len({r.headers["Idempotency-Key"] for r in paid}) == 1
+        # The resend after IN_PROGRESS is the same authorization; "already been used" signs anew.
+        signatures = [r.headers["PAYMENT-SIGNATURE"] for r in paid]
+        assert signatures[0] == signatures[1] != signatures[2]
+
+    def test_v1_retries_still_use_x_payment(self, signing_x402, requests_mock, no_sleep):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **SHAPES["v1 body"]},
+            _idem("IDEMPOTENCY_KEY_IN_PROGRESS"), CREATED])
+        client = _paid_client(signing_x402)
+
+        assert client.purchase_stamp() == DUMMY_STAMP
+        paid = _paid_requests(requests_mock)
+        assert len(paid) == 2
+        assert all("X-PAYMENT" in r.headers and "PAYMENT-SIGNATURE" not in r.headers for r in paid)
+
+
+# swarm_connect app/x402/idempotency.py (main), the version_mismatch answer: a
+# v2 retry of a key first paid with x402 v1, for both values of `accepted`.
+_MISMATCH_HEAD = ("The first request with this Idempotency-Key was paid once, with x402 v1, and "
+                  "its result is stored. This request uses x402 v2, so it is not answered with "
+                  "that result. This payment was not charged. ")
+GATEWAY_MISMATCH_MESSAGES = {
+    True: _MISMATCH_HEAD + ("To get the result, retry with the same key and a newly signed x402 "
+                            "v1 payment in the X-PAYMENT header."),
+    False: _MISMATCH_HEAD + ("This gateway no longer accepts x402 v1 payments, so the stored "
+                             "result cannot be fetched with this key. Do not pay again for it: "
+                             "look the result up through the resource itself, or contact the "
+                             "operator."),
+}
+
+
+class TestIdempotencyVersionMismatch:
+    """409 IDEMPOTENCY_KEY_VERSION_MISMATCH: the first run paid with the other version (#249)."""
+
+    def _mismatch(self, **detail):
+        body = {"code": "IDEMPOTENCY_KEY_VERSION_MISMATCH",
+                "message": ("The first request with this Idempotency-Key was paid once, with x402 "
+                            "v1, and its result is stored. This payment was not charged."),
+                **detail}
+        return {"status_code": 409, "json": {"detail": body}}
+
+    def _run(self, signing_x402, requests_mock, answer):
+        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", [{"status_code": 402, **V2_ONLY}, answer, CREATED])
+        client = _paid_client(signing_x402, idempotency_key="retry-123")
+        with pytest.raises(IdempotencyKeyError) as exc_info:
+            client.purchase_stamp()
+        assert len(_paid_requests(requests_mock)) == 1  # no retry
+        return exc_info.value
+
+    def test_shows_the_gateway_message_and_the_protocol_hint(self, signing_x402, requests_mock):
+        err = self._run(signing_x402, requests_mock, self._mismatch(
+            original_x402_version=1, original_x402_version_accepted=True))
+        message = str(err)
+        assert err.code == "IDEMPOTENCY_KEY_VERSION_MISMATCH"
+        assert err.idempotency_key == "retry-123"
+        assert "paid once, with x402 v1, and its result is stored" in message
+        assert "--x402-protocol v1" in message and "X402_PROTOCOL=v1" in message
+        assert "same --idempotency-key" in message
+        # The gateway's message already says it; the client does not repeat it
+        assert message.count("not charged") == 1
+
+    def test_says_not_charged_when_the_gateway_does_not(self, signing_x402, requests_mock):
+        answer = {"status_code": 409, "json": {"detail": {
+            "code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": "Paid with x402 v1.",
+            "original_x402_version": 1}}}
+        err = self._run(signing_x402, requests_mock, answer)
+        assert str(err).count("not charged") == 1
+
+    def test_original_version_no_longer_accepted(self, signing_x402, requests_mock):
+        err = self._run(signing_x402, requests_mock, self._mismatch(
+            original_x402_version=1, original_x402_version_accepted=False))
+        assert "--x402-protocol" not in str(err)  # it cannot fetch the result
+
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_real_gateway_message_gives_each_advice_once(self, signing_x402, requests_mock, accepted):
+        """Review round 2: the gateway's own advice is not repeated by the client."""
+        answer = {"status_code": 409, "json": {"detail": {
+            "code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": GATEWAY_MISMATCH_MESSAGES[accepted],
+            "original_x402_version": 1, "original_x402_version_accepted": accepted}}}
+        message = str(self._run(signing_x402, requests_mock, answer))
+        assert GATEWAY_MISMATCH_MESSAGES[accepted] in message
+        assert message.count("not charged") == 1
+        assert message.lower().count("do not pay again") == (0 if accepted else 1)
+        assert message.lower().count("repeat the command") == 0
+        if accepted:
+            assert message.count("retry with the same key") == 1
+            assert message.count("--x402-protocol") == 1
+            assert message.endswith("Use --x402-protocol v1 (or X402_PROTOCOL=v1) with the same "
+                                    "--idempotency-key.")
+        else:
+            assert "--x402-protocol" not in message
+            assert message.count("no longer accepts x402 v1") == 1
+
+    @pytest.mark.parametrize("original", [None, "1", 3, True, [1]])
+    def test_unknown_original_version_gives_a_general_hint(self, signing_x402, requests_mock, original):
+        detail = {} if original is None else {"original_x402_version": original}
+        err = self._run(signing_x402, requests_mock, self._mismatch(**detail))
+        assert "--x402-protocol v1 or v2" in str(err)
+
+    def test_gateway_message_is_cleaned(self, signing_x402, requests_mock):
+        answer = {"status_code": 409, "json": {"detail": {
+            "code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": "first\x1b[2K paid\nwith v1",
+            "original_x402_version": 1}}}
+        err = self._run(signing_x402, requests_mock, answer)
+        assert "\x1b" not in str(err) and "\n" not in str(err)
+        assert "first" in str(err)
+
+
+class TestGatewayX402Versions:
+    """get_x402_versions() reads x402.versions from the health check (#249)."""
+
+    @pytest.mark.parametrize("x402, versions", [
+        ({"enabled": True, "versions": [1]}, [1]),
+        ({"enabled": True, "versions": [1, 2]}, [1, 2]),
+        ({"enabled": True, "versions": [2]}, [2]),
+        ({"enabled": True, "versions": [2, 1, 2]}, [1, 2]),
+        ({"enabled": True, "versions": [1, 3, "2"]}, [1]),
+        ({"enabled": False}, []),
+        (None, []),
+        ({"enabled": True}, None),
+        ({"enabled": True, "versions": "1,2"}, None),
+        ({"enabled": True, "versions": [True, 1.0, "\x1b[2K"]}, None),
+        ({"enabled": True, "versions": []}, None),
+        ("yes", None),
+    ])
+    def test_versions(self, requests_mock, x402, versions):
+        body = {"status": "ok"} if x402 is None else {"status": "ok", "x402": x402}
+        requests_mock.get(f"{GW}/", json=body)
+        assert GatewayClient(base_url=GW).get_x402_versions() == versions
+
+    @pytest.mark.parametrize("answer", [
+        {"status_code": 500, "json": {"x402": {"versions": [1]}}},
+        {"status_code": 200, "text": "not json"},
+        {"status_code": 200, "json": [1, 2]},
+        {"exc": requests.exceptions.ConnectionError},
+    ])
+    def test_unreadable_is_none(self, requests_mock, answer):
+        requests_mock.get(f"{GW}/", **answer)
+        assert GatewayClient(base_url=GW).get_x402_versions() is None
+
+
 class TestPaymentRequiredV2PaidPath:
-    """With x402 on, a v2-only refusal keeps the gateway's code, reason and reset time (#248)."""
+    """With x402 on, a refusal keeps the gateway's code, reason and reset time (#248).
+
+    The protocol is set to v1, the setting that refuses a v2-only 402 (#249)."""
 
     RESETS_AT = "2026-11-30T00:00:00Z"
 
@@ -4231,10 +4633,12 @@ class TestPaymentRequiredV2PaidPath:
                            headers={"PAYMENT-REQUIRED": _payment_required_header()})
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, free_tier=free_tier)
         x402 = _parsing_x402_client()
+        x402.protocol = "v1"
         client._x402_client = x402
         with pytest.raises(X402VersionUnsupportedError) as exc:
             client.purchase_stamp()
         x402.sign_payment.assert_not_called()
+        assert (exc.value.offered_version, exc.value.protocol) == (2, "v1")
         return exc.value
 
     def test_coded_v2_only_keeps_code_reason_and_reset(self, requests_mock):
@@ -4274,3 +4678,41 @@ class TestPaymentRequiredV2PaidPath:
         assert error.free_tier_helps is True
         assert "--free" in str(error)
         assert "Nothing was signed" in str(error)
+
+    def test_v1_only_with_protocol_v2_keeps_the_code(self, requests_mock):
+        """The other direction (#249): a v1-only 402 refused by the v2 setting."""
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
+            **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up.",
+            "resets_at": self.RESETS_AT})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        x402.protocol = "v2"
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        error = exc.value
+        assert (error.offered_version, error.protocol) == (1, "v2")
+        assert (error.code, error.gateway_message, error.resets_at) == (
+            "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "Used up.", self.RESETS_AT)
+        assert "accepts only x402 v1" in str(error)
+        assert "--free" not in str(error)
+        x402.sign_payment.assert_not_called()
+
+
+class TestVerboseReceiptIsCleaned:
+    """The verbose receipt line prints the cleaned transaction (#249, review round 1)."""
+
+    def test_escape_in_payment_response_is_not_printed(self, signing_x402, requests_mock, capsys):
+        receipt = {"success": True, "transaction": "0x" + "ab" * 32 + "\x1b[2Kevil",
+                   "network": "eip155:84532"}
+        requests_mock.post(f"{GW}/api/v1/stamps/", [
+            {"status_code": 402, **V2_ONLY},
+            {**CREATED, "headers": {"PAYMENT-RESPONSE": _v2_receipt_header(receipt)}},
+        ])
+        assert _paid_client(signing_x402).purchase_stamp(verbose=True) == DUMMY_STAMP
+        out = capsys.readouterr().out
+        assert "DEBUG: Payment successful" in out
+        assert "\x1b" not in out
+
