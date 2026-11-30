@@ -31,6 +31,7 @@ from ..exceptions import (
     PaymentOutcomeUnknownError,
     PaymentRejectedError,
     PaymentRequiredError,
+    X402VersionUnsupportedError,
     PaymentSettledNotDeliveredError,
     PaymentResultUnreadableError,
     StampPurchasePendingError,
@@ -160,6 +161,108 @@ def _gateway_identifier(value) -> Optional[str]:
     return _sanitize_gateway_text(value) if isinstance(value, str) else None
 
 
+def _offered_amounts(body, headers, accepts: list, protocol: str = "auto") -> Tuple[list, list]:
+    """(amounts, payment options) of a 402 shown while x402 is off (#248, #249).
+
+    The offer that would be paid with x402 on, by the same rule as
+    X402Client.payable_requirements() for `protocol`: with "auto" or "v2",
+    the PAYMENT-REQUIRED header when it is usable, else the body; with "v1",
+    the v1 body when there is one, with the body's raw offers as the payment
+    options. When neither can be parsed, the body's raw offers are shown,
+    with a v2 offer's `amount`.
+    """
+    from .x402_client import parse_payment_required
+
+    def parsed(*args):
+        try:
+            return parse_payment_required(*args)
+        except PaymentRequiredError:
+            return None
+
+    requirements = parsed(body, headers)
+    if protocol == "v1" and requirements is not None and requirements.x402Version != 1:
+        v1 = parsed(body)
+        if v1 is not None and v1.x402Version == 1 and v1.accepts:
+            requirements = v1
+    if requirements is not None and requirements.accepts:
+        amounts = [option.maxAmountRequired for option in requirements.accepts]
+        if requirements.x402Version == 1:
+            return amounts, accepts or [o.model_dump(exclude_none=True) for o in requirements.accepts]
+        return amounts, [o.model_dump(exclude_none=True) for o in requirements.accepts]
+    amounts = [opt.get("maxAmountRequired", opt.get("amount", "?")) if isinstance(opt, dict) else "?"
+               for opt in accepts]
+    return amounts, accepts
+
+
+def _offered_versions(body, headers) -> set:
+    """The x402 versions a 402 offers: 2 for a usable v2 header or v2 body, 1 for a v1 body with offers."""
+    from .x402_client import parse_payment_required
+
+    versions = set()
+    for args in ((body, headers), (body,)):
+        try:
+            requirements = parse_payment_required(*args)
+        except PaymentRequiredError:
+            continue
+        if requirements.accepts:
+            versions.add(requirements.x402Version)
+    return versions
+
+
+def _enable_x402_hint(x402_flag: str, protocol_hint: Optional[str]) -> str:
+    """The x402-off "enable x402 or use --free" hint (#249). Unchanged without a
+    protocol hint; with one, '--x402 --x402-protocol vN (or auto)' and no "flag"."""
+    if protocol_hint:
+        return f"Enable x402 with {x402_flag}, or use --free for the free tier"
+    return f"Enable x402 with {x402_flag} flag or use --free for free tier"
+
+
+def _generic_reason(message) -> bool:
+    """Whether a gateway reason is only the generic "Payment required", which
+    would repeat the "Payment required" the message starts with (#248, #249)."""
+    return not message or message.strip().rstrip(".").lower() == "payment required"
+
+
+def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
+                        free_tier_used: bool, refusal: Optional[str] = None,
+                        offered_version: Optional[int] = None,
+                        protocol: Optional[str] = None) -> X402VersionUnsupportedError:
+    """The error for a 402 that does not offer the x402 version the protocol
+    setting requires (#248, #249): `refusal` is payable_requirements()'s text.
+
+    It keeps the gateway's code, reason and reset time (#139), and offers
+    --free only where the free tier can get past the 402. With x402 off a
+    v2-only 402 is not refused (the client pays v2), so this is used with
+    x402 on.
+    """
+    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    error = X402VersionUnsupportedError("", payment_options=accepts, code=code,
+                                        gateway_message=message, resets_at=resets_at,
+                                        free_tier_used=free_tier_used,
+                                        offered_version=offered_version, protocol=protocol)
+    text = "Payment required" + (f" ({code})" if code else "")
+    # The gateway's generic "Payment required" would only repeat the head
+    reason = None if _generic_reason(message) else message
+    if (code or free_tier_used) and reason:
+        text += f": {reason}"
+    head = f"{text.rstrip('.')}. " if code or (free_tier_used and reason) else ""
+    if refusal is None:
+        refusal = (f"Offered amounts: {amounts}. The gateway does not offer the x402 version "
+                   "the protocol setting requires. Nothing was signed.")
+    others = []
+    if error.free_tier_helps:
+        others.append("use --free for the free tier")
+    if resets_at:
+        others.append(f"wait until the allowance resets at {resets_at}")
+    way = f" Or {', or '.join(others)}." if others else ""
+    # summary: the message without the advice, for a caller that gives its own
+    # (the CLI, whose advice line states which x402 version the gateway takes).
+    # That leaves only the fact that payable_requirements() signed nothing.
+    error.summary = f"{head}Nothing was signed."
+    error.args = (f"{head}{refusal}{way}",)
+    return error
+
+
 class GatewayClient:
     """Client for provenance-gateway.datafund.io API.
 
@@ -206,6 +309,7 @@ class GatewayClient:
         x402_expected_pay_to: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         idempotency_key_given: Optional[bool] = None,
+        x402_protocol: Optional[str] = None,
     ):
         """
         Initialize the gateway client.
@@ -249,6 +353,9 @@ class GatewayClient:
                                    (so a key refused as reused is their
                                    mistake, not a bug). Defaults to whether
                                    idempotency_key was passed.
+            x402_protocol: Which x402 version pays (#249): 'auto' (v2 when the
+                           gateway offers it, else v1), 'v1' or 'v2'. Falls
+                           back to the X402_PROTOCOL env var, then 'auto'.
 
         Raises:
             ValueError: If x402_max_auto_pay_usd is not a number, or is NaN,
@@ -277,6 +384,7 @@ class GatewayClient:
         self.idempotency_key = idempotency_key
         self._idempotency_key_given = (idempotency_key is not None if idempotency_key_given is None
                                        else idempotency_key_given)
+        self._x402_protocol = x402_protocol
 
         if self.x402_enabled and is_insecure_gateway_url(self.base_url):
             warnings.warn(
@@ -295,6 +403,7 @@ class GatewayClient:
                 private_key=self._x402_private_key,
                 network=self._x402_network,
                 expected_pay_to=self._x402_expected_pay_to,
+                protocol=self._x402_protocol,
             )
         return self._x402_client
 
@@ -355,9 +464,9 @@ class GatewayClient:
         """
         if not self.x402_enabled:
             # Parse 402 response for useful error message
-            accepts, resets_at = [], None
+            accepts, resets_at, raw_body = [], None, None
             try:
-                body = response.json()
+                body = raw_body = response.json()
                 if isinstance(body, dict):
                     resets_at = body.get("resets_at")
                     # Unwrap detail wrapper from new gateway format
@@ -369,6 +478,21 @@ class GatewayClient:
                 pass
             if not isinstance(accepts, list):
                 accepts = []
+            # The offer that would be paid, by the protocol setting (#248, #249).
+            # Both x402 versions can be paid, so --x402 is the way forward for
+            # a v2-only 402 too.
+            from .x402_client import parse_protocol
+            protocol = parse_protocol(self._x402_protocol if self._x402_protocol is not None
+                                      else os.getenv("X402_PROTOCOL")) or "auto"
+            amounts, accepts = _offered_amounts(raw_body, response.headers, accepts, protocol)
+            # With v1 or v2 set and only the other version offered, --x402 alone
+            # would be refused: name the setting that pays it (#249). The
+            # amounts are then those of the offer the 402 has.
+            offered = _offered_versions(raw_body, response.headers)
+            protocol_hint = None
+            if protocol in ("v1", "v2") and len(offered) == 1 and int(protocol[1]) not in offered:
+                protocol_hint = f"--x402-protocol v{offered.pop()} (or auto)"
+            x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -376,46 +500,61 @@ class GatewayClient:
             # request already on the free tier (e.g. free tier disabled) is
             # the same: show the gateway's reason, and --free cannot help.
             code, message = self._gateway_error(response)
+            if _generic_reason(message):
+                message = None  # it would only repeat "Payment required"
             if code or self.free_tier:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
                                              gateway_message=message, resets_at=resets_at,
                                              free_tier_used=bool(self.free_tier))
+                error.protocol_hint = protocol_hint
                 if error.free_tier_helps:
-                    hint = "Enable x402 with --x402 flag or use --free for free tier"
+                    hint = _enable_x402_hint(x402_flag, protocol_hint)
                 else:
-                    hint = "Enable x402 with --x402 to pay for this request"
+                    hint = f"Enable x402 with {x402_flag} to pay for this request"
                     if resets_at:
                         hint += f", or wait until the allowance resets at {resets_at}"
+                # A full stop between the gateway's reason and the hint, never two
+                reason = (f": {message}" + ("" if message.rstrip()[-1:] in ".!?" else ".")
+                          if message else ".")
                 error.args = ("Payment required" + (f" ({code})" if code else "")
-                              + (f": {message}" if message else ".") + f" {hint}.",)
+                              + reason + f" {hint}.",)
                 raise error
             if accepts:
-                amounts = [opt.get("maxAmountRequired", "?") if isinstance(opt, dict) else "?"
-                           for opt in accepts]
-                raise PaymentRequiredError(
+                error = PaymentRequiredError(
                     f"Payment required (amounts: {amounts}). "
-                    "Enable x402 with --x402 flag or use --free for free tier",
+                    + _enable_x402_hint(x402_flag, protocol_hint),
                     payment_options=accepts,
                 )
+                error.protocol_hint = protocol_hint
+                raise error
             raise PaymentRequiredError(
                 "Payment required. Enable x402 with --x402 flag or use --free for free tier"
             )
 
         x402_client = self._get_x402_client()
 
-        # Parse the 402 response
+        # Parse the 402 response. With a PAYMENT-REQUIRED header (#248) the
+        # body is not needed to read the offer.
         try:
             body = response.json()
         except ValueError as e:
-            raise PaymentRequiredError(f"Invalid 402 response: {e}")
+            if response.headers.get("PAYMENT-REQUIRED") is None:
+                raise PaymentRequiredError(f"Invalid 402 response: {e}")
+            body = None
 
         if verbose:
             print(f"DEBUG: Received 402 Payment Required")
             print(f"DEBUG: Payment options: {body}")
 
         # Parse and select payment option
-        requirements = x402_client.parse_402_response(body)
+        requirements = x402_client.parse_402_response(body, headers=response.headers)
+        # The one place that chooses the x402 version paid (#249). A refusal
+        # keeps the gateway's code, reason and reset time (#139, #248).
+        try:
+            requirements = x402_client.payable_requirements(requirements, body)
+        except X402VersionUnsupportedError as e:
+            raise self._v2_only_paid_error(response, body, e) from None
         option = x402_client.select_payment_option(requirements)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
@@ -456,6 +595,21 @@ class GatewayClient:
             print(f"DEBUG: Payment signed, header length: {len(payment_header)}")
 
         return payment_header, amount_usd, option
+
+    def _v2_only_paid_error(self, response, body, refused) -> X402VersionUnsupportedError:
+        """payable_requirements()'s refusal (either direction, #249) with the
+        gateway's code, reason and reset time (#248)."""
+        code, message = self._gateway_error(response)
+        resets_at = None
+        if isinstance(body, dict):
+            detail = body.get("detail")
+            resets_at = body.get("resets_at") or (detail.get("resets_at") if isinstance(detail, dict) else None)
+        amounts = [o.get("maxAmountRequired", "?") if isinstance(o, dict) else "?"
+                   for o in refused.payment_options]
+        return _x402_v2_only_error(amounts, refused.payment_options, code, message, resets_at,
+                                   bool(self.free_tier), refusal=str(refused),
+                                   offered_version=getattr(refused, "offered_version", None),
+                                   protocol=getattr(refused, "protocol", None))
 
     @staticmethod
     def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None) -> str:
@@ -508,9 +662,12 @@ class GatewayClient:
         verbose: bool = False,
     ) -> Optional[X402PaymentResponse]:
         """
-        Parse the x-payment-response header from a response.
+        Parse the payment receipt header of a response.
 
-        The header value is base64-encoded JSON containing payment result.
+        The x402 v2 PAYMENT-RESPONSE header is read first, then the v1
+        x-payment-response header, as @x402/core reads them (#249). The
+        gateway sends only the one of the payment's version. Each value is
+        base64-encoded JSON containing the payment result.
 
         Args:
             response: The HTTP response
@@ -519,6 +676,17 @@ class GatewayClient:
         Returns:
             X402PaymentResponse if header present and valid, None otherwise
         """
+        from .x402_client import PAYMENT_RESPONSE_HEADER, decode_payment_response
+
+        v2_value = response.headers.get(PAYMENT_RESPONSE_HEADER)
+        if v2_value:
+            # Strict, as the gateway encodes it; the value is never printed.
+            receipt = decode_payment_response(v2_value)
+            if verbose:
+                print(f"DEBUG: {PAYMENT_RESPONSE_HEADER}: "
+                      + ("read" if receipt is not None else "could not be read"))
+            return receipt
+
         header_value = response.headers.get("x-payment-response")
         if not header_value:
             return None
@@ -566,6 +734,10 @@ class GatewayClient:
             return response
 
         payment_header, amount_usd, option = self._approve_payment(response, verbose, method, url)
+        # X-PAYMENT (x402 v1) or PAYMENT-SIGNATURE (x402 v2), never both. A
+        # retry signs the same option again, so it keeps the version (#249).
+        from .x402_client import payment_header_name
+        header_name = payment_header_name(option) if option is not None else "X-PAYMENT"
         # One key for every attempt of this paid operation (#124); the gateway
         # charges at most one attempt carrying it.
         key = self.idempotency_key or str(uuid.uuid4())
@@ -599,7 +771,7 @@ class GatewayClient:
         while True:
             payment = self._describe_payment(payment_header, amount_usd)
             payment["idempotency_key"] = key
-            kwargs["headers"] = {**base_headers, "X-PAYMENT": payment_header, IDEMPOTENCY_HEADER: key}
+            kwargs["headers"] = {**base_headers, header_name: payment_header, IDEMPOTENCY_HEADER: key}
 
             if verbose:
                 print(f"DEBUG: Sending paid request ({amount_usd}, {IDEMPOTENCY_HEADER}: {key})")
@@ -637,7 +809,8 @@ class GatewayClient:
             if verbose:
                 print(f"DEBUG: Paid request status: {response.status_code}")
 
-            # The payment receipt (X-PAYMENT-RESPONSE). The gateway sends it only
+            # The payment receipt (PAYMENT-RESPONSE for v2, X-PAYMENT-RESPONSE
+            # for v1). The gateway sends it only
             # after a successful settlement and never falls back to the free
             # tier, so a receipt that says success:false contradicts the answer
             # it came with: what happened to the payment is unknown (#143).
@@ -654,7 +827,8 @@ class GatewayClient:
                     f"says the payment failed ({reason}). The two contradict each other."
                 )
             if payment_result and verbose:
-                tx_hash = payment_result.transaction or "pending"
+                # Gateway input, now also from PAYMENT-RESPONSE: cleaned (#151, #249)
+                tx_hash = _gateway_identifier(payment_result.transaction) or "pending"
                 print(f"DEBUG: Payment successful, tx: {tx_hash}")
 
             payment["transaction"] = self._payment_transaction(response, payment_result)
@@ -887,7 +1061,7 @@ class GatewayClient:
     @staticmethod
     def _describe_payment(payment_header: str, amount_usd: str) -> dict:
         """
-        Identify a signed payment from its own X-PAYMENT header.
+        Identify a signed payment from its own X-PAYMENT or PAYMENT-SIGNATURE header.
 
         Returns the keyword arguments of PaymentOutcomeUnknownError: payer,
         nonce, amount (smallest units), amount_usd, pay_to, network and
@@ -906,10 +1080,12 @@ class GatewayClient:
                 nonce=authorization.get("nonce"),
                 amount=authorization.get("value"),
                 pay_to=authorization.get("to"),
-                network=payload.get("network"),
+                # x402 v2 has no top-level network: it is in `accepted` (#249)
+                network=(payload.get("accepted") or {}).get("network")
+                if payload.get("x402Version") == 2 else payload.get("network"),
             )
             details["valid_before"] = int(authorization["validBefore"])
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             pass
         return details
 
@@ -1074,6 +1250,32 @@ class GatewayClient:
                 f"The gateway refused the Idempotency-Key ({code}). {hint} Nothing was charged.",
                 code=code, idempotency_key=key,
             )
+        if code == "IDEMPOTENCY_KEY_VERSION_MISMATCH":
+            # The first request with this key was paid in the other x402
+            # version (#249). Gateway text, cleaned; the version is read only
+            # as the int 1 or 2.
+            gateway_message = _sanitize_gateway_text(body.get("message"), limit=500)
+            original = body.get("original_x402_version")
+            original = original if type(original) is int and original in (1, 2) else None
+            # The gateway's message gives the advice (retry with a newly signed
+            # payment of that version, or do not pay again); the client adds
+            # only what it does not say: the flag that picks the version.
+            if original is not None and body.get("original_x402_version_accepted") is not False:
+                hint = (f"Use --x402-protocol v{original} (or X402_PROTOCOL=v{original}) with "
+                        "the same --idempotency-key.")
+            elif original is not None:
+                hint = ("" if gateway_message else
+                        f"The gateway no longer accepts x402 v{original}; do not pay again for it.")
+            else:
+                hint = ("Repeat the command with the same --idempotency-key and the x402 version "
+                        "of the first run (--x402-protocol v1 or v2).")
+            not_charged = "" if "not charged" in (gateway_message or "") else " This retry was not charged."
+            raise IdempotencyKeyError(
+                f"The gateway refused this retry ({code})"
+                + (f": {gateway_message}" if gateway_message else ".")
+                + not_charged + (f" {hint}" if hint else ""),
+                code=code, idempotency_key=key,
+            )
         if code == "IDEMPOTENCY_KEY_IN_PROGRESS":
             if outstanding is None:
                 first.update(nonce=None, valid_before=None)
@@ -1166,6 +1368,42 @@ class GatewayClient:
             if verbose:
                 print(f"ERROR: Health check failed: {e}")
             return False
+
+    def get_x402_versions(self, verbose: bool = False) -> Optional[List[int]]:
+        """
+        The x402 versions the gateway accepts a payment in, from its health check (#249).
+
+        swarm_connect lists them in `x402.versions` of GET / (#602), for
+        example [1, 2]. Only the ints 1 and 2 are kept, sorted and without
+        duplicates: the answer is gateway input.
+
+        Returns:
+            The versions; [] when the gateway reports x402 as not enabled
+            (no `x402` object, or enabled false); None when it cannot be
+            reached or the answer cannot be read.
+        """
+        url = self._make_url("/")
+        try:
+            response = requests.get(url, timeout=10)
+            body = response.json() if response.status_code == 200 else None
+        except (requests.exceptions.RequestException, ValueError) as e:
+            if verbose:
+                print(f"DEBUG: x402 versions not read: {type(e).__name__}")
+            return None
+        if not isinstance(body, dict):
+            return None
+        x402 = body.get("x402")
+        if x402 is None:
+            return []
+        if not isinstance(x402, dict):
+            return None
+        if x402.get("enabled") is False:
+            return []
+        versions = x402.get("versions")
+        if not isinstance(versions, list):
+            return None
+        kept = [v for v in (1, 2) if any(type(item) is int and item == v for item in versions)]
+        return kept or None
 
     # --- Stamps ---
 

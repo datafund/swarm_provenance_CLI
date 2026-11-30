@@ -270,6 +270,8 @@ _x402_config = {
     "max_auto_pay_usd": config.X402_MAX_AUTO_PAY_USD,
     "network": normalize_network(config.X402_NETWORK),
     "expected_pay_to": config.X402_EXPECTED_PAY_TO,
+    # auto | v1 | v2 (#249); kept as written, checked where a client is built
+    "protocol": config.X402_PROTOCOL,
 }
 
 # Payments sent during this command (reset per invocation in main())
@@ -410,7 +412,8 @@ def _x402_payment_callback(amount_usd: str, description: str, option=None) -> bo
     typer.echo(f"  Network: {network}")
     if option is not None:
         typer.echo(f"  Pay to:  {option.payTo}")
-        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(network, '?')}")
+        # Looked up by the v1 name: the option may name a CAIP-2 id (#205)
+        typer.echo(f"  Asset:   USDC {option.asset or USDC_CONTRACTS.get(normalize_network(network), '?')}")
     if _x402_session["payments"]:
         typer.echo(
             f"  Already sent in this command: {_format_usdc(_x402_session['spent'])} USDC "
@@ -643,7 +646,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         json_fields["check"] = check  # the command that shows whether it worked (#216)
     _json_error("payment_outcome_unknown", f"{headline} {e}", **json_fields)
 
-    explorer = _X402_EXPLORERS.get(e.network or "")
+    explorer = _X402_EXPLORERS.get(normalize_network(e.network) or "")  # a CAIP-2 id too (#205)
     link = None
     if explorer and e.transaction:
         link = f"{explorer}/tx/{e.transaction}"
@@ -772,6 +775,42 @@ def _validated_stamp_id(stamp_id: Optional[str], name: str = "--stamp-id") -> Op
     return stamp_id
 
 
+def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
+    """
+    Explain a 402 that does not offer the x402 version the protocol setting
+    requires (#248, #249), then exit. Auto-pay and --max-pay cannot help; the
+    protocol setting can, and the free tier where it gets past the 402.
+
+    The gateway's code, reason and reset time are kept (#139).
+
+    Raises:
+        typer.Exit: Always, with code 1.
+    """
+    def prefixed(text):
+        # One prefix: the library's text may already start with "Payment required"
+        if text.startswith("Payment required"):
+            return text
+        return f"Payment not made: {text}" if _x402_config["enabled"] else f"Payment required: {text}"
+
+    offered = getattr(e, "offered_version", None)
+    # The gateway's code and reset time stay (#139); --free only where it can help
+    extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
+    _json_error("x402_version_unsupported", prefixed(str(e)), x402_enabled=bool(_x402_config["enabled"]),
+                offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
+    # The text gives the advice once, below, so the library's own is left out
+    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
+    helps = e.free_tier_helps and not _backend_config.get("free_tier")
+    free = ", or --free for the free tier" if helps else ""
+    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
+    if offered in (1, 2):
+        typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
+                   f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
+                   f"auto){free}{wait}.", err=True)
+    else:
+        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
+    raise typer.Exit(code=1)
+
+
 def _report_payment_required(e: exceptions.PaymentRequiredError):
     """
     Explain a payment that was not made (declined, over the limit, or x402 off), then exit.
@@ -779,8 +818,18 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     Raises:
         typer.Exit: Always, with code 1.
     """
+    if isinstance(e, exceptions.X402VersionUnsupportedError):
+        _report_x402_version_unsupported(e)  # exits (#248, #249)
+    # One prefix: with x402 off the library's text already starts with "Payment required"
     _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                f"Payment required: {e}", x402_enabled=bool(_x402_config["enabled"]))
+                (str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"),
+                x402_enabled=bool(_x402_config["enabled"]),
+                **{k: v for k, v in (("code", getattr(e, "code", None)),
+                                     ("resets_at", getattr(e, "resets_at", None))) if v})
+    # With x402 off and a protocol the 402 does not offer, --x402 alone would
+    # be refused: the library names the setting that pays it (#249)
+    protocol_hint = getattr(e, "protocol_hint", None)
+    x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
         typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
@@ -792,14 +841,14 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                     + (f": {e.gateway_message}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
-            typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+            typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
         else:
-            typer.echo("Use --x402 to pay for this request"
+            typer.echo(f"Use {x402_flag} to pay for this request"
                        + (f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else "")
                        + ".", err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
-        typer.echo("Use --x402 to enable x402 payments, or --free for the free tier.", err=True)
+        typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
     raise typer.Exit(code=1)
 
 
@@ -837,6 +886,24 @@ def _report_delivered_not_stored(e: exceptions.PaymentDeliveredNotStoredError, a
         typer.echo(f"  swarm-prov-upload stamps list --wallet {e.payer} --full", err=True)
     typer.echo("then run the command again with --stamp-id <id> instead of buying another.", err=True)
     raise typer.Exit(code=1)
+
+
+def _gateway_x402_versions(gateway_url: str, verbose: bool = False):
+    """The x402 versions the gateway accepts, from its health check (GatewayClient.get_x402_versions)."""
+    return GatewayClient(base_url=gateway_url).get_x402_versions(verbose)
+
+
+def _x402_protocol_or_exit() -> str:
+    """The x402 protocol setting (auto, v1 or v2), or exit 1 for an invalid X402_PROTOCOL (#249)."""
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        message = f"Invalid X402_PROTOCOL: {INVALID_PROTOCOL_MESSAGE}."
+        _json_error("invalid_input", message)
+        typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    return protocol
 
 
 def _auto_pay_limit():
@@ -923,9 +990,13 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
                 idempotency_key=_command_idempotency_key(),
                 idempotency_key_given=_x402_session["idempotency_key_given"],
                 free_tier=_backend_config["free_tier"],
+                x402_protocol=_x402_protocol_or_exit(),
             )
     else:
-        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
+        # No payment: the protocol only picks the price shown for a 402 (#249)
+        from .core.x402_client import parse_protocol
+        return GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"],
+                             x402_protocol=parse_protocol(_x402_config.get("protocol")) or "auto")
 
 @app.command()
 def upload(
@@ -2503,6 +2574,27 @@ def x402_status(
     typer.echo(f"  Private key:  {pk_str}")
     if pk_env_name is None:
         typer.secho(f"  WARNING: {INVALID_PRIVATE_KEY_ENV_MESSAGE}; no key is read.", fg=typer.colors.RED)
+
+    # x402 version: the setting, and what the gateway accepts (#249)
+    from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+    protocol = parse_protocol(_x402_config.get("protocol"))
+    if protocol is None:
+        typer.echo("  Protocol:     invalid")
+        typer.secho(f"  WARNING: X402_PROTOCOL is invalid ({INVALID_PROTOCOL_MESSAGE}); "
+                    "commands that pay will exit with an error.", fg=typer.colors.YELLOW)
+    else:
+        explained = {"auto": "x402 v2 when the gateway offers it, else v1",
+                     "v1": "x402 v1 only (X-PAYMENT)", "v2": "x402 v2 only (PAYMENT-SIGNATURE)"}
+        typer.echo(f"  Protocol:     {protocol} ({explained[protocol]})")
+    if _backend_config["backend"] == "gateway":
+        versions = _gateway_x402_versions(_backend_config["gateway_url"], verbose)
+        if versions is None:
+            offered = "unknown (the gateway's health check could not be read)"
+        elif not versions:
+            offered = "none (x402 is not enabled on this gateway)"
+        else:
+            offered = ", ".join(f"v{v}" for v in versions)
+        typer.echo(f"  Gateway offers: {offered} ({redact_url(_backend_config['gateway_url'])})")
 
     if has_pk and verbose:
         # Show wallet address (safe to display)
@@ -4522,6 +4614,14 @@ def main(
         show_default=False,
         help="Use gateway free tier (X-Payment-Mode: free, rate-limited). --no-free overrides FREE_TIER."
     )] = None,
+    x402_protocol: Annotated[Optional[str], typer.Option(
+        "--x402-protocol",
+        metavar="[auto|v1|v2]",
+        help="x402 version to pay with: 'auto' uses v2 when the gateway offers it, else v1; "
+             "'v1' or 'v2' pays only with that version and refuses a payment request that "
+             "does not offer it. Overrides X402_PROTOCOL.",
+        show_default=config.X402_PROTOCOL,
+    )] = None,
 ):
     """
     Swarm Provenance CLI Toolkit - Wraps and uploads data to Swarm.
@@ -4587,6 +4687,16 @@ def main(
     # x402 status and --help still work with a bad value.
     if max_pay is not None:
         _check_auto_pay_limit("--max-pay")
+
+    # x402 protocol (#249). X402_PROTOCOL is checked when a paying client is built.
+    if x402_protocol is not None:
+        from .core.x402_client import INVALID_PROTOCOL_MESSAGE, parse_protocol
+        if parse_protocol(x402_protocol) is None:
+            message = f"Invalid --x402-protocol: {INVALID_PROTOCOL_MESSAGE}."
+            _json_error("invalid_input", message)
+            typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        _x402_config["protocol"] = parse_protocol(x402_protocol)
 
     # Chain configuration
     if chain:

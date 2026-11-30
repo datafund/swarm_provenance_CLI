@@ -6131,6 +6131,26 @@ class TestPaymentOutcomeReporting:
         assert "Refunds should not be expected during the alpha" in result.output
         assert "info@datafund.io" in result.output
 
+    @pytest.mark.parametrize("network,explorer", [
+        ("eip155:84532", "https://sepolia.basescan.org"),
+        ("eip155:8453", "https://basescan.org"),
+    ])
+    def test_caip2_network_gets_an_explorer_link(self, mocker, network, explorer):
+        """The explorer is looked up by the v1 name of a CAIP-2 network (#205)."""
+        payment = {**self.PAYMENT, "network": network}
+        err = exceptions.PaymentSettledNotDeliveredError(
+            "The payment was collected but the request failed (HTTP 500).",
+            transaction=self.TX, **payment,
+        )
+        result = self._upload(mocker, upload_data=err)
+
+        assert result.exit_code == 1
+        assert f"{explorer}/tx/{self.TX}" in result.output
+
+        err = exceptions.PaymentOutcomeUnknownError("The paid request did not complete (ReadTimeout).", **payment)
+        result = self._upload(mocker, purchase_stamp=err)
+        assert f"{explorer}/address/{self.PAYMENT['payer']}" in result.output
+
     def test_purchase_pending(self, mocker):
         err = exceptions.StampPurchasePendingError(
             "Payment received, but the Bee node did not confirm the purchase in time.",
@@ -6248,6 +6268,17 @@ class TestPaymentPrompt:
         finally:
             _x402_session.update(spent=0, payments=0, reported=False)
         assert "Already sent in this command: $0.050000 USDC (1 payment(s))" in result.output
+
+    @pytest.mark.parametrize("network,usdc", [
+        ("eip155:84532", "0x036CbD53842c5426634e7929541eC2318f3dCF7e"),
+        ("eip155:8453", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"),
+    ])
+    def test_caip2_option_without_asset_shows_the_usdc_contract(self, network, usdc):
+        """The USDC fallback is looked up by the v1 name of a CAIP-2 network (#205)."""
+        option = _payment_option(network=network).model_copy(update={"asset": None})
+        result = _invoke_prompt("n\n", option=option)
+        assert f"Asset:   USDC {usdc}" in result.output
+        assert "USDC ?" not in result.output
 
 
 class TestPaymentFlagOverrides:
@@ -11970,3 +12001,639 @@ class TestJsonChainPathsAfterMerge:
         assert document["error"] == "outcome_unknown"
         assert document["message"]
         assert "secret" not in result.stdout
+
+
+# --- x402 protocol: auto | v1 | v2 (#249) ---
+
+@pytest.fixture(autouse=True)
+def _reset_x402_protocol():
+    _x402_config["protocol"] = "auto"
+    yield
+    _x402_config["protocol"] = "auto"
+
+
+class TestX402ProtocolCli:
+    def _upload(self, mocker, *global_args, **behaviour):
+        mock_client = mocker.MagicMock()
+        mock_client.purchase_stamp.return_value = DUMMY_STAMP
+        mock_client.get_stamp.return_value = StampDetails(
+            batchID=DUMMY_STAMP, usable=True, exists=True, depth=17, amount="1",
+            bucketDepth=16, immutableFlag=False, batchTTL=3600,
+        )
+        mock_client.upload_data.return_value = DUMMY_SWARM_REF
+        for name, effect in behaviour.items():
+            getattr(mock_client, name).side_effect = effect
+        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", *global_args, "upload", "--file", "d.txt"])
+        protocols = [c.kwargs.get("x402_protocol") for c in constructor.call_args_list]
+        return result, protocols
+
+    def test_default_is_auto(self, mocker):
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 0, result.output
+        assert protocols and set(protocols) == {"auto"}
+
+    @pytest.mark.parametrize("given, passed", [("v1", "v1"), ("V2", "v2"), ("auto", "auto")])
+    def test_option_is_passed_to_the_client(self, mocker, given, passed):
+        result, protocols = self._upload(mocker, "--x402-protocol", given)
+        assert result.exit_code == 0, result.output
+        assert set(protocols) == {passed}
+
+    def test_env_setting_is_passed_to_the_client(self, mocker):
+        _x402_config["protocol"] = "v1"
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 0, result.output
+        assert set(protocols) == {"v1"}
+
+    def test_option_overrides_the_env_setting(self, mocker):
+        _x402_config["protocol"] = "v1"
+        _, protocols = self._upload(mocker, "--x402-protocol", "v2")
+        assert set(protocols) == {"v2"}
+
+    def test_invalid_option_exits_1(self, mocker):
+        result, protocols = self._upload(mocker, "--x402-protocol", "v3")
+        assert result.exit_code == 1
+        assert "Invalid --x402-protocol" in result.output
+        assert "'auto', 'v1' or 'v2'" in result.output
+        assert protocols == []
+
+    def test_invalid_env_setting_exits_1_before_paying(self, mocker):
+        _x402_config["protocol"] = "v3"
+        result, protocols = self._upload(mocker)
+        assert result.exit_code == 1
+        assert "Invalid X402_PROTOCOL" in result.output
+        assert protocols == []
+
+    def test_invalid_env_setting_with_json(self, mocker):
+        _x402_config["protocol"] = "both"
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            import os
+            os.mkdir("mydir")
+            with open("mydir/a.txt", "w") as f:
+                f.write("x")
+            result = runner_.invoke(app, ["--x402", "upload-collection", "mydir", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "invalid_input"
+        assert "X402_PROTOCOL" in document["message"]
+
+    def test_invalid_option_with_json(self):
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            import os
+            os.mkdir("mydir")
+            result = runner_.invoke(app, ["--x402-protocol", "v3", "upload-collection", "mydir", "--json"])
+        assert result.exit_code == 1
+        assert "Invalid --x402-protocol" in result.stderr
+
+    def test_wrong_version_refusal_is_shown(self, mocker):
+        err = exceptions.PaymentRequiredError(
+            "The gateway accepts only x402 v2 payments for this request, and the x402 protocol "
+            "is set to v1 (X402_PROTOCOL or --x402-protocol). Set it to auto or v2 to pay with "
+            "x402 v2. Nothing was signed.", payment_options=[])
+        result, _ = self._upload(mocker, "--x402-protocol", "v1", purchase_stamp=err)
+        assert result.exit_code == 1
+        assert "set to v1" in " ".join(result.output.split())
+
+    def test_version_mismatch_on_retry_shows_message_and_hint(self, mocker):
+        """End to end through the library: 409 IDEMPOTENCY_KEY_VERSION_MISMATCH (#249)."""
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        message = ("The first request with this Idempotency-Key was paid once, with x402 v1, "
+                   "and its result is stored.\x1b[2K This payment was not charged.")
+        answer = {"detail": {"code": "IDEMPOTENCY_KEY_VERSION_MISMATCH", "message": message,
+                             "original_x402_version": 1, "original_x402_version_accepted": True}}
+        response = mocker.MagicMock(status_code=409, headers={})
+        response.json.return_value = answer
+        client = GatewayClient(base_url="https://test.gateway.io")
+        payment = {"idempotency_key": "retry-123"}
+        try:
+            client._raise_for_paid_failure(response, payment)
+        except exceptions.IdempotencyKeyError as e:
+            err = e
+        result, _ = self._upload(mocker, "--idempotency-key", "retry-123", purchase_stamp=err)
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "paid once, with x402 v1, and its result is stored" in output
+        assert "--x402-protocol v1" in output
+        assert "\x1b" not in result.output
+
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_version_mismatch_with_the_real_gateway_message(self, mocker, accepted):
+        """Each piece of advice once, with swarm_connect's own message (#249, review round 2)."""
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from tests.test_gateway_client import GATEWAY_MISMATCH_MESSAGES
+
+        answer = {"detail": {"code": "IDEMPOTENCY_KEY_VERSION_MISMATCH",
+                             "message": GATEWAY_MISMATCH_MESSAGES[accepted],
+                             "original_x402_version": 1, "original_x402_version_accepted": accepted}}
+        response = mocker.MagicMock(status_code=409, headers={})
+        response.json.return_value = answer
+        try:
+            GatewayClient(base_url="https://test.gateway.io")._raise_for_paid_failure(
+                response, {"idempotency_key": "retry-123"})
+        except exceptions.IdempotencyKeyError as e:
+            err = e
+        result, _ = self._upload(mocker, "--idempotency-key", "retry-123", purchase_stamp=err)
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert output.count("not charged") == 1
+        assert output.lower().count("do not pay again") == (0 if accepted else 1)
+        assert output.count("--x402-protocol v1") == (1 if accepted else 0)
+
+
+class TestX402StatusProtocol:
+    def _status(self, monkeypatch, versions, *args):
+        from swarm_provenance_uploader import cli
+
+        seen = []
+
+        def lookup(gateway_url, verbose=False):
+            seen.append(gateway_url)
+            return versions
+        monkeypatch.setattr(cli, "_gateway_x402_versions", lookup)
+        result = runner.invoke(app, [*args, "x402", "status"])
+        return result, seen
+
+    @pytest.mark.parametrize("versions, shown", [
+        ([1, 2], "Gateway offers: v1, v2"),
+        ([1], "Gateway offers: v1 "),
+        ([2], "Gateway offers: v2 "),
+        ([], "Gateway offers: none (x402 is not enabled on this gateway)"),
+        (None, "Gateway offers: unknown"),
+    ])
+    def test_gateway_versions_are_shown(self, monkeypatch, versions, shown):
+        result, seen = self._status(monkeypatch, versions, "--gateway-url", "https://test.gateway.io")
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+        assert "(https://test.gateway.io)" in result.output
+        assert seen == ["https://test.gateway.io"]
+
+    @pytest.mark.parametrize("args, shown", [
+        ((), "Protocol:     auto (x402 v2 when the gateway offers it, else v1)"),
+        (("--x402-protocol", "v1"), "Protocol:     v1 (x402 v1 only (X-PAYMENT))"),
+        (("--x402-protocol", "v2"), "Protocol:     v2 (x402 v2 only (PAYMENT-SIGNATURE))"),
+    ])
+    def test_protocol_setting_is_shown(self, monkeypatch, args, shown):
+        result, _ = self._status(monkeypatch, [1, 2], *args)
+        assert result.exit_code == 0, result.output
+        assert shown in result.output
+
+    def test_invalid_env_setting_warns(self, monkeypatch):
+        _x402_config["protocol"] = "v3"
+        result, _ = self._status(monkeypatch, [1])
+        assert result.exit_code == 0, result.output
+        assert "Protocol:     invalid" in result.output
+        assert "X402_PROTOCOL is invalid" in result.output
+
+    def test_local_backend_does_not_ask_a_gateway(self, monkeypatch):
+        _backend_config["backend"] = "local"
+        result, seen = self._status(monkeypatch, [1])
+        assert result.exit_code == 0, result.output
+        assert seen == []
+        assert "Gateway offers" not in result.output
+
+    def test_gateway_url_secret_is_redacted(self, monkeypatch):
+        result, _ = self._status(monkeypatch, [1], "--gateway-url",
+                                 "https://user:s3cret@test.gateway.io/?apikey=abc123")
+        assert "s3cret" not in result.output and "abc123" not in result.output
+# --- x402 v2-only and dual 402s through the CLI (#248) ---
+
+_V2_GW = "https://test.gateway.io"
+_V1_OFFER = {
+    "scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+    "resource": "/api/v1/stamps/", "description": "Stamp purchase",
+    "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
+    "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+}
+
+
+def _v2_header(amount="50000"):
+    import base64
+
+    message = {
+        "x402Version": 2, "error": "Payment required",
+        "resource": {"url": "/api/v1/stamps/", "description": "Stamp purchase"},
+        "accepts": [{"scheme": "exact", "network": "eip155:84532", "amount": amount,
+                     "payTo": _V1_OFFER["payTo"], "maxTimeoutSeconds": 300,
+                     "asset": _V1_OFFER["asset"], "extra": {"name": "USDC", "version": "2"}}],
+    }
+    return base64.b64encode(json.dumps(message, separators=(",", ":")).encode()).decode()
+
+
+class TestX402VersionThroughTheCli:
+    """A refused 402 gets a hint that can help; x402 off shows the price that would be paid (#248, #249)."""
+
+    def _v2_only(self, requests_mock):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": _v2_header()})
+
+    def _parsing_x402_client(self, mocker, protocol="auto"):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_uploader.core.x402_client import USDC_CONTRACTS, X402Client
+
+        x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
+        x402.protocol = protocol  # what --x402-protocol gives a real client
+        x402.network = "base-sepolia"
+        x402._usdc_address = USDC_CONTRACTS["base-sepolia"]
+        x402.expected_pay_to = None
+        x402.sign_payment = mocker.MagicMock(side_effect=AssertionError("must not sign"))
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        return x402
+
+    def _upload(self, *args):
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            return runner_.invoke(app, [*args[:-1], "--gateway-url", _V2_GW, "upload-collection", ".",
+                                        *args[-1]])
+
+    def _v1_only(self, requests_mock):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]})
+
+    def test_v2_only_with_protocol_v1_text(self, requests_mock, mocker):
+        """With X402_PROTOCOL=v1, a v2-only 402 is refused; the hint names the setting (#249)."""
+        self._v2_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        # The text states the v2-only fact once, in the advice line (#248 round 5)
+        assert stderr.count("takes only x402 v2 payments") == 1
+        assert "accepts only x402 v2" not in stderr
+        assert "Nothing was signed" in stderr
+        assert "--free" in stderr
+        assert "Use --x402-protocol v2 or auto" in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+        assert "--auto-pay" not in stderr and "--max-pay" not in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_v2_only_with_protocol_v1_json(self, requests_mock, mocker):
+        self._v2_only(requests_mock)
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert "x402 v2" in document["message"]
+        # --json keeps the full refusal (round 5)
+        assert "accepts only x402 v2" in document["message"]
+        assert document["x402_enabled"] is True
+        assert (document["offered_x402_version"], document["x402_protocol"]) == (2, "v1")
+        assert "--auto-pay" not in result.stderr
+
+    def test_v1_only_with_protocol_v2_text(self, requests_mock, mocker):
+        """With X402_PROTOCOL=v2, a v1-only 402 is refused; the hint is v1 or auto (#249)."""
+        self._v1_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("takes only x402 v1 payments") == 1
+        assert "Nothing was signed" in stderr
+        assert "Use --x402-protocol v1 or auto" in stderr
+        assert "--free" in stderr
+        assert "pays with x402 v2" not in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_v1_only_with_protocol_v2_json(self, requests_mock, mocker):
+        self._v1_only(requests_mock)
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert (document["offered_x402_version"], document["x402_protocol"]) == (1, "v2")
+
+    def test_hint_without_free_when_the_request_used_it(self, requests_mock, mocker):
+        self._v1_only(requests_mock)
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--free", "--x402-protocol", "v2", [])
+
+        stderr = " ".join(result.stderr.split())
+        assert "Use --x402-protocol v1 or auto" in stderr
+        assert "--free for the free tier" not in stderr
+
+    def test_v2_only_with_x402_on_auto_is_paid(self, requests_mock, mocker):
+        """The default protocol pays a v2-only 402 (#249): it reaches the signer."""
+        self._v2_only(requests_mock)
+        x402 = self._parsing_x402_client(mocker)
+
+        self._upload("--x402", "--auto-pay", "--max-pay", "0.10", [])
+
+        x402.sign_payment.assert_called_once()
+        assert x402.sign_payment.call_args.args[0].x402_version == 2
+
+    def test_v2_only_with_x402_off_text(self, requests_mock):
+        """With x402 off nothing is paid: the hint is to enable x402 or use --free (#249)."""
+        self._v2_only(requests_mock)
+
+        result = self._upload([])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "--x402" in stderr and "--free" in stderr
+        assert "needs x402 v2" not in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+
+    def test_v2_only_with_x402_off_json(self, requests_mock):
+        self._v2_only(requests_mock)
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["x402_enabled"] is False
+        assert "amounts: ['50000']" in document["message"]
+        assert "Enable x402 with --x402" in document["message"]
+
+    # A v2-only 402 with the gateway's own code, or to a --free request (#248,
+    # review round 2). With x402 off, --x402 can pay it (#249): the ordinary
+    # coded message. With x402 on and the protocol set to v1, the refusal
+    # keeps the code and reset time and names the protocol setting.
+    RESETS_AT = "2026-11-30T00:00:00Z"
+    CODE = "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
+
+    def _coded_stub(self, requests_mock, code=None, message="Payment required"):
+        body = {"x402Version": 2, "accepts": [], "code": code or "HTTP_402", "message": message}
+        if code:
+            body["resets_at"] = self.RESETS_AT
+        for path in ("/api/v1/stamps/", "/api/v1/pool/acquire"):
+            requests_mock.post(f"{_V2_GW}{path}", status_code=402, json=body,
+                               headers={"PAYMENT-REQUIRED": _v2_header()})
+
+    def _assert_protocol_advice(self, stderr, free_helps):
+        stderr = " ".join(stderr.split())
+        assert "Use --x402-protocol v2 or auto" in stderr
+        assert "a version of swarm-prov-upload" not in stderr
+        assert "--x402 to pay" not in stderr and "Enable x402 with --x402" not in stderr
+        assert "--auto-pay" not in stderr and "--max-pay" not in stderr
+        assert ("--free for the free tier" in stderr) is free_helps
+        return stderr
+
+    def test_coded_v2_only_text(self, requests_mock):
+        """x402 off: --x402 pays a v2-only 402 too, so the coded hint stays (#249)."""
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+
+        result = self._upload([])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert self.CODE in stderr
+        assert "The daily free allowance has been used up." in stderr
+        assert f"Use --x402 to pay for this request, or wait until the allowance resets at {self.RESETS_AT}" in stderr
+        assert "--free for the free tier" not in stderr  # the code says it cannot help
+        assert "needs x402 v2" not in stderr and "a version of swarm-prov-upload" not in stderr
+
+    def test_coded_v2_only_json(self, requests_mock):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert self.CODE in document["message"]
+        assert document["code"] == self.CODE
+        assert document["resets_at"] == self.RESETS_AT
+
+    def test_coded_v2_only_x402_on_text(self, requests_mock, mocker):
+        """x402 on, protocol v1: the refusal keeps the code, reason and reset time (#248, #249)."""
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        x402 = self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
+        assert self.CODE in stderr
+        assert "The daily free allowance has been used up." in stderr
+        assert f"wait until the allowance resets at {self.RESETS_AT}" in stderr
+        x402.sign_payment.assert_not_called()
+
+    def test_coded_v2_only_x402_on_json(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, code=self.CODE, message="The daily free allowance has been used up.")
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["x402_enabled"] is True
+        assert document["code"] == self.CODE
+        assert document["resets_at"] == self.RESETS_AT
+        assert "The daily free allowance has been used up." in document["message"]
+        assert "--free" not in document["message"]
+        assert "--x402 to pay" not in document["message"]
+
+    def test_uncoded_v2_only_with_protocol_v1_offers_free(self, requests_mock, mocker):
+        self._coded_stub(requests_mock)
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        self._assert_protocol_advice(result.stderr, free_helps=True)
+
+    def test_free_tier_v2_only_text(self, requests_mock):
+        """x402 off on the free tier: the gateway's reason, and --x402 (which can pay v2) (#249)."""
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+
+        result = self._upload("--free", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "Free tier is not available. Payment required." in stderr
+        assert "Use --x402 to pay for this request" in stderr
+        assert "--free for the free tier" not in stderr
+        assert "needs x402 v2" not in stderr
+
+    def test_free_tier_v2_only_json(self, requests_mock):
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+
+        result = self._upload("--free", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "--free" not in document["message"]
+
+    def test_free_tier_v2_only_x402_on_text(self, requests_mock, mocker):
+        self._coded_stub(requests_mock, message="Free tier is not available. Payment required.")
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--free", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = self._assert_protocol_advice(result.stderr, free_helps=False)
+        assert "Free tier is not available. Payment required." in stderr
+
+    # Each piece of advice once in text mode, one prefix (#248, review round 4).
+    # Under #249 x402 off does not refuse a v2-only 402 (the client pays v2):
+    # the "off" cases get the ordinary payment-required advice once, and the
+    # "on" cases (protocol v1) the --x402-protocol advice once.
+    V2_TEXT_CASES = {
+        "off plain": ([], None, None, True),
+        "on plain": (["--x402"], None, None, True),
+        "off coded": ([], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "on coded": (["--x402"], "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "The daily free allowance has been used up.", False),
+        "off free": (["--free"], None, "Free tier is not available.", False),
+        "on free": (["--x402", "--free"], None, "Free tier is not available.", False),
+        # The generic gateway message is not repeated after "Payment required" (round 5)
+        "off free generic": (["--free"], None, "Payment required", False),
+        "on free generic": (["--x402", "--free"], None, "Payment required", False),
+    }
+
+    def _case(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self.V2_TEXT_CASES[case]
+        if code or message:
+            self._coded_stub(requests_mock, code=code, message=message)
+        else:
+            self._v2_only(requests_mock)
+        if "--x402" in flags:
+            self._parsing_x402_client(mocker, "v1")
+            flags = [*flags, "--x402-protocol", "v1"]
+        return flags, code, message, free_helps
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_text_gives_each_advice_once(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self._case(requests_mock, mocker, case)
+
+        result = self._upload(*flags, [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert "pays with x402 v2" not in stderr and "needs x402 v2" not in stderr
+        if case.startswith("on"):
+            assert stderr.count("--x402-protocol v2 or auto") == 1
+            assert "--x402 to pay" not in stderr and "Enable x402" not in stderr
+        else:
+            assert "--x402-protocol" not in stderr
+            assert stderr.count("Use --x402 to") == 1
+        # The v2-only fact is stated once, also with x402 on (#248 round 5)
+        if case.startswith("on"):
+            assert stderr.count("x402 v2 payments") == 1
+            assert "accepts only x402 v2" not in stderr
+        assert "Payment required: Payment required" not in stderr
+        assert stderr.count("--free for the free tier") == (1 if free_helps else 0)
+        assert stderr.count("wait until the allowance resets") == (1 if code else 0)
+        assert stderr.count("Payment required") <= 1
+        assert stderr.count("Payment not made") <= 1
+        assert "Payment not made: Payment required" not in stderr
+        if code or (message and message != "Payment required"):
+            assert stderr.count(message) == 1
+        if code:
+            assert stderr.count(code) == 1
+
+    @pytest.mark.parametrize("case", list(V2_TEXT_CASES))
+    def test_v2_only_json_message_keeps_the_advice(self, requests_mock, mocker, case):
+        flags, code, message, free_helps = self._case(requests_mock, mocker, case)
+
+        result = self._upload(*flags, ["--json"])
+
+        document = _one_json_document(result)
+        if case.startswith("on"):
+            assert document["error"] == "x402_version_unsupported"
+            assert document["message"].count("Set it to auto or v2 to pay with x402 v2") == 1
+            assert ("--free for the free tier" in document["message"]) is free_helps
+        else:
+            assert document["error"] == "payment_required"
+            assert "x402 v2" not in document["message"]
+        assert document["message"].count("Payment required") <= 1
+        assert not document["message"].startswith("Payment not made: Payment required")
+        assert not document["message"].startswith("Payment required: Payment required")
+        assert "Payment required: Payment required" not in document["message"]
+
+    def test_dual_with_x402_off_json_shows_the_header_amount(self, requests_mock):
+        """With the default protocol the header's offer would be paid: its price is shown (#249)."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]},
+                           headers={"PAYMENT-REQUIRED": _v2_header(amount="70000")})
+
+        result = self._upload(["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "amounts: ['70000']" in document["message"]
+
+    @pytest.mark.parametrize("protocol, stub, needed", [
+        ("v1", "_v2_only", "v2"),
+        ("v2", "_v1_only", "v1"),
+    ])
+    def test_x402_off_with_a_protocol_the_402_does_not_offer(self, requests_mock, protocol, stub,
+                                                             needed):
+        """--x402 alone would be refused: the hint names the protocol setting once (#249, round 2)."""
+        getattr(self, stub)(requests_mock)
+
+        result = self._upload("--x402-protocol", protocol, [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count(f"--x402-protocol {needed} (or auto)") == 1
+        assert stderr.count("--x402") == 2  # "--x402 --x402-protocol ..."
+        assert stderr.count("--free for the free tier") == 1
+        # Review round 3: the exact advice line
+        assert (f"Use --x402 --x402-protocol {needed} (or auto) to enable x402 payments, "
+                "or --free for the free tier.") in stderr
+
+    @pytest.mark.parametrize("protocol, stub, needed", [
+        ("v1", "_v2_only", "v2"),
+        ("v2", "_v1_only", "v1"),
+    ])
+    def test_x402_off_with_a_protocol_the_402_does_not_offer_json(self, requests_mock, protocol,
+                                                                  stub, needed):
+        """The price shown is the offer the 402 has, which --x402-protocol <needed> would pay."""
+        getattr(self, stub)(requests_mock)
+
+        result = self._upload("--x402-protocol", protocol, ["--json"])
+
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["message"].count(f"--x402-protocol {needed} (or auto)") == 1
+        assert document["message"].endswith(
+            f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
+            "or use --free for the free tier")
+        assert "flag" not in document["message"]
+        assert "amounts: ['50000']" in document["message"]
+
+    @pytest.mark.parametrize("protocol", ["auto", "v1"])
+    def test_x402_off_without_a_mismatch_names_no_protocol(self, requests_mock, protocol):
+        self._v1_only(requests_mock)
+
+        result = self._upload("--x402-protocol", protocol, [])
+
+        assert "--x402-protocol" not in result.stderr
+
+    def test_dual_with_x402_off_and_protocol_v1_json_shows_the_body_amount(self, requests_mock):
+        """One payment_required document, priced from the v1 body that would be paid."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402,
+                           json={"x402Version": 1, "error": "Payment required", "accepts": [_V1_OFFER]},
+                           headers={"PAYMENT-REQUIRED": _v2_header(amount="70000")})
+
+        result = self._upload("--x402-protocol", "v1", ["--json"])
+
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert "amounts: ['50000']" in document["message"]
+        assert "70000" not in result.stdout
+

@@ -1,6 +1,6 @@
 from enum import IntEnum
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_validator
 from typing import Any, Dict, Optional, List
 
 class ProvenanceMetadata(BaseModel):
@@ -115,7 +115,11 @@ class ChequebookResponse(BaseModel):
 # --- x402 Payment Models ---
 
 class X402PaymentOption(BaseModel):
-    """A single payment option from the 402 response accepts array."""
+    """A single payment option from the 402 response accepts array.
+
+    An x402 v2 offer names its price `amount`; it is read into
+    maxAmountRequired, so both shapes are paid and shown the same way (#248).
+    """
     scheme: str = Field(description="Payment scheme (e.g., 'exact')")
     network: str = Field(description="Network identifier (e.g., 'base-sepolia', 'base')")
     maxAmountRequired: str = Field(description="Maximum payment amount in smallest units")
@@ -127,12 +131,92 @@ class X402PaymentOption(BaseModel):
     asset: Optional[str] = Field(default=None, description="Asset/token contract address")
     extra: Optional[dict] = Field(default=None, description="Additional provider-specific data")
 
+    # How this offer is paid (#249): the x402 version of the 402 it came from,
+    # and for v2 the 402's top-level resource. Private, so model_dump() and
+    # the JSON outputs that list payment options do not change. Set by
+    # X402PaymentRequirements; an option built on its own is an x402 v1 offer.
+    _x402_version: int = PrivateAttr(default=1)
+    _v2_resource: Optional[dict] = PrivateAttr(default=None)
+
+    @property
+    def x402_version(self) -> int:
+        """The x402 version this offer is paid with: 1 (X-PAYMENT) or 2 (PAYMENT-SIGNATURE)."""
+        return self._x402_version
+
+    @property
+    def v2_resource(self) -> Optional[dict]:
+        """For an x402 v2 offer, the 402's top-level resource (url, description, mimeType)."""
+        return dict(self._v2_resource) if self._v2_resource is not None else None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_amount(cls, data):
+        # x402 v2 calls the price `amount`. An offer that names two different
+        # prices is refused: the prompt and the signer could read different ones.
+        if isinstance(data, dict) and "amount" in data:
+            if "maxAmountRequired" not in data:
+                data = {**data, "maxAmountRequired": data["amount"]}
+            elif data["maxAmountRequired"] != data["amount"]:
+                raise ValueError("amount and maxAmountRequired differ")
+        return data
+
+
+class X402ResourceInfo(BaseModel):
+    """The resource an x402 v2 payment is for: the top-level `resource` of a v2 402."""
+    url: str = Field(description="URL of the resource")
+    description: Optional[str] = Field(default=None, description="Human-readable description")
+    mimeType: Optional[str] = Field(default=None, description="MIME type of the resource")
+
 
 class X402PaymentRequirements(BaseModel):
-    """Parsed from HTTP 402 response."""
+    """Parsed from HTTP 402 response: the v1 body or the v2 PAYMENT-REQUIRED header (#248)."""
     accepts: List[X402PaymentOption] = Field(description="List of accepted payment options")
     error: Optional[str] = Field(default=None, description="Error message if present")
     x402Version: int = Field(default=1, description="x402 protocol version")
+    resource: Optional[X402ResourceInfo] = Field(
+        default=None, description="x402 v2: the resource every offer is for")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_resource(cls, data):
+        # A v2 offer has no resource of its own: it takes the top-level one.
+        # A v1 offer keeps its own resource, description and mimeType.
+        if not (isinstance(data, dict) and isinstance(data.get("accepts"), list)):
+            return data
+        resource = data.get("resource") if isinstance(data.get("resource"), dict) else {}
+        shared = {key: resource.get(name) for key, name in
+                  (("resource", "url"), ("description", "description"), ("mimeType", "mimeType"))
+                  if resource.get(name) is not None}
+        if data.get("x402Version") == 2:
+            # Read as the gateway's PaymentRequirementsV2 reads it (#249): it
+            # drops an offer's own resource, description and mimeType, so the
+            # top-level resource is used. The price is `amount` only: a
+            # maxAmountRequired never stands in for it, and one that differs
+            # is refused (X402PaymentOption).
+            accepts = []
+            for offer in data["accepts"]:
+                if isinstance(offer, dict):
+                    if "amount" not in offer:
+                        raise ValueError("an x402 v2 offer has no amount")
+                    offer = {**{k: v for k, v in offer.items()
+                                if k not in ("resource", "description", "mimeType")}, **shared}
+                accepts.append(offer)
+            return {**data, "accepts": accepts}
+        if shared:
+            data = {**data, "accepts": [{**shared, **offer} if isinstance(offer, dict) else offer
+                                        for offer in data["accepts"]]}
+        return data
+
+    @model_validator(mode="after")
+    def _mark_offers(self):
+        # Each offer knows how it is paid (#249): a v2 offer is signed into
+        # PAYMENT-SIGNATURE with the 402's resource, a v1 offer into X-PAYMENT.
+        resource = (self.resource.model_dump(exclude_none=True)
+                    if self.x402Version == 2 and self.resource is not None else None)
+        for offer in self.accepts:
+            offer._x402_version = self.x402Version
+            offer._v2_resource = resource
+        return self
 
 
 class X402PaymentAuthorization(BaseModel):
@@ -153,8 +237,21 @@ class X402PaymentPayload(BaseModel):
     payload: dict = Field(description="Contains signature and authorization data")
 
 
+class X402PaymentPayloadV2(BaseModel):
+    """Payload for the x402 v2 PAYMENT-SIGNATURE header (#249).
+
+    `accepted` is the offer as the gateway sent it (scheme, network, asset,
+    amount, payTo, maxTimeoutSeconds, extra); `resource` is the 402's
+    top-level resource. v2 has no top-level scheme or network.
+    """
+    x402Version: int = Field(default=2, description="x402 protocol version (2)")
+    payload: dict = Field(description="Contains signature and authorization data")
+    accepted: dict = Field(description="The accepted offer, copied from the 402")
+    resource: Optional[dict] = Field(default=None, description="The resource paid for")
+
+
 class X402PaymentResponse(BaseModel):
-    """Response from x-payment-response header after payment attempt."""
+    """The payment receipt: the X-PAYMENT-RESPONSE (v1) or PAYMENT-RESPONSE (v2) header."""
     success: bool = Field(description="Whether the payment was successful")
     errorReason: Optional[str] = Field(default=None, description="Error reason if payment failed")
     transaction: Optional[str] = Field(default=None, description="Transaction hash if successful")
