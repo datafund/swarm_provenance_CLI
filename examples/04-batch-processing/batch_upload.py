@@ -68,7 +68,7 @@ def upload_file(file_path: str, std: str = None, stamp_id: str = None,
 
     Returns dict with 'reference', 'stamp_id', and 'hash' keys.
     """
-    args = ["upload", "--file", file_path]
+    args = ["--free", "upload", "--file", file_path]
     if std:
         args.extend(["--std", std])
     if stamp_id:

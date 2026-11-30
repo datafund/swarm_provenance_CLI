@@ -42,12 +42,12 @@ echo "SHA256: $(shasum -a 256 "$METADATA_FILE" | cut -d' ' -f1)"
 echo
 
 echo "Uploading with --std PROV-O --duration 720 (trying pool first)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$METADATA_FILE" --std "PROV-O" --duration 720 --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$METADATA_FILE" --std "PROV-O" --duration 720 --usePool 2>&1) || {
     echo "Pool not available, trying without pool..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$METADATA_FILE" --std "PROV-O" --duration 720 2>&1) || {
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$METADATA_FILE" --std "PROV-O" --duration 720 2>&1) || {
         echo "Long duration not available, falling back to default duration..."
-        UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$METADATA_FILE" --std "PROV-O" --usePool 2>&1) || {
-            UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$METADATA_FILE" --std "PROV-O" 2>&1)
+        UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$METADATA_FILE" --std "PROV-O" --usePool 2>&1) || {
+            UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$METADATA_FILE" --std "PROV-O" 2>&1)
         }
     }
 }
@@ -71,9 +71,9 @@ echo "SHA256: $(shasum -a 256 "$RESULTS_FILE" | cut -d' ' -f1)"
 echo
 
 echo "Uploading (trying pool first)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$RESULTS_FILE" --std "PROV-O" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$RESULTS_FILE" --std "PROV-O" --usePool 2>&1) || {
     echo "Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$RESULTS_FILE" --std "PROV-O" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$RESULTS_FILE" --std "PROV-O" 2>&1)
 }
 echo "$UPLOAD_OUTPUT"
 

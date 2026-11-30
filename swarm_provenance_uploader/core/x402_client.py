@@ -3,12 +3,14 @@ x402 Payment Client for pay-per-request API access.
 
 This module handles x402 protocol payments using USDC on Base chain.
 It parses 402 responses, signs payment authorizations using EIP-712,
-and constructs the X-PAYMENT header for retrying requests.
+and constructs the payment header for retrying requests: X-PAYMENT for
+x402 v1, PAYMENT-SIGNATURE for x402 v2 (#249).
 
 Requires optional dependencies (the `x402` extra): web3 and eth-account.
 """
 
 import base64
+import binascii
 import json
 import os
 import re
@@ -24,12 +26,16 @@ from ..exceptions import (
     PaymentRequiredError,
     PaymentRequirementsError,
     X402ConfigurationError,
+    X402VersionUnsupportedError,
     X402NetworkError,
 )
 from ..models import (
+    ValidationError,
     X402PaymentOption,
     X402PaymentPayload,
+    X402PaymentPayloadV2,
     X402PaymentRequirements,
+    X402PaymentResponse,
 )
 
 # Lazy imports for optional x402 dependencies
@@ -392,6 +398,287 @@ USDC_PERMIT_DOMAIN = {
 }
 
 
+# --- Which x402 version pays (#249) ---
+
+# "auto": x402 v2 when the gateway offers it, else v1. "v1" or "v2": only that
+# version; a 402 that does not offer it is refused before anything is signed.
+X402_PROTOCOLS = ("auto", "v1", "v2")
+DEFAULT_X402_PROTOCOL = "auto"
+X_PAYMENT_HEADER = "X-PAYMENT"
+PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE"
+PAYMENT_RESPONSE_HEADER = "PAYMENT-RESPONSE"
+X_PAYMENT_RESPONSE_HEADER = "X-PAYMENT-RESPONSE"
+
+
+def parse_protocol(value: Optional[str]) -> Optional[str]:
+    """The x402 protocol setting for a value ("auto", "v1" or "v2", any case),
+    "auto" for None or blank, or None when the value is not one of them."""
+    if value is None:
+        return DEFAULT_X402_PROTOCOL
+    text = str(value).strip().lower()
+    if not text:
+        return DEFAULT_X402_PROTOCOL
+    return text if text in X402_PROTOCOLS else None
+
+
+INVALID_PROTOCOL_MESSAGE = "x402 protocol must be 'auto', 'v1' or 'v2'"
+
+
+def payment_header_name(option: X402PaymentOption) -> str:
+    """The request header a signed payment for `option` is sent in."""
+    return PAYMENT_SIGNATURE_HEADER if option.x402_version == 2 else X_PAYMENT_HEADER
+
+
+def v2_accepted(option: X402PaymentOption) -> dict:
+    """The `accepted` of an x402 v2 payment: the offer's fields as the gateway sent them.
+
+    These are the fields the gateway compares with its own offer, exactly
+    (swarm_connect app/x402/v2_payment.py OFFER_FIELDS). `amount` is the
+    offer's price (read into maxAmountRequired) and `extra` is copied whole.
+    """
+    accepted = {
+        "scheme": option.scheme,
+        "network": option.network,
+        "asset": option.asset,
+        "amount": option.maxAmountRequired,
+        "payTo": option.payTo,
+        "maxTimeoutSeconds": option.maxTimeoutSeconds,
+    }
+    if option.extra is not None:
+        accepted["extra"] = dict(option.extra)
+    return accepted
+
+
+# --- x402 v2: the PAYMENT-REQUIRED header (#248) ---
+
+PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED"
+# The gateway never sends a longer value (swarm_connect app/x402/codec_v2.py
+# MAX_HEADER_CHARS), and its largest real header is about 956 characters.
+MAX_PAYMENT_REQUIRED_CHARS = 8192
+# The real shapes nest 3 or 4 levels; free-form `extra` and `extensions` stay
+# under 10. The gateway's decoder uses the same limit.
+MAX_PAYMENT_REQUIRED_DEPTH = 32
+
+
+def _no_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate key")
+        obj[key] = value
+    return obj
+
+
+def _no_constant(_name):
+    raise ValueError("NaN or Infinity")
+
+
+def _finite_float(text):
+    value = float(text)  # 1e400 reads as infinity without parse_constant
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValueError("non-finite number")
+    return value
+
+
+def _json_depth(obj) -> int:
+    """Nesting depth of objects and arrays (the outer one is 1), without recursion."""
+    deepest, stack = 0, [(obj, 1)]
+    while stack:
+        node, level = stack.pop()
+        if isinstance(node, (dict, list)):
+            deepest = max(deepest, level)
+            if level > MAX_PAYMENT_REQUIRED_DEPTH:
+                break
+            stack.extend((child, level + 1) for child in (node.values() if isinstance(node, dict) else node))
+    return deepest
+
+
+def _header_json_failure(value) -> Tuple[Optional[dict], Optional[str]]:
+    """(decoded object, None) for a value that is base64 of a JSON object, else (None, why).
+
+    The checks follow the gateway's own decoder (swarm_connect
+    app/x402/codec_v2.py), for PAYMENT-REQUIRED and PAYMENT-RESPONSE alike.
+    The reason never contains the value or anything decoded from it: the
+    header is gateway input.
+    """
+    if not isinstance(value, str):
+        return None, "is not text"
+    if len(value) > MAX_PAYMENT_REQUIRED_CHARS:
+        return None, f"is {len(value)} characters, over the {MAX_PAYMENT_REQUIRED_CHARS} limit"
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return None, "is not valid base64"
+    if base64.b64encode(raw).decode("ascii") != value:
+        return None, "is not canonical base64"
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, "is not base64 of UTF-8 text"
+    try:
+        obj = json.loads(text, object_pairs_hook=_no_duplicate_keys,
+                         parse_constant=_no_constant, parse_float=_finite_float)
+    except (ValueError, RecursionError):
+        return None, "is not base64 of valid JSON"
+    if not isinstance(obj, dict):
+        return None, "is not base64 of a JSON object"
+    if _json_depth(obj) > MAX_PAYMENT_REQUIRED_DEPTH:
+        return None, f"nests deeper than {MAX_PAYMENT_REQUIRED_DEPTH} levels"
+    try:
+        json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return None, "has a string that is not valid Unicode"
+    return obj, None
+
+
+def _header_failure(value) -> Tuple[Optional[dict], Optional[str]]:
+    """(decoded object, None) for a usable PAYMENT-REQUIRED value, else (None, why)."""
+    obj, failure = _header_json_failure(value)
+    if failure is not None:
+        return None, failure
+    version = obj.get("x402Version")
+    if type(version) is not int or version != 2:
+        return None, "does not have x402Version 2"
+    accepts = obj.get("accepts")
+    if not isinstance(accepts, list) or not accepts:
+        return None, "has no payment offers"
+    resource = obj.get("resource")
+    if not isinstance(resource, dict):
+        return None, "has no resource"
+    if not isinstance(resource.get("url"), str) or not resource["url"]:
+        return None, "has no resource url"
+    for index, offer in enumerate(accepts):
+        failure = _v2_offer_failure(offer)
+        if failure is not None:
+            return None, f"offer {index} {failure}"
+    return obj, None
+
+
+# CAIP-2, as the offer fields in swarm_connect app/x402/models_v2.py (and @x402/core) check it.
+_CAIP2_RE = re.compile(r"[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,32}")
+
+
+def _v2_offer_failure(offer) -> Optional[str]:
+    """Why a v2 offer is one the gateway's own v2 model would refuse, or None.
+
+    Covers the offer fields of swarm_connect app/x402/models_v2.py
+    (PaymentRequirementsV2), not the whole v2 model:
+    a decimal integer string `amount`, non-empty `scheme`, `asset` and
+    `payTo`, a CAIP-2 `network`, and a positive integer `maxTimeoutSeconds`.
+    Never names the value.
+    """
+    if not isinstance(offer, dict):
+        return "is not an object"
+    amount = offer.get("amount")
+    if not isinstance(amount, str) or not _AMOUNT_RE.fullmatch(amount):
+        return "has no amount as a decimal integer string"
+    for field in ("scheme", "asset", "payTo"):
+        if not isinstance(offer.get(field), str) or not offer[field]:
+            return f"has no {field}"
+    network = offer.get("network")
+    if not isinstance(network, str) or not _CAIP2_RE.fullmatch(network):
+        return "has no CAIP-2 network"
+    timeout = offer.get("maxTimeoutSeconds")
+    if type(timeout) is not int or timeout <= 0:
+        return "has no positive integer maxTimeoutSeconds"
+    return None
+
+
+def _validation_failure(exc: ValidationError) -> str:
+    """The failing fields of a ValidationError, without their values."""
+    errors = exc.errors(include_input=False, include_url=False, include_context=False)
+    fields = ", ".join(f"{'.'.join(str(p) for p in e['loc']) or '(root)'} ({e['type']})"
+                       for e in errors[:5])
+    more = f" and {len(errors) - 5} more" if len(errors) > 5 else ""
+    return f"fails validation: {fields}{more}"
+
+
+def _header_value(headers, header_name: str = PAYMENT_REQUIRED_HEADER) -> Optional[object]:
+    """The value of a header (PAYMENT-REQUIRED by default) in headers, any letter case, or None."""
+    if headers is None:
+        return None
+    try:
+        items = list(headers.items())
+    except (AttributeError, TypeError):
+        return None
+    for name, value in items:
+        if isinstance(name, str) and name.lower() == header_name.lower():
+            return value
+    return None
+
+
+def decode_payment_response(value) -> Optional[X402PaymentResponse]:
+    """The x402 v2 payment receipt in a PAYMENT-RESPONSE value, or None (#249).
+
+    Decoded with the same strict rules as PAYMENT-REQUIRED (size, canonical
+    base64, UTF-8 JSON object without duplicate keys or NaN, depth). A value
+    that cannot be used, or whose `success` is not true or false (the gateway's
+    v2 receipt has a strict boolean), is None: the answer is then read as one
+    without a receipt, as a v1 answer with an unreadable X-PAYMENT-RESPONSE is.
+    """
+    obj, failure = _header_json_failure(value)
+    if failure is not None or not isinstance(obj.get("success"), bool):
+        return None
+    try:
+        return X402PaymentResponse.model_validate(obj)
+    except ValidationError:
+        return None
+
+
+def _requirements_from_header(value) -> Tuple[Optional[X402PaymentRequirements], Optional[str]]:
+    """(requirements, None) from a PAYMENT-REQUIRED value, or (None, why it is not usable)."""
+    obj, failure = _header_failure(value)
+    if failure is not None:
+        return None, failure
+    try:
+        return X402PaymentRequirements.model_validate(obj), None
+    except ValidationError as exc:
+        # Only the field locations and error types: the error's text holds the values.
+        return None, _validation_failure(exc)
+
+
+def parse_payment_required(response_body, headers=None) -> X402PaymentRequirements:
+    """
+    The payment requirements of an HTTP 402 answer (#248).
+
+    The x402 v2 PAYMENT-REQUIRED header is read first (base64 of a JSON
+    PaymentRequired), as x402 v2 clients do. Without a usable header, the JSON
+    body is read: the x402 v1 body, also wrapped in {"detail": ...}, or the
+    gateway's JSON copy of the v2 message. The result's x402Version says which
+    shape it was.
+
+    Args:
+        response_body: The JSON body of the 402 answer, or None.
+        headers: The answer's headers (any mapping; names in any case), or None.
+
+    Raises:
+        PaymentRequiredError: If neither the header nor the body can be used.
+            The message never contains the header's value.
+    """
+    header_failure = None
+    value = _header_value(headers)
+    if value is not None:
+        requirements, header_failure = _requirements_from_header(value)
+        if requirements is not None:
+            return requirements
+    body_error = None
+    if response_body is not None:
+        try:
+            # New gateway wraps payload in {"detail": {...}}
+            payload = response_body
+            if "detail" in response_body and "accepts" in response_body.get("detail", {}):
+                payload = response_body["detail"]
+            return X402PaymentRequirements.model_validate(payload)
+        except Exception as e:
+            body_error = e
+    message = f"Failed to parse 402 response: {body_error if body_error is not None else 'no JSON body'}"
+    if header_failure is not None:
+        # Raised outside the except block, chained to the body's error only:
+        # nothing attached to it carries the header's value.
+        message += f". The {PAYMENT_REQUIRED_HEADER} header {header_failure}"
+    raise PaymentRequiredError(message, payment_options=[]) from body_error
+
+
 class X402Client:
     """
     Client for handling x402 pay-per-request payments.
@@ -399,11 +686,14 @@ class X402Client:
     This client:
     - Parses HTTP 402 responses to extract payment requirements
     - Signs payment authorizations using EIP-712 typed data
-    - Constructs the X-PAYMENT header for authenticated requests
+    - Constructs the payment header: X-PAYMENT (x402 v1) or
+      PAYMENT-SIGNATURE (x402 v2), as the `protocol` setting chooses
     - Checks wallet USDC balance
     """
 
     SUPPORTED_NETWORKS = ["base-sepolia", "base"]
+    # Which x402 version pays (#249); __init__ sets it from `protocol` or X402_PROTOCOL.
+    protocol = DEFAULT_X402_PROTOCOL
 
     def __init__(
         self,
@@ -412,6 +702,7 @@ class X402Client:
         rpc_url: Optional[str] = None,
         skip_domain_validation: bool = False,
         expected_pay_to: Optional[str] = None,
+        protocol: Optional[str] = None,
     ):
         """
         Initialize the x402 payment client.
@@ -429,6 +720,9 @@ class X402Client:
             expected_pay_to: Only sign payments to this address. If None, reads
                              the X402_EXPECTED_PAY_TO env var; unset means any
                              well-formed recipient the gateway names.
+            protocol: Which x402 version pays (#249): 'auto' (v2 when the
+                      gateway offers it, else v1), 'v1' or 'v2'. If None,
+                      reads the X402_PROTOCOL env var; unset means 'auto'.
 
         Raises:
             X402ConfigurationError: If private key is missing or invalid.
@@ -436,6 +730,13 @@ class X402Client:
         """
         # Import dependencies
         Account, Web3 = _import_x402_deps()
+
+        # Which x402 version pays. Checked before the key, so a typo is named.
+        raw_protocol = protocol if protocol is not None else os.getenv("X402_PROTOCOL")
+        self.protocol = parse_protocol(raw_protocol)
+        if self.protocol is None:
+            source = "protocol" if protocol is not None else "X402_PROTOCOL"
+            raise X402ConfigurationError(f"{INVALID_PROTOCOL_MESSAGE} ({source})")
 
         # Validate network
         network = normalize_network(network)
@@ -533,12 +834,16 @@ class X402Client:
         self._domain_validated = True
         return True
 
-    def parse_402_response(self, response_body: dict) -> X402PaymentRequirements:
+    def parse_402_response(self, response_body: dict, headers=None) -> X402PaymentRequirements:
         """
-        Parse an HTTP 402 response body to extract payment requirements.
+        Parse an HTTP 402 response to extract payment requirements.
+
+        Reads the x402 v2 PAYMENT-REQUIRED header first when headers are given,
+        then the body (see parse_payment_required).
 
         Args:
             response_body: The JSON body from a 402 response.
+            headers: The response headers, for the PAYMENT-REQUIRED header.
 
         Returns:
             X402PaymentRequirements with accepted payment options.
@@ -546,17 +851,53 @@ class X402Client:
         Raises:
             PaymentRequiredError: If response format is invalid.
         """
+        return parse_payment_required(response_body, headers)
+
+    def payable_requirements(
+        self, requirements: X402PaymentRequirements, response_body
+    ) -> X402PaymentRequirements:
+        """
+        The requirements this client pays, by its `protocol` setting (#249).
+
+        `requirements` is what parse_402_response() read: the v2
+        PAYMENT-REQUIRED header when it is usable, otherwise the body.
+
+        - 'auto': x402 v2 when the 402 offers it, otherwise x402 v1.
+        - 'v1': the v1 offer. For a 402 with both the v2 header and the v1
+          body, the body's offer. A 402 that offers only v2 is refused.
+        - 'v2': the v2 offer. A 402 that offers only v1 is refused.
+
+        A refusal happens before anything is prompted for or signed.
+
+        Raises:
+            X402VersionUnsupportedError: If the 402 does not offer the version
+                the setting requires.
+        """
+        if self.protocol == "v2":
+            if requirements.x402Version == 2:
+                return requirements
+            raise X402VersionUnsupportedError(
+                "The gateway accepts only x402 v1 payments for this request, and the x402 "
+                "protocol is set to v2 (X402_PROTOCOL or --x402-protocol). Set it to auto or v1 "
+                "to pay with x402 v1. Nothing was signed.",
+                offered_version=1, protocol="v2",
+                payment_options=[option.model_dump() for option in requirements.accepts],
+            )
+        if self.protocol == "auto" or requirements.x402Version == 1:
+            return requirements
         try:
-            # New gateway wraps payload in {"detail": {...}}
-            payload = response_body
-            if "detail" in response_body and "accepts" in response_body.get("detail", {}):
-                payload = response_body["detail"]
-            return X402PaymentRequirements.model_validate(payload)
-        except Exception as e:
-            raise PaymentRequiredError(
-                f"Failed to parse 402 response: {e}",
-                payment_options=[],
-            ) from e
+            v1 = parse_payment_required(response_body)
+        except PaymentRequiredError:
+            v1 = None
+        if v1 is not None and v1.x402Version == 1 and v1.accepts:
+            return v1
+        raise X402VersionUnsupportedError(
+            "The gateway accepts only x402 v2 payments for this request, and the x402 "
+            "protocol is set to v1 (X402_PROTOCOL or --x402-protocol). Set it to auto or v2 "
+            "to pay with x402 v2. Nothing was signed.",
+            offered_version=2, protocol="v1",
+            payment_options=[option.model_dump() for option in requirements.accepts],
+        )
 
     def select_payment_option(
         self, requirements: X402PaymentRequirements, gateway_url: Optional[str] = None
@@ -635,6 +976,13 @@ class X402Client:
         if self.expected_pay_to and option.payTo.lower() != self.expected_pay_to.lower():
             return (f"payTo {option.payTo} is not the expected recipient "
                     f"{self.expected_pay_to} (X402_EXPECTED_PAY_TO)")
+        if option.x402_version == 2:
+            # The v2 payment repeats the offer in `accepted`, and its EIP-712
+            # domain names the asset: the gateway requires both fields.
+            if not option.asset:
+                return "the x402 v2 offer names no asset"
+            if not isinstance(option.maxTimeoutSeconds, int) or option.maxTimeoutSeconds <= 0:
+                return "the x402 v2 offer has no positive maxTimeoutSeconds"
         return None
 
     def get_usdc_balance(self) -> Tuple[int, float]:
@@ -728,6 +1076,38 @@ class X402Client:
         """Generate a random 32-byte nonce for payment authorization."""
         return secrets.token_bytes(32)
 
+    def _eip712_domain(self, payment_option: X402PaymentOption) -> dict:
+        """
+        The EIP-712 domain a payment for `payment_option` is signed with.
+
+        x402 v1: the pinned USDC domain for the network (USDC_PERMIT_DOMAIN).
+        x402 v2: name and version from the offer's `extra`, as v2 clients and
+        facilitators build it, chainId from the network and verifyingContract
+        the offer's asset. A missing name or version is the pinned one. The
+        checks before signing (refusal_reason, _check_advertised_domain and
+        validate_domain) make both the pinned, on-chain-checked domain.
+        """
+        domain = USDC_PERMIT_DOMAIN.get(self.network)
+        if not domain:
+            raise X402NetworkError(f"No EIP-712 domain for network: {self.network}")
+        if payment_option.x402_version != 2:
+            return domain
+        extra = payment_option.extra or {}
+        built = {
+            "name": str(extra["name"]) if extra.get("name") is not None else domain["name"],
+            "version": str(extra["version"]) if extra.get("version") is not None else domain["version"],
+            "chainId": CHAIN_IDS[self.network],
+            "verifyingContract": payment_option.asset,
+        }
+        pinned = (domain["name"], domain["version"], domain["chainId"], domain["verifyingContract"].lower())
+        if (built["name"], built["version"], built["chainId"], built["verifyingContract"].lower()) != pinned:
+            # Not reached after the checks in sign_payment; kept so this
+            # function never returns an unchecked domain.
+            raise X402ConfigurationError(
+                f"The x402 v2 offer's EIP-712 domain is not the USDC domain on {self.network}; "
+                "nothing was signed.")
+        return built
+
     def sign_payment(
         self,
         payment_option: X402PaymentOption,
@@ -736,12 +1116,17 @@ class X402Client:
         """
         Sign a payment authorization using EIP-712.
 
+        The offer's x402 version (payment_option.x402_version) decides the
+        envelope: x402 v1 for the X-PAYMENT header, x402 v2 (with `accepted`
+        and `resource`) for the PAYMENT-SIGNATURE header. payment_header_name()
+        names the header. The EIP-3009 authorization is the same in both.
+
         Args:
             payment_option: The selected payment option.
             timeout_seconds: Payment validity window in seconds.
 
         Returns:
-            Base64-encoded X-PAYMENT header value.
+            Base64-encoded value for the X-PAYMENT or PAYMENT-SIGNATURE header.
 
         Raises:
             PaymentRejectedError: If signing fails.
@@ -763,15 +1148,17 @@ class X402Client:
         try:
             # Generate authorization data
             valid_after = int(time.time()) - 60  # 60 seconds before now
-            valid_before = int(time.time()) + timeout_seconds
+            # Never longer than the offer allows (maxTimeoutSeconds), when it says
+            timeout = timeout_seconds
+            if isinstance(payment_option.maxTimeoutSeconds, int) and payment_option.maxTimeoutSeconds > 0:
+                timeout = min(timeout_seconds, payment_option.maxTimeoutSeconds)
+            valid_before = int(time.time()) + timeout
             nonce_bytes = self._generate_nonce()
             nonce_hex = "0x" + nonce_bytes.hex()
             amount = payment_option.maxAmountRequired
 
             # Build EIP-712 typed data for USDC TransferWithAuthorization
-            domain = USDC_PERMIT_DOMAIN.get(self.network)
-            if not domain:
-                raise X402NetworkError(f"No EIP-712 domain for network: {self.network}")
+            domain = self._eip712_domain(payment_option)
 
             # Use sign_typed_data which handles EIP-712 properly
             message_types = {
@@ -802,6 +1189,22 @@ class X402Client:
             )
             signature = "0x" + signed.signature.hex()
 
+            # String values for the timestamps, as in both x402 versions
+            exact_payload = {
+                "signature": signature,
+                "authorization": {
+                    "from": self.address,
+                    "to": payment_option.payTo,
+                    "value": amount,
+                    "validAfter": str(valid_after),
+                    "validBefore": str(valid_before),
+                    "nonce": nonce_hex,  # Hex string in payload
+                },
+            }
+
+            if payment_option.x402_version == 2:
+                return self._encode_v2_payment(payment_option, exact_payload)
+
             # Build the payment payload with string values for timestamps
             # The option's own network name (v1 or CAIP-2): the gateway
             # matches the payload against the requirements it sent.
@@ -809,37 +1212,54 @@ class X402Client:
                 x402Version=1,
                 scheme=payment_option.scheme,
                 network=payment_option.network,
-                payload={
-                    "signature": signature,
-                    "authorization": {
-                        "from": self.address,
-                        "to": payment_option.payTo,
-                        "value": amount,
-                        "validAfter": str(valid_after),
-                        "validBefore": str(valid_before),
-                        "nonce": nonce_hex,  # Hex string in payload
-                    },
-                },
+                payload=exact_payload,
             )
 
             # Encode as base64 for X-PAYMENT header
             payload_json = payload.model_dump_json()
             return base64.b64encode(payload_json.encode()).decode()
 
+        except PaymentRejectedError:
+            raise
         except Exception as e:
             raise PaymentRejectedError(
                 f"Failed to sign payment: {e}",
                 reason=str(e),
             ) from e
 
+    @staticmethod
+    def _encode_v2_payment(payment_option: X402PaymentOption, exact_payload: dict) -> str:
+        """The PAYMENT-SIGNATURE value: base64 of the compact JSON v2 payload (#249).
+
+        As @x402/core writes it (safeBase64Encode(JSON.stringify(...))). A
+        value over the gateway's 8192-character limit is refused here: the
+        gateway would answer 400, and the authorization is never sent.
+        """
+        payload = X402PaymentPayloadV2(
+            payload=exact_payload,
+            accepted=v2_accepted(payment_option),
+            resource=payment_option.v2_resource,
+        )
+        text = json.dumps(payload.model_dump(exclude_none=True), separators=(",", ":"),
+                          ensure_ascii=False, allow_nan=False)
+        value = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        if len(value) > MAX_PAYMENT_REQUIRED_CHARS:
+            raise PaymentRejectedError(
+                f"The x402 v2 payment would be a {PAYMENT_SIGNATURE_HEADER} header of {len(value)} "
+                f"characters, over the gateway's {MAX_PAYMENT_REQUIRED_CHARS} limit. It was not sent.",
+                reason="payment header too large",
+            )
+        return value
+
     def create_payment_header(
         self,
         response_body: dict,
         timeout_seconds: int = 300,
         check_balance: bool = True,
+        headers=None,
     ) -> str:
         """
-        Create X-PAYMENT header from a 402 response.
+        Create the payment header value (X-PAYMENT or PAYMENT-SIGNATURE) from a 402 response.
 
         This is the main entry point for handling 402 responses.
         It parses requirements, selects an option, optionally checks
@@ -849,18 +1269,22 @@ class X402Client:
             response_body: The JSON body from a 402 response.
             timeout_seconds: Payment validity window.
             check_balance: Whether to verify USDC balance first.
+            headers: The 402 response headers, for the PAYMENT-REQUIRED header.
 
         Returns:
-            Base64-encoded value for X-PAYMENT header.
+            Base64-encoded value for the header that payment_header_name()
+            names for the selected option.
 
         Raises:
-            PaymentRequiredError: If 402 response is invalid.
+            PaymentRequiredError: If 402 response is invalid, or does not
+                offer the x402 version the `protocol` setting requires.
             X402NetworkError: If no compatible network option.
             InsufficientBalanceError: If balance check fails.
             PaymentRejectedError: If signing fails.
         """
-        # Parse the 402 response
-        requirements = self.parse_402_response(response_body)
+        # Parse the 402 response; the protocol setting picks the version (#249)
+        requirements = self.payable_requirements(
+            self.parse_402_response(response_body, headers=headers), response_body)
 
         # Select a compatible payment option
         option = self.select_payment_option(requirements)

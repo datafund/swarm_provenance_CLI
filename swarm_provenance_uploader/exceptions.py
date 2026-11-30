@@ -99,6 +99,25 @@ class PaymentRequiredError(X402Error):
         return not self.free_tier_used and self.code not in self.FREE_TIER_DOES_NOT_HELP
 
 
+class X402VersionUnsupportedError(PaymentRequiredError):
+    """The 402 does not offer the x402 version the protocol setting requires (#248, #249).
+
+    `offered_version` is the one version the 402 offers (1 or 2), and
+    `protocol` the setting that refused it ("v1" or "v2"). Nothing was
+    signed. Auto-pay or a higher --max-pay cannot help; the other protocol
+    setting (auto, or the offered version) or the free tier can.
+    `summary` is the message without that advice, or None.
+    """
+
+    summary = None
+
+    def __init__(self, message: str, payment_options: list = None,
+                 offered_version: int = None, protocol: str = None, **kwargs):
+        super().__init__(message, payment_options=payment_options, **kwargs)
+        self.offered_version = offered_version
+        self.protocol = protocol
+
+
 class InsufficientBalanceError(X402Error):
     """Wallet USDC balance too low for required payment."""
 

@@ -123,10 +123,10 @@ def main():
     # --- Step 3: Upload encrypted data ---
     print("\n--- Step 3: Upload encrypted data with --enc XOR-DEMO ---")
     print("Uploading (trying pool first)...")
-    result = run_cli("upload", "--file", encrypted_path, "--enc", "XOR-DEMO", "--usePool")
+    result = run_cli("--free", "upload", "--file", encrypted_path, "--enc", "XOR-DEMO", "--usePool")
     if result.returncode != 0:
         print("Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", encrypted_path, "--enc", "XOR-DEMO")
+        result = run_cli("--free", "upload", "--file", encrypted_path, "--enc", "XOR-DEMO")
         if result.returncode != 0:
             print(f"Upload failed: {result.stderr or result.stdout}")
             os.remove(encrypted_path)

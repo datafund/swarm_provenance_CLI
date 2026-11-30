@@ -44,9 +44,9 @@ echo
 echo "--- Step 3: Upload sample file with -v to capture stamp ID ---"
 echo "Uploading: sample_data.txt"
 
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" -v --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" -v --usePool 2>&1) || {
     echo "  Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" -v 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" -v 2>&1)
 }
 
 SWARM_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')

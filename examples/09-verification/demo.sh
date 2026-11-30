@@ -43,9 +43,9 @@ ORIGINAL_HASH=$(shasum -a 256 "$ORIGINAL_FILE" | cut -d' ' -f1)
 echo "Uploading: sample_document.txt"
 echo "  SHA256: $ORIGINAL_HASH"
 
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$ORIGINAL_FILE" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$ORIGINAL_FILE" --usePool 2>&1) || {
     echo "  Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$ORIGINAL_FILE" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$ORIGINAL_FILE" 2>&1)
 }
 
 SWARM_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')

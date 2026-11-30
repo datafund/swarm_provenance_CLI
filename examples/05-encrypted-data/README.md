@@ -59,7 +59,7 @@ encrypted = xor_encrypt(original_data, key)
 ### 2. Upload encrypted payload with encryption tag
 
 ```bash
-swarm-prov-upload upload --file sensitive_data.enc --enc "AES-256-CBC-PBKDF2" --usePool
+swarm-prov-upload --free upload --file sensitive_data.enc --enc "AES-256-CBC-PBKDF2" --usePool
 ```
 
 The `--enc` flag adds an `encryption` field to the metadata envelope, recording that this data is encrypted with AES-256-CBC and a PBKDF2-derived key (the openssl command above). Use the label of the cipher you actually used. `run_demo.py` tags its uploads `"XOR-DEMO"`: its repeating-key XOR is a toy for the demo, not encryption to rely on.

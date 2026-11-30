@@ -47,9 +47,9 @@ python run_demo.py
 Each record is uploaded with the `AUDIT-LOG-V1` provenance standard:
 
 ```bash
-swarm-prov-upload upload --file audit_record_001.json --std "AUDIT-LOG-V1" --usePool
-swarm-prov-upload upload --file audit_record_002.json --std "AUDIT-LOG-V1" --usePool
-swarm-prov-upload upload --file audit_record_003.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_001.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_002.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_003.json --std "AUDIT-LOG-V1" --usePool
 ```
 
 The `--std` flag tags the metadata envelope with the provenance standard, identifying these as audit log entries.

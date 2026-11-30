@@ -38,10 +38,10 @@ python run_demo.py
 
 ```bash
 # Uses stamp pool if available, otherwise purchases a new stamp
-swarm-prov-upload upload --file sample.txt --usePool
+swarm-prov-upload --free upload --file sample.txt --usePool
 
 # Or without pool (regular stamp purchase, slower ~1-2min):
-swarm-prov-upload upload --file sample.txt
+swarm-prov-upload --free upload --file sample.txt
 ```
 
 Output:
@@ -82,7 +82,7 @@ If the hashes match, the data is intact — no tampering occurred between upload
 Tag uploads with a provenance standard identifier:
 
 ```bash
-swarm-prov-upload upload --file sample.txt --std "PROV-STD-V1" --usePool
+swarm-prov-upload --free upload --file sample.txt --std "PROV-STD-V1" --usePool
 ```
 
 This adds `"provenance_standard": "PROV-STD-V1"` to the metadata envelope, useful for categorizing data by compliance framework or data standard.

@@ -40,7 +40,7 @@ python run_demo.py
 The metadata JSON describes the experiment (PI, methodology, sensors) and is uploaded with PROV-O standard and 30-day retention:
 
 ```bash
-swarm-prov-upload upload \
+swarm-prov-upload --free upload \
     --file dataset_metadata.json \
     --std "PROV-O" \
     --duration 720 \
@@ -54,7 +54,7 @@ The `--duration 720` flag requests a postage stamp valid for 720 hours (30 days)
 The CSV file with sensor readings is uploaded separately:
 
 ```bash
-swarm-prov-upload upload \
+swarm-prov-upload --free upload \
     --file experiment_results.csv \
     --std "PROV-O" \
     --usePool

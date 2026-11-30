@@ -8,6 +8,18 @@ This guide walks you through setting up x402 payments for the Swarm Provenance C
 
 x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to enable pay-per-request APIs. When the gateway requires payment for an operation, it returns a 402 response with payment options. The CLI signs a USDC payment using your wallet and retries the request.
 
+A 402 can describe its payment options in two shapes: the x402 v1 JSON body, and the x402 v2 `PAYMENT-REQUIRED` header. The CLI reads the header first and the body when there is no usable header, and shows the same price for both. It pays with either version. `X402_PROTOCOL` (or the global option `--x402-protocol`) chooses:
+
+| Setting | A 402 with both shapes | Only x402 v2 | Only x402 v1 |
+|---|---|---|---|
+| `auto` (default) | pays x402 v2 | pays x402 v2 | pays x402 v1 |
+| `v1` | pays x402 v1 | refused | pays x402 v1 |
+| `v2` | pays x402 v2 | pays x402 v2 | refused |
+
+A refused 402 stops the command before the payment prompt, and nothing is signed. The CLI then names the setting that pays it, for example `--x402-protocol v1 or auto` for a gateway that takes only x402 v1, and `--free` for the free tier; with `--json` the error code is `x402_version_unsupported`. With x402 off, the "Payment required" message shows the price of the offer that would be paid with the current setting, and suggests `--x402` or `--free`. When the setting is `v1` or `v2` and the 402 offers only the other version, it shows the price of the offer the 402 has, and suggests `--x402` with the `--x402-protocol` value that pays it, for example `--x402 --x402-protocol v2 (or auto)`. An x402 v1 payment is sent in the `X-PAYMENT` header, an x402 v2 payment in `PAYMENT-SIGNATURE`. Both carry the same kind of signed USDC transfer authorization, with the same checks before signing. `x402 status` shows the setting and the versions the gateway accepts.
+
+If you repeat a failed command with `--idempotency-key` and the first run paid with the other version, the gateway does not return the stored result. The CLI shows the gateway's message and, when the gateway still accepts the first run's version, which `--x402-protocol` value to use with the same key.
+
 **Key features:**
 - Pay-per-request model (no subscriptions)
 - USDC stablecoin: real USDC on Base mainnet on the default gateway, test USDC on Base Sepolia on the staging gateway
@@ -38,7 +50,8 @@ x402 is a payment protocol that uses HTTP 402 "Payment Required" responses to en
       │  3. Sign EIP-712 message       │                              │
       │  (offline, no gas needed)      │                              │
       │                                │                              │
-      │  4. Retry with X-PAYMENT       │                              │
+      │  4. Retry with X-PAYMENT (v1)  │                              │
+      │     or PAYMENT-SIGNATURE (v2)  │                              │
       │──────────────────────────────>│                              │
       │     { signature: "0x...",      │                              │
       │       from: "0x...",           │                              │
@@ -165,6 +178,10 @@ X402_ENABLED=true
 
 # Optional: the staging gateway, for testing with test USDC
 # PROVENANCE_GATEWAY_URL=https://provenance-gateway.dev.datafund.io
+
+# Optional: x402 version to pay with: auto (default; v2 when the gateway
+# offers it, else v1), v1 or v2
+X402_PROTOCOL=auto
 
 # Optional: Auto-pay without prompts
 X402_AUTO_PAY=false

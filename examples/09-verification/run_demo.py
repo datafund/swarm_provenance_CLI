@@ -94,10 +94,10 @@ def main():
     print(f"Uploading: {args.file}")
     print(f"  SHA256: {original_hash}")
 
-    result = run_cli("upload", "--file", original_path, "--usePool")
+    result = run_cli("--free", "upload", "--file", original_path, "--usePool")
     if result.returncode != 0:
         print("  Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", original_path)
+        result = run_cli("--free", "upload", "--file", original_path)
         if result.returncode != 0:
             print(f"  Upload failed: {result.stderr or result.stdout}")
             sys.exit(1)

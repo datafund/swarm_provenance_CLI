@@ -47,8 +47,8 @@ python run_demo.py
 ### 1. Upload build artifacts
 
 ```bash
-swarm-prov-upload upload --file sample_artifacts/build_info.json --std "CI-ARTIFACT-V1" --usePool
-swarm-prov-upload upload --file sample_artifacts/release_notes.txt --std "CI-ARTIFACT-V1" --usePool
+swarm-prov-upload --free upload --file sample_artifacts/build_info.json --std "CI-ARTIFACT-V1" --usePool
+swarm-prov-upload --free upload --file sample_artifacts/release_notes.txt --std "CI-ARTIFACT-V1" --usePool
 ```
 
 ### 2. Save archive receipt
@@ -73,7 +73,7 @@ See `github-action.yml` for a sample workflow that archives artifacts after a su
 
 See `gitlab-ci.yml` for a sample pipeline configuration. Copy the relevant sections to your `.gitlab-ci.yml`.
 
-Both templates use `swarm-prov-upload` with `--std "CI-ARTIFACT-V1"` and `--usePool` for fast uploads.
+Both templates use `swarm-prov-upload` with `--free` (the gateway's free tier), `--std "CI-ARTIFACT-V1"` and `--usePool` for fast uploads.
 
 ## Archive artifacts helper
 
