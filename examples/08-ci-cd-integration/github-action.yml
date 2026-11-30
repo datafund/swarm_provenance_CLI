@@ -57,7 +57,7 @@ jobs:
 
       - name: Upload build artifacts to Swarm
         run: |
-          # --free is the rate-limited free tier (about 3 requests per minute per IP, and a daily per-client stamp budget); use --x402 for production.
+          # --free uploads are rate limited (about 3 requests per minute per IP), and --usePool stamps come from the gateway pool's daily allowance; use --x402 for production.
           swarm-prov-upload --free upload \
             --file dist/build_info.json \
             --std "CI-ARTIFACT-V1" \
