@@ -206,6 +206,7 @@ class StampHealthIssue(BaseModel):
     """A health issue (error or warning) for a stamp."""
     code: str = Field(description="Issue code (e.g., 'EXPIRED', 'LOW_TTL')")
     message: str = Field(description="Human-readable message")
+    suggestion: Optional[str] = Field(default=None, description="The gateway's suggestion to fix the issue")
     details: Optional[Dict] = Field(default=None, description="Additional details")
 
 
@@ -249,12 +250,17 @@ class NotarySignature(BaseModel):
 class SignedDocumentResponse(BaseModel):
     """Response when uploading with sign=notary parameter.
 
-    Contains both the Swarm reference and the full signed document.
+    Contains the Swarm reference. The gateway does not return the signed
+    document: download the reference to read the stored record and its signature.
+
+    signed_document is kept for library compatibility and is always None:
+    GatewayClient.upload_data_with_signing() does not read it from the
+    gateway's answer.
     """
     reference: str = Field(description="Swarm reference hash")
     signed_document: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="The full signed document including data and signatures array"
+        description="Always None; kept for compatibility (the upload answer is not read for it)"
     )
     message: Optional[str] = Field(default=None, description="Status message")
 

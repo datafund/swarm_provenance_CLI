@@ -48,9 +48,9 @@ for artifact in "${ARTIFACTS[@]}"; do
     echo "Uploading: $artifact"
     echo "  SHA256: $HASH"
 
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" --std "CI-ARTIFACT-V1" --usePool 2>&1) || {
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" --std "CI-ARTIFACT-V1" --usePool 2>&1) || {
         echo "  Pool not available, falling back to regular stamp purchase..."
-        UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$FILE" --std "CI-ARTIFACT-V1" 2>&1)
+        UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$FILE" --std "CI-ARTIFACT-V1" 2>&1)
     }
 
     SWARM_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')

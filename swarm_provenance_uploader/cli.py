@@ -20,7 +20,7 @@ from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_vali
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
-from .chain.redact import redact_url, redact_urls
+from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
 
 # --json (#211, #241): the stream that gets the command's JSON document (None
 # when JSON output is off), and whether the document has been written.
@@ -1197,7 +1197,6 @@ def upload(
     if verbose:
         typer.echo(f"    (Using stamp_id: {stamp_id.lower()} in header)")
 
-    signed_document = None
     try:
         if use_gateway:
             gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1207,7 +1206,6 @@ def upload(
                     final_payload_bytes, stamp_id, sign="notary", verbose=verbose
                 )
                 swarm_ref_hash = result.reference
-                signed_document = result.signed_document
             else:
                 swarm_ref_hash = gw_client.upload_data(final_payload_bytes, stamp_id, verbose=verbose)
         else:
@@ -1241,31 +1239,97 @@ def upload(
     _echo_x402_spent()
 
     # Display signature info if signing was used
-    if use_signing and signed_document:
-        signatures = signed_document.get("signatures", [])
-        notary_sig = None
-        for sig in signatures:
-            if sig.get("type") == "notary":
-                notary_sig = sig
-                break
+    if use_signing:
+        _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose,
+                                 uploaded=json.loads(final_payload_bytes))
 
-        if notary_sig:
-            typer.echo("\nSignature added:")
-            signer = notary_sig.get("signer", "")
-            signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
-            typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
-            typer.echo(f"  Signer:    {signer_short}")
-            typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
-            if verbose:
-                typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
-                hashed_fields = notary_sig.get("hashed_fields")
-                if hashed_fields:
-                    typer.echo(f"  Hashed fields: {hashed_fields}")
-                msg_format = notary_sig.get("signed_message_format")
-                if msg_format:
-                    typer.echo(f"  Message format: {msg_format}")
-    elif use_signing:
-        typer.secho("\nNote: Signature requested but signed document not returned by gateway.", fg=typer.colors.YELLOW)
+
+def _gateway_option(gateway_url: Optional[str]) -> str:
+    """`--gateway-url <url> ` for a command the user is told to run, or "" for the default gateway.
+
+    Only the scheme, host and port are kept (redact_url): credentials, path
+    and query of the URL are never printed.
+    """
+    if not gateway_url or gateway_url.strip().rstrip("/") == config.GATEWAY_DEFAULT_URL:
+        return ""
+    base = _gateway_base(gateway_url)
+    if base == config.GATEWAY_DEFAULT_URL:
+        return ""
+    return f"--gateway-url {base} "
+
+
+def _gateway_base(gateway_url: str) -> str:
+    """The gateway URL with only its scheme, host and port (redact_url), or "<url>"."""
+    base = redact_url(gateway_url)
+    if base.endswith("/" + REDACTED):
+        base = base[: -len(REDACTED) - 1]
+    base = base.rstrip("/")
+    return "<url>" if base == REDACTED else base
+
+
+def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False,
+                             uploaded: Optional[dict] = None):
+    """
+    After a signed upload, check the notary signature of the stored record and report it.
+
+    The gateway's upload answer carries no signed document, so the record is
+    read back by its reference (a plain GET: no payment, no free-tier request)
+    and checked with the same signature check as `download`, always against
+    the notary address from the gateway's /notary/info (NOTARY_ADDRESS is
+    not used). Prints the signer and time when the signature verifies and the
+    record holds the uploaded `data` and `content_hash` (``uploaded``, the
+    document that was sent), and a warning otherwise. The upload has
+    succeeded either way: this never exits.
+    """
+    from .core.notary_utils import extract_notary_signature, verify_notary_signature
+    from .core.gateway_client import _sanitize_gateway_text
+
+    def _error_text(e: Exception) -> str:
+        # Text from the network: no credentials in URLs, no control or bidi characters
+        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
+
+    def unconfirmed(reason: str):
+        typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
+                    fg=typer.colors.YELLOW, err=True)
+        typer.echo(f"The upload itself succeeded. To check the stored record: "
+                   f"swarm-prov-upload {_gateway_option(gateway_url)}download {reference} --require-signature",
+                   err=True)
+
+    try:
+        document = json.loads(gw_client.download_data(reference, verbose=verbose))
+    except Exception as e:
+        return unconfirmed(f"the stored record could not be read back ({_error_text(e)}).")
+    if uploaded is not None and (not isinstance(document, dict) or any(
+            document.get(field) != uploaded.get(field) for field in ("data", "content_hash"))):
+        return unconfirmed("the stored record does not hold the data that was uploaded.")
+    notary_sig = extract_notary_signature(document)
+    if notary_sig is None:
+        return unconfirmed("the stored record has no notary signature.")
+    try:
+        expected_address = gw_client.get_notary_info(verbose=verbose).address
+    except Exception as e:
+        return unconfirmed(f"the gateway's notary address could not be fetched ({_error_text(e)}).")
+    if not expected_address:
+        return unconfirmed("the gateway reports no notary address.")
+    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    if not is_valid:
+        # error_msg can quote the signer, a value from the stored record
+        return unconfirmed("the signature of the stored record was not verified "
+                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
+
+    typer.echo("\nSignature added (verified on the stored record):")
+    typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
+    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {_gateway_base(gateway_url)})")
+    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
+    if verbose:
+        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
+        hashed_fields = notary_sig.get("hashed_fields")
+        if hashed_fields:
+            typer.echo(f"  Hashed fields: {hashed_fields}")
+        msg_format = notary_sig.get("signed_message_format")
+        if msg_format:
+            typer.echo(f"  Message format: {msg_format}")
+
 
 _ETH_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 
@@ -2243,6 +2307,8 @@ def stamps_check(
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.RED)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")
@@ -2252,6 +2318,8 @@ def stamps_check(
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
                 typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.YELLOW)
+                if issue.suggestion:
+                    typer.echo(f"      Suggestion: {issue.suggestion}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {key}: {value}")

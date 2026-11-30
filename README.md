@@ -31,25 +31,25 @@ swarm-prov-upload --version
 swarm-prov-upload health
 
 # Upload data (purchases stamp with 25 hour validity)
-swarm-prov-upload upload --file /path/to/data.txt
+swarm-prov-upload --free upload --file /path/to/data.txt
 
 # Upload using pooled stamp (faster, ~5s vs >1min)
-swarm-prov-upload upload --file /path/to/data.txt --usePool
+swarm-prov-upload --free upload --file /path/to/data.txt --usePool
 
 # Upload with custom duration (hours)
-swarm-prov-upload upload --file /path/to/data.txt --duration 48
+swarm-prov-upload --free upload --file /path/to/data.txt --duration 48
 
 # Upload with size preset (small, medium, large)
-swarm-prov-upload upload --file /path/to/data.txt --size medium
+swarm-prov-upload --free upload --file /path/to/data.txt --size medium
 
 # Upload with existing stamp (skip purchase)
-swarm-prov-upload upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
+swarm-prov-upload --free upload --file /path/to/data.txt --stamp-id <existing_stamp_id>
 
 # Download (checks content hash and notary signature)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
 
 # Upload with notary signing (gateway only)
-swarm-prov-upload upload --file /path/to/data.txt --sign notary
+swarm-prov-upload --free upload --file /path/to/data.txt --sign notary
 
 # Download (a notary signature that does not verify fails the download)
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads
@@ -726,9 +726,9 @@ When you upload with `--sign notary`, the gateway's notary service:
 1. Receives your data payload
 2. Signs a hash of the data + timestamp using EIP-191 (Ethereum signed messages)
 3. Adds the signature to a `signatures` array in the document
-4. Returns the signed document stored on Swarm
+4. Stores the signed document on Swarm and returns its reference
 
-The signature can be verified locally using standard Ethereum signature recovery.
+The signature can be verified locally using standard Ethereum signature recovery. After a signed upload, the CLI reads the stored record back (a plain download: no payment and no free-tier request), checks the signature against the gateway's notary address, and prints the signer and time. If it cannot confirm the signature, it prints a warning and the upload still succeeds.
 
 #### Usage
 

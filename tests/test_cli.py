@@ -1258,6 +1258,49 @@ class TestStampsPoolCommands:
         assert "Can upload: No" in result.stdout
         assert "EXPIRED" in result.stdout
 
+    def test_stamps_check_shows_the_gateways_suggestions(self, requests_mock):
+        """Each issue of the gateway's answer has a `suggestion`: it is shown under the issue."""
+        gw = "https://provenance-gateway.datafund.io"
+        expired = "Purchase a new stamp with POST /api/v1/stamps/ or extend an existing one."
+        nearly_full = "Consider purchasing a new stamp soon to avoid upload failures."
+        requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}/check", json={
+            "stamp_id": DUMMY_STAMP,
+            "can_upload": False,
+            "errors": [{
+                "code": "EXPIRED",
+                "message": "Stamp has expired (TTL is 0 or negative). It can no longer be used for uploads.",
+                "suggestion": expired,
+            }],
+            "warnings": [{"code": "NEARLY_FULL", "message": "Stamp is 82% utilized.", "suggestion": nearly_full}],
+            "status": {"exists": True, "local": True, "usable": True, "utilizationPercent": 82.5,
+                       "utilizationStatus": "warning", "batchTTL": 0, "expectedExpiration": "2026-01-12-17-30",
+                       "secondsSincePurchase": None, "estimatedReadyAt": None, "propagationStatus": "ready"},
+        })
+
+        result = runner.invoke(app, ["stamps", "check", DUMMY_STAMP])
+
+        assert result.exit_code == 1
+        assert "[EXPIRED] Stamp has expired" in result.output
+        assert f"Suggestion: {expired}" in result.output
+        assert "[NEARLY_FULL] Stamp is 82% utilized." in result.output
+        assert f"Suggestion: {nearly_full}" in result.output
+
+    def test_stamps_check_without_a_suggestion_prints_none(self, mocker):
+        from swarm_provenance_uploader.models import StampHealthCheckResponse, StampHealthIssue
+
+        mock_client = mocker.MagicMock()
+        mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
+            stamp_id="a" * 64, can_upload=True, errors=[],
+            warnings=[StampHealthIssue(code="LOW_TTL", message="TTL is below 24 hours")],
+        )
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+
+        result = runner.invoke(app, ["stamps", "check", "a" * 64])
+
+        assert result.exit_code == 0, result.output
+        assert "LOW_TTL" in result.output
+        assert "Suggestion" not in result.output
+
     def test_stamps_check_requires_gateway(self):
         """Tests stamps check fails with local backend."""
         result = runner.invoke(app, ["--backend", "local", "stamps", "check", "a" * 64])
@@ -1807,28 +1850,35 @@ class TestUploadWithSign:
             address="0x1234567890abcdef1234567890abcdef12345678",
             message=None,
         )
+        # The gateway's upload answer carries the reference and no signed
+        # document; the signed record is what the reference then serves.
         mock_client.upload_data_with_signing.return_value = SignedDocumentResponse(
             reference=DUMMY_SWARM_REF,
-            signed_document={
-                "data": "base64data",
-                "signatures": [
-                    {
-                        "type": "notary",
-                        "signer": "0x1234567890abcdef1234567890abcdef12345678",
-                        "timestamp": "2026-01-21T16:30:00+00:00",
-                        "data_hash": "abc123",
-                        "signature": "0x" + "ab" * 65,
-                        "hashed_fields": ["data"],
-                        "signed_message_format": "{data_hash}|{timestamp}",
-                    }
-                ],
-            },
-            message="Document signed successfully",
+            message="Data uploaded successfully",
         )
+        mock_client.download_data.return_value = json.dumps({
+            "data": "dGVzdCBwcm92ZW5hbmNlIGRhdGE=",
+            "content_hash": "46cfa4e312ca76722213cdd0f21f8bd827e7f105282a359da5f5c067a0c53502",
+            "signatures": [
+                {
+                    "type": "notary",
+                    "signer": "0x1234567890abcdef1234567890abcdef12345678",
+                    "timestamp": "2026-01-21T16:30:00+00:00",
+                    "data_hash": "abc123",
+                    "signature": "0x" + "ab" * 65,
+                    "hashed_fields": ["data"],
+                    "signed_message_format": "{data_hash}|{timestamp}",
+                }
+            ],
+        }).encode()
 
         mocker.patch(
             "swarm_provenance_uploader.cli.GatewayClient",
             return_value=mock_client
+        )
+        mocker.patch(
+            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            return_value=(True, None)
         )
 
         result = runner.invoke(
@@ -1839,6 +1889,9 @@ class TestUploadWithSign:
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
         assert DUMMY_SWARM_REF in result.stdout
         assert "signed" in result.stdout.lower() or "Signature" in result.stdout
+        assert "Signature added" in result.stdout
+        assert "0x1234567890abcdef1234567890abcdef12345678" in result.stdout
+        mock_client.download_data.assert_called_once_with(DUMMY_SWARM_REF, verbose=False)
         mock_client.upload_data_with_signing.assert_called_once()
         # Should NOT call regular upload_data
         mock_client.upload_data.assert_not_called()
@@ -1893,6 +1946,238 @@ class TestUploadWithSign:
 
         assert result.exit_code == 1
         assert "not enabled" in result.stdout.lower()
+
+
+class TestSignedUploadConfirmation:
+    """After `upload --sign notary`, the CLI reports the signature of the stored record.
+
+    The gateway's upload answer has `reference`, `message`, `expires_at` and
+    `timing`, and no signed document. The CLI reads the stored record back
+    by its reference and checks the notary signature on it.
+    """
+
+    GW = "https://provenance-gateway.datafund.io"
+    NOTARY_KEY = "0x" + "11" * 32
+    FOREIGN_KEY = "0x" + "22" * 32
+
+    @pytest.fixture(autouse=True)
+    def _needs_eth_account(self):
+        pytest.importorskip("eth_account")
+
+    def _address(self, key):
+        from eth_account import Account
+        return Account.from_key(key).address
+
+    def _stored_record(self, signing_key=None, data="dGVzdCBwcm92ZW5hbmNlIGRhdGE="):
+        """The record as the gateway stores it: signed over `data` when a key is given.
+
+        The default data and content_hash are those of the uploaded "test provenance data".
+        """
+        import hashlib
+        from eth_account import Account
+        from eth_account.messages import encode_defunct
+
+        record = {"data": data, "content_hash": hashlib.sha256(b"test provenance data").hexdigest(),
+                  "stamp_id": DUMMY_STAMP}
+        if signing_key:
+            data_hash = hashlib.sha256(
+                json.dumps(record["data"], sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            timestamp = "2026-11-27T09:15:00+00:00"
+            signed = Account.sign_message(encode_defunct(text=f"{data_hash}|{timestamp}"), private_key=signing_key)
+            record["signatures"] = [{
+                "type": "notary",
+                "signer": Account.from_key(signing_key).address,
+                "timestamp": timestamp,
+                "data_hash": data_hash,
+                "signature": "0x" + signed.signature.hex().replace("0x", "", 1),
+                "hashed_fields": ["data"],
+                "signed_message_format": "{data_hash}|{timestamp}",
+            }]
+        return record
+
+    def _signed_upload(self, requests_mock, tmp_path, stored, *global_args, gw=None):
+        """Run `upload --sign notary` against a gateway that answers as the real one does.
+
+        stored is the record served for the new reference, or None for HTTP 404.
+        gw is the gateway URL the mocks answer on (default: the default gateway).
+        """
+        gw = (gw or self.GW).rstrip("/")
+        test_file = tmp_path / "data.txt"
+        test_file.write_text("test provenance data")
+        requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "amount": "1", "depth": 17, "bucketDepth": 16, "batchTTL": 86400,
+            "utilization": 1, "usable": True, "local": True})
+        requests_mock.post(f"{gw}/api/v1/data/", json={
+            "reference": DUMMY_SWARM_REF,
+            "message": "Data uploaded successfully",
+            "expires_at": "2026-11-28T09:15:00Z",
+        })
+        if stored is None:
+            requests_mock.get(f"{gw}/api/v1/data/{DUMMY_SWARM_REF}", status_code=404)
+        else:
+            requests_mock.get(f"{gw}/api/v1/data/{DUMMY_SWARM_REF}", content=json.dumps(stored).encode())
+        requests_mock.get(f"{gw}/api/v1/notary/info", json={
+            "enabled": True, "available": True, "address": self._address(self.NOTARY_KEY), "message": None})
+        return runner.invoke(app, [*global_args, "upload", "--file", str(test_file),
+                                   "--stamp-id", DUMMY_STAMP, "--sign", "notary"])
+
+    def test_reports_the_signer_and_time_of_the_stored_signature(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, self._stored_record(self.NOTARY_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert DUMMY_SWARM_REF in result.output
+        assert "not returned by gateway" not in result.output
+        assert "Signature added" in result.output
+        assert self._address(self.NOTARY_KEY) in result.output
+        assert "2026-11-27T09:15:00+00:00" in result.output
+
+    def test_reading_the_record_back_is_not_a_second_paid_or_free_tier_request(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, self._stored_record(self.NOTARY_KEY), "--free")
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" in result.output
+        history = requests_mock.request_history
+        assert [r.method for r in history].count("POST") == 1
+        fetches = [r for r in history if r.method == "GET" and r.url.endswith(f"/api/v1/data/{DUMMY_SWARM_REF}")]
+        assert len(fetches) == 1
+        assert "X-Payment-Mode" not in fetches[0].headers
+        assert "X-PAYMENT" not in fetches[0].headers
+
+    def test_warns_when_the_stored_record_has_no_signature(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, self._stored_record())
+
+        assert result.exit_code == 0, result.output
+        assert DUMMY_SWARM_REF in result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert "no notary signature" in result.output
+
+    def test_warns_when_the_signature_is_not_from_the_gateways_notary(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, self._stored_record(self.FOREIGN_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert "Signer mismatch" in result.output
+
+    def test_warns_when_the_stored_record_holds_other_data(self, requests_mock, tmp_path):
+        # Validly signed by the gateway's notary, but over data that is not the upload's
+        stored = self._stored_record(self.NOTARY_KEY, data="b3RoZXIgZGF0YQ==")
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert "does not hold the data that was uploaded" in result.output
+
+    def test_warns_when_the_stored_record_has_another_content_hash(self, requests_mock, tmp_path):
+        stored = self._stored_record(self.NOTARY_KEY)
+        stored["content_hash"] = "c" * 64
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "does not hold the data that was uploaded" in result.output
+
+    def test_warns_when_the_stored_record_cannot_be_read_back(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, None)
+
+        assert result.exit_code == 0, result.output
+        assert DUMMY_SWARM_REF in result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output
+
+    def test_the_check_command_names_a_gateway_that_is_not_the_default(self, requests_mock, tmp_path):
+        gw = "https://gw.example.org"
+        result = self._signed_upload(requests_mock, tmp_path, None, "--gateway-url", gw, gw=gw)
+
+        assert result.exit_code == 0, result.output
+        assert "could not be confirmed" in result.output
+        assert (f"swarm-prov-upload --gateway-url {gw} download {DUMMY_SWARM_REF} --require-signature"
+                in result.output)
+
+    @pytest.mark.parametrize("url, option", [
+        ("https://provenance-gateway.datafund.io", ""),
+        ("https://provenance-gateway.datafund.io/", ""),
+        ("https://gw.example.org", "--gateway-url https://gw.example.org "),
+        ("https://user:secret@gw.example.org:8443/prefix?key=abc#x", "--gateway-url https://gw.example.org:8443 "),
+        ("http://127.0.0.1:8000/", "--gateway-url http://127.0.0.1:8000 "),
+    ])
+    def test_the_gateway_option_keeps_only_scheme_host_and_port(self, url, option):
+        from swarm_provenance_uploader.cli import _gateway_option
+        assert _gateway_option(url) == option
+
+    # The client joins API paths to the host, so the mocks answer on scheme, credentials and host
+    SECRET_GW = "https://user:secret@gw.example.org/prefix?key=abc"
+    SECRET_GW_HOST = "https://user:secret@gw.example.org"
+
+    @pytest.mark.parametrize("signed", [True, False], ids=["verified", "warning"])
+    def test_a_gateway_url_with_credentials_is_never_printed(self, requests_mock, tmp_path, signed):
+        stored = self._stored_record(self.NOTARY_KEY) if signed else None
+        result = self._signed_upload(requests_mock, tmp_path, stored, "--gateway-url", self.SECRET_GW,
+                                     gw=self.SECRET_GW_HOST)
+
+        assert result.exit_code == 0, result.output
+        assert ("Signature added" in result.output) is signed
+        assert ("could not be confirmed" in result.output) is not signed
+        assert "gw.example.org" in result.output
+        for leaked in ("secret", "prefix", "key=abc"):
+            assert leaked not in result.output
+
+    def test_the_signer_in_a_mismatch_warning_is_cleaned(self, requests_mock, tmp_path):
+        stored = self._stored_record(self.FOREIGN_KEY)
+        stored["signatures"][0]["signer"] = "0xabc\x07\u202edef"
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "could not be confirmed" in result.output
+        assert "Signer mismatch" in result.output
+        assert "\x07" not in result.output
+        assert "\u202e" not in result.output
+
+    def test_the_check_command_has_no_gateway_option_for_the_default_gateway(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, None)
+
+        assert f"swarm-prov-upload download {DUMMY_SWARM_REF} --require-signature" in result.output
+        assert "--gateway-url" not in result.output
+
+    def test_the_read_back_error_is_cleaned_before_it_is_printed(self, requests_mock, tmp_path):
+        import requests as _requests
+        test_file = tmp_path / "data.txt"
+        test_file.write_text("test provenance data")
+        requests_mock.get(f"{self.GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "amount": "1", "depth": 17, "bucketDepth": 16, "batchTTL": 86400,
+            "utilization": 1, "usable": True, "local": True})
+        requests_mock.post(f"{self.GW}/api/v1/data/", json={
+            "reference": DUMMY_SWARM_REF, "message": "Data uploaded successfully"})
+        requests_mock.get(f"{self.GW}/api/v1/data/{DUMMY_SWARM_REF}", exc=_requests.exceptions.ConnectionError(
+            "reset\x1b[2J\u202e by https://user:secret@proxy.example.org/key"))
+
+        result = runner.invoke(app, ["upload", "--file", str(test_file), "--stamp-id", DUMMY_STAMP,
+                                     "--sign", "notary"])
+
+        assert result.exit_code == 0, result.output
+        assert "could not be read back" in result.output
+        assert "\x1b" not in result.output
+        assert "\u202e" not in result.output
+        assert "secret" not in result.output
+
+    def test_an_unsigned_upload_does_not_read_the_record_back(self, requests_mock, tmp_path):
+        test_file = tmp_path / "data.txt"
+        test_file.write_text("test provenance data")
+        requests_mock.get(f"{self.GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "amount": "1", "depth": 17, "bucketDepth": 16, "batchTTL": 86400,
+            "utilization": 1, "usable": True, "local": True})
+        requests_mock.post(f"{self.GW}/api/v1/data/", json={
+            "reference": DUMMY_SWARM_REF, "message": "Data uploaded successfully", "expires_at": None})
+
+        result = runner.invoke(app, ["upload", "--file", str(test_file), "--stamp-id", DUMMY_STAMP])
+
+        assert result.exit_code == 0, result.output
+        assert [r.method for r in requests_mock.request_history] == ["GET", "POST"]
+        assert "Signature" not in result.output
 
 
 
