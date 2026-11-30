@@ -892,3 +892,41 @@ class TestCliJsonGatewayErrors:
         assert document["status"] == 307
         assert "code" not in document
         assert "redirect" in document["message"]
+
+
+class TestOwnerProofSignedUploadConfirmation:
+    """`upload --owner-proof --sign notary` also confirms the stored signature (#256), without paying."""
+
+    @pytest.mark.parametrize("global_args", [[], ["--x402", "--auto-pay", "--max-pay", "1"]])
+    def test_read_back_after_owner_proof_upload(self, requests_mock, with_key, mocker, global_args):
+        from tests.test_cli import DUMMY_STAMP, TestSignedUploadConfirmation
+
+        helper = TestSignedUploadConfirmation()
+        stored = helper._stored_record(helper.NOTARY_KEY)
+        requests_mock.get(f"{GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            **_stamp_details(), "batchID": DUMMY_STAMP})
+        requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF, "message": "ok"})
+        requests_mock.get(f"{GW}/api/v1/data/{REF}", content=json.dumps(stored).encode())
+        requests_mock.get(f"{GW}/api/v1/notary/info", json={
+            "enabled": True, "available": True, "address": helper._address(helper.NOTARY_KEY), "message": None})
+        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        runner = _runner()
+        with runner.isolated_filesystem():
+            with open("data.txt", "w") as f:
+                f.write("test provenance data")
+            result = runner.invoke(app, [*global_args, "--gateway-url", GW, "upload", "--file", "data.txt",
+                                         "--stamp-id", DUMMY_STAMP, "--sign", "notary", "--owner-proof",
+                                         "--stamp-interval", "0"])
+        assert result.exit_code == 0, _out(result)
+        assert "Signature added (verified on the stored record)" in _out(result)
+        assert helper._address(helper.NOTARY_KEY) in _out(result)
+        sign.assert_not_called()
+        history = requests_mock.request_history
+        (post,) = [r for r in history if r.method == "POST"]
+        assert "X-Owner-Signature" in post.headers and post.headers["X-Payment-Mode"] == "free"
+        (fetch,) = [r for r in history if r.method == "GET" and r.url.endswith(f"/api/v1/data/{REF}")]
+        for request in [r for r in history if r.method == "GET"]:
+            # The read-back and the notary lookup are plain GETs: no payment, no proof
+            assert "X-PAYMENT" not in request.headers and "PAYMENT-SIGNATURE" not in request.headers
+            assert "X-Owner-Signature" not in request.headers
+        assert "X-Payment-Mode" not in fetch.headers
