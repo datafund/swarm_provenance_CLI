@@ -239,3 +239,55 @@ def test_stamps_info_local_backend_prints_the_stamp_id_that_was_requested(mocker
     assert result.exit_code == 0, result.output
     assert _no_injected_sequences(result.output)
     assert f"Batch ID:    {STAMP}" in result.output
+
+
+# --- stamps check and stamps pool-status clean gateway text -------------------
+
+OSC = "\x1b]0;spoofed\x07"
+CSI = "\x1b[2K\x1b[1A"
+
+
+def _no_osc_or_csi(text):
+    return "\x1b]" not in text and "\x07" not in text and "\x1b[2K" not in text and "\x1b[1A" not in text
+
+
+def test_stamps_check_prints_the_stamp_id_that_was_requested(requests_mock):
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}/check",
+                      json={"stamp_id": OSC + "c" * 64, "can_upload": True, "errors": [], "warnings": []})
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    assert "spoofed" not in result.output
+    assert f"Stamp ID:   {STAMP[:16]}...{STAMP[-8:]}" in result.output
+
+
+def test_stamps_check_issues_and_status_have_no_control_sequences(requests_mock):
+    issue = {"code": "EXPIRED" + OSC, "message": "Stamp expired" + CSI,
+             "details": {"ttl" + CSI: "0" + OSC}}
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}/check", json={
+        "stamp_id": STAMP, "can_upload": False, "errors": [issue], "warnings": [dict(issue, code="LOW_TTL" + CSI)],
+        "status": {"utilization" + OSC: "99" + CSI}})
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP, "-v"], color=True)
+
+    assert result.exit_code == 1
+    assert _no_osc_or_csi(result.output)
+    for shown in ("[EXPIRED", "Stamp expired", "[LOW_TTL", "ttl", "utilization"):
+        assert shown in result.output
+
+
+def test_stamps_pool_status_has_no_control_sequences(requests_mock):
+    requests_mock.get(f"{GW}/api/v1/pool/status", json={
+        "enabled": True, "reserve_config": {"17": 2}, "current_levels": {"17": 1},
+        "available_stamps": {"17": [STAMP]}, "total_stamps": 1, "low_reserve_warning": False,
+        "last_check": "2026-11-30T10:00:00Z" + OSC, "next_check": "2026-11-30T11:00:00Z" + CSI,
+        "errors": ["Bee unreachable" + OSC + CSI]})
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "pool-status"], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_osc_or_csi(result.output)
+    for shown in ("2026-11-30T10:00:00Z", "2026-11-30T11:00:00Z", "Bee unreachable"):
+        assert shown in result.output
