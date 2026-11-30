@@ -2091,6 +2091,27 @@ class TestSignedUploadConfirmation:
         assert f"swarm-prov-upload download {DUMMY_SWARM_REF} --require-signature" in result.output
         assert "--gateway-url" not in result.output
 
+    def test_the_read_back_error_is_cleaned_before_it_is_printed(self, requests_mock, tmp_path):
+        import requests as _requests
+        test_file = tmp_path / "data.txt"
+        test_file.write_text("test provenance data")
+        requests_mock.get(f"{self.GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "amount": "1", "depth": 17, "bucketDepth": 16, "batchTTL": 86400,
+            "utilization": 1, "usable": True, "local": True})
+        requests_mock.post(f"{self.GW}/api/v1/data/", json={
+            "reference": DUMMY_SWARM_REF, "message": "Data uploaded successfully"})
+        requests_mock.get(f"{self.GW}/api/v1/data/{DUMMY_SWARM_REF}", exc=_requests.exceptions.ConnectionError(
+            "reset\x1b[2J\u202e by https://user:secret@proxy.example.org/key"))
+
+        result = runner.invoke(app, ["upload", "--file", str(test_file), "--stamp-id", DUMMY_STAMP,
+                                     "--sign", "notary"])
+
+        assert result.exit_code == 0, result.output
+        assert "could not be read back" in result.output
+        assert "\x1b" not in result.output
+        assert "\u202e" not in result.output
+        assert "secret" not in result.output
+
     def test_an_unsigned_upload_does_not_read_the_record_back(self, requests_mock, tmp_path):
         test_file = tmp_path / "data.txt"
         test_file.write_text("test provenance data")
