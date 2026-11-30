@@ -2632,15 +2632,20 @@ class TestPresentationReviewCases:
     """Cases from the #129 review."""
 
     def test_description_uses_original_request_not_redirect(self, mock_x402, requests_mock):
+        """A redirected 402 is never described or paid: the redirect is not followed (#265)."""
         seen = []
         requests_mock.post(f"{GW}/api/v1/stamps/", [
             {"status_code": 307, "headers": {"Location": f"{GW}/api/v1/elsewhere/"}},
+            {"status_code": 402, "json": {"accepts": []}},
             {"status_code": 201, "json": {"batchID": DUMMY_STAMP}},
         ])
-        requests_mock.post(f"{GW}/api/v1/elsewhere/", status_code=402, json={"accepts": []})
+        elsewhere = requests_mock.post(f"{GW}/api/v1/elsewhere/", status_code=402, json={"accepts": []})
         client, patcher = _client_with(mock_x402, x402_payment_callback=lambda a, d: seen.append(d) or True)
         try:
-            client.purchase_stamp()
+            with pytest.raises(ConnectionError, match="not followed"):
+                client.purchase_stamp()
+            assert seen == [] and not elsewhere.called
+            client.purchase_stamp()  # the 402 of the request itself is described as that request
         finally:
             patcher.stop()
         assert seen[0].startswith("POST /api/v1/stamps/ ")
