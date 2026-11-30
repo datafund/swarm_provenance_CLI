@@ -1577,6 +1577,8 @@ def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> 
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
     typer.echo("No payment was signed or made. To pay for the upload from the wallet that owns the "
                "stamp instead, run the command with --x402 and without --owner-proof.", err=True)
+    # --x402 only with the real-money warning (#254)
+    typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
     raise typer.Exit(code=1)
 
 

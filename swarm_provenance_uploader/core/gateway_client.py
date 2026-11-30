@@ -1885,10 +1885,20 @@ class GatewayClient:
                 response=response)
         if response.status_code == 402:
             code, message = self._gateway_error(response)
+            # Whether paying instead would spend real USDC, for the warning (#254)
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and not isinstance(body.get("accepts"), list) \
+                    and isinstance(body.get("detail"), dict):
+                body = body["detail"]
+            accepts = body.get("accepts") if isinstance(body, dict) else None
             raise PaymentRequiredError(
                 "Payment required" + (f" ({code})" if code else "") + (f": {message}" if message else ".")
                 + " An upload with an owner proof uses the free tier and is never paid.",
-                code=code, gateway_message=message, free_tier_used=True)
+                code=code, gateway_message=message, free_tier_used=True,
+                offers_mainnet=_offers_mainnet(accepts if isinstance(accepts, list) else []))
         return response
 
     def upload_data(
