@@ -93,7 +93,7 @@ swarm-prov-upload --free --no-x402 upload --file data.txt --sign notary
 
 - Without `--stamp-id` or `--usePool`, `upload` buys a new stamp. The default validity is 25 hours (`--duration` sets hours, minimum 24; `--size` takes `small`, `medium` or `large`).
 - `--usePool` takes a ready stamp from the gateway pool. The gateway can refuse it when a daily allowance is spent (a `DAILY_STAMP_ALLOWANCE_*` code); then run without `--usePool`. The CLI names this case and lists the alternatives from the release after v0.12.0.
-- `--stamp-id <id>` reuses a stamp. For a stamp your x402 wallet bought, add `--owner-proof` to upload on the free tier without paying again (release after v0.12.0; it signs with the x402 key, so it needs `X402_PRIVATE_KEY`).
+- `--stamp-id <id>` reuses a stamp. Take the ID from the `Postage stamp purchased (ID: ...)`, `Stamp acquired from pool (ID: ...)` or `Using existing stamp:` line of an earlier upload, or list the stamps your x402 wallet bought with `swarm-prov-upload stamps list --full --wallet <payer address>` (`x402 status --verbose` shows the payer address on its `Wallet:` line). For a stamp your x402 wallet bought, add `--owner-proof` to upload on the free tier without paying again (release after v0.12.0; it signs with the x402 key, so it needs `X402_PRIVATE_KEY`).
 - `--sign notary` asks the gateway notary to sign the document, so step 1 can check it.
 
 `upload` has no `--json` option. On success it prints `SUCCESS! Upload complete.`, then the line `Swarm Reference Hash:`, then the reference on its own line. Read the reference from the line after `Swarm Reference Hash:`. If the gateway asks for payment and x402 is off, the command exits 1 and nothing is paid.
@@ -119,24 +119,30 @@ X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
 - One command can send more than one payment: without `--stamp-id`, `upload` pays for the stamp and then for the upload, each up to `--max-pay`. With `--stamp-id`, it sends one payment. The CLI prints the total as `Payments sent: <amount> USDC (<n> payment(s))`; compare it with what the user approved.
 - The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network (and, from the release after v0.12.0, where it came from); `x402 balance` shows the USDC balance.
 - `X402_EXPECTED_PAY_TO` makes the CLI sign only payments to that address.
-- If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again.
+- If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again. The printed command does not include the key: run it with the same key source as the original command (the variable the user set, or the same `$(op read ...)` assignment).
 
 To try the flow with test USDC, add `--gateway-url https://provenance-gateway.dev.datafund.io`. See [docs/x402-setup.md](../../docs/x402-setup.md) for wallet setup.
 
 ## Step 4: anchor a reference on chain
 
-Anchoring sends a transaction to the DataProvenance contract and costs gas, so it needs the user's approval. The default chain is `base-sepolia` (testnet, `CHAIN_NAME` or `--chain`). The wallet key is read from `PROVENANCE_WALLET_KEY` (the same rules as in safe default 5), and the wallet needs ETH on that chain for gas. `chain balance` prints the wallet address and balance, never the key.
+Anchoring sends a transaction to the DataProvenance contract and costs gas, so it needs the user's approval. `chain anchor` sends without a prompt.
+
+- Pass the chain explicitly with the global option `--chain base-sepolia` (testnet) on every `chain` command. Without it, the CLI uses `CHAIN_NAME` from the environment or a `.env` file, and it does not announce that setting: `CHAIN_NAME=base` anchors on Base mainnet with no notice.
+- Run `chain balance --json` first and read its `chain`, `address` and `balance_eth` fields.
+- When you ask the user to approve the gas, name the chain, the wallet address and its balance. The CLI shows no gas estimate before it sends; it only stops before sending when the balance is too low for the estimated cost.
+
+The wallet key is read from `PROVENANCE_WALLET_KEY` (the same rules as in safe default 5), and the wallet needs ETH on that chain for gas. `chain balance` prints the wallet address and balance, never the key.
 
 ```bash
 # If the user already set the variable outside the conversation, leave out the assignments.
-PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload chain balance --json
-PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload chain anchor <REFERENCE> --json
-swarm-prov-upload chain verify <REFERENCE>
-swarm-prov-upload chain get <REFERENCE> --json
+PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain balance --json
+PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain anchor <REFERENCE> --json
+swarm-prov-upload --chain base-sepolia chain verify <REFERENCE> --require-active --owner <address>
+swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json
 ```
 
 - `chain anchor` takes `--type` (default `swarm-provenance`), `--storage-ref` and `--owner` (register for another address as its delegate).
-- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option.
+- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From the release after v0.12.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, leave out both flags and read the `Status:` and `Owner:` lines.
 - When the outcome of a sent write is unknown, the command exits with code 3 (release after v0.12.0). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (release after v0.12.0). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. A reference that is already anchored exits 1; with `--json` the error is `already_registered`.
 
 See [docs/chain-setup.md](../../docs/chain-setup.md) and [docs/chain-workflows.md](../../docs/chain-workflows.md) for transformations, merges and status changes.
