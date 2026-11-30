@@ -4869,11 +4869,11 @@ class TestPaymentRequiredV2PaidPath:
 
     RESETS_AT = "2026-11-30T00:00:00Z"
 
-    def _refused(self, requests_mock, body, free_tier=False):
+    def _refused(self, requests_mock, body, free_tier=False, header=V2_PAYMENT_REQUIRED):
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=body,
-                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+                           headers={"PAYMENT-REQUIRED": _payment_required_header(header)})
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, free_tier=free_tier)
         x402 = _parsing_x402_client()
         x402.protocol = "v1"
@@ -4897,9 +4897,35 @@ class TestPaymentRequiredV2PaidPath:
         assert "--free" not in str(error)
         assert "Nothing was signed" in str(error)
         assert len(error.payment_options) == 1
-        # The refusal names --x402-protocol: the real-money warning follows, once (#254)
-        assert str(error).count("Paying with --x402-protocol v2 instead spends") == 1
-        assert str(error).endswith(" on Base mainnet.") or str(error).endswith("real money.")
+        # The refusal names the protocol setting once; the real-money warning
+        # follows without naming it again. A testnet offer: the general wording (#254)
+        assert str(error).count("--x402-protocol") == 1
+        assert str(error).endswith("Paying that way spends USDC; on Base mainnet that is real money.")
+        assert "Paying with" not in str(error)
+
+    def test_mainnet_v2_offer_gets_the_mainnet_wording(self, requests_mock):
+        """#254: an eip155:8453 offer in the refused 402 is Base mainnet, real USDC."""
+        offer = {**V2_PAYMENT_REQUIRED["accepts"][0], "network": "eip155:8453"}
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": []},
+                              header={**V2_PAYMENT_REQUIRED, "accepts": [offer]})
+        assert str(error).count("--x402-protocol") == 1
+        assert str(error).endswith("Paying that way spends real USDC on Base mainnet.")
+
+    def test_mainnet_v1_offer_refused_by_protocol_v2_gets_the_mainnet_wording(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        offer = {**V1_402["accepts"][0], "network": "base"}
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={**V1_402, "accepts": [offer]})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        x402.protocol = "v2"
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        x402.sign_payment.assert_not_called()
+        assert (exc.value.offered_version, exc.value.protocol) == (1, "v2")
+        assert str(exc.value).count("--x402-protocol") == 1
+        assert str(exc.value).endswith("Paying that way spends real USDC on Base mainnet.")
 
     def test_reset_time_under_detail_is_read_and_cleaned(self, requests_mock):
         detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",

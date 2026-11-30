@@ -562,9 +562,11 @@ class TestCliSuccess:
         assert "--owner-proof" in _out(result)
         assert "No payment was signed or made." in _out(result)
         assert "Nothing was signed" not in _out(result)  # the owner proof was signed and sent
-        # The hint names --x402: the real-money line follows, once (#254)
-        assert _out(result).count(
-            "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") == 1
+        # The hint names --x402 once, with the real-money warning on the same line (#254)
+        (hint,) = [line for line in _out(result).splitlines() if "without --owner-proof" in line]
+        assert hint.endswith("run the command with --x402 and without --owner-proof. "
+                             "Paying that way spends USDC; on Base mainnet that is real money.")
+        assert hint.count("--x402") == 1 and "instead" not in hint
 
     def test_402_with_a_mainnet_offer_names_real_usdc(self, requests_mock, with_key):
         _mock_stamp(requests_mock)
@@ -575,7 +577,28 @@ class TestCliSuccess:
         result = _upload("--owner-proof")
         assert result.exit_code == 1
         assert "--x402 and without --owner-proof" in _out(result)
-        assert _out(result).count("Paying with --x402 instead spends real USDC on Base mainnet.") == 1
+        assert _out(result).count("Paying that way spends real USDC on Base mainnet.") == 1
+
+    def test_402_with_a_header_only_mainnet_offer_names_real_usdc(self, requests_mock, with_key):
+        """#254: a v2 PAYMENT-REQUIRED header offer counts, also when the body has none."""
+        import base64
+        import json as json_
+
+        _mock_stamp(requests_mock)
+        offer = {"scheme": "exact", "network": "eip155:8453", "amount": "1000",
+                 "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
+                 "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+                 "extra": {"name": "USD Coin", "version": "2"}}
+        header = base64.b64encode(json_.dumps({
+            "x402Version": 2, "error": "Payment required",
+            "resource": {"url": "/api/v1/data/"}, "accepts": [offer]},
+            separators=(",", ":")).encode()).decode()
+        requests_mock.post(f"{GW}/api/v1/data/", status_code=402,
+                           json={"code": "HTTP_402", "message": "Payment required"},
+                           headers={"PAYMENT-REQUIRED": header})
+        result = _upload("--owner-proof")
+        assert result.exit_code == 1
+        assert _out(result).count("Paying that way spends real USDC on Base mainnet.") == 1
 
 
 class TestCliValidation:

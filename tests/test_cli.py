@@ -13106,6 +13106,66 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "x402_version_unsupported"
         assert (document["offered_x402_version"], document["x402_protocol"]) == (1, "v2")
 
+    @staticmethod
+    def _header_on(network):
+        import base64
+        import json as json_
+
+        message = json_.loads(base64.b64decode(_v2_header()))
+        message["accepts"][0]["network"] = network
+        return base64.b64encode(json_.dumps(message, separators=(",", ":")).encode()).decode()
+
+    @pytest.mark.parametrize("network, warning", [
+        ("eip155:8453", "Paying that way spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying that way spends USDC; on Base mainnet that is real money."),
+    ])
+    def test_x402_on_refusal_names_the_setting_once_with_the_warning(self, requests_mock, mocker,
+                                                                      network, warning):
+        """#254: the advice names --x402-protocol once; the warning follows by network."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": self._header_on(network)})
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("--x402-protocol v2") == 1
+        assert stderr.count(warning) == 1
+        assert "Paying with" not in stderr
+
+    @pytest.mark.parametrize("network, warning", [
+        ("eip155:8453", "Paying that way spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying that way spends USDC; on Base mainnet that is real money."),
+    ])
+    def test_x402_on_refusal_json_names_the_setting_once(self, requests_mock, mocker, network,
+                                                         warning):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": self._header_on(network)})
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["message"].count("--x402-protocol") == 1
+        assert document["message"].endswith(warning)
+
+    def test_x402_on_v1_mainnet_refusal_gets_the_mainnet_wording(self, requests_mock, mocker):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 1, "error": "Payment required",
+            "accepts": [{**_V1_OFFER, "network": "base"}]})
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("--x402-protocol v1") == 1
+        assert stderr.count("Paying that way spends real USDC on Base mainnet.") == 1
+
     def test_hint_without_free_when_the_request_used_it(self, requests_mock, mocker):
         self._v1_only(requests_mock)
         self._parsing_x402_client(mocker, "v2")
@@ -13313,8 +13373,10 @@ class TestX402VersionThroughTheCli:
         if case.startswith("on"):
             assert stderr.count("--x402-protocol v2 or auto") == 1
             assert "--x402 to pay" not in stderr and "Enable x402" not in stderr
-            # --x402-protocol only with the real-money warning, once (#254)
-            assert stderr.count("Paying with --x402-protocol v2 instead spends") == 1
+            # The setting is named once; the real-money warning follows without
+            # repeating it (#254)
+            assert stderr.count("--x402-protocol v2") == 1
+            assert stderr.count("Paying that way spends") == 1
         else:
             assert "--x402-protocol" not in stderr
             assert stderr.count("Paying with --x402 instead") == 1  # with the warning (#254)
