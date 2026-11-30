@@ -44,6 +44,7 @@ from ..exceptions import (
     InvalidDocumentFormatError,
 )
 from .x402_client import gateway_default_network, normalize_network
+from ..chain.redact import redact_url
 from ..models import (
     StampDetails,
     StampListResponse,
@@ -827,10 +828,24 @@ class GatewayClient:
             PaymentRequiredError: If payment required but not configured/confirmed
             PaymentOutcomeUnknownError: If the payment may have been taken but the
                 result is not known, including a success whose payment receipt
-                says the payment failed
+                says the payment failed, and a 3xx answer to a signed request
+            requests.exceptions.HTTPError: If the first, unsigned request is
+                answered with a 3xx; nothing was signed
+
+        Redirects are never followed on a payable route (#265), on the first
+        request or on any signed one. requests resends every header but
+        Authorization to the new host, so following a 3xx would hand the
+        signed X-PAYMENT or PAYMENT-SIGNATURE header to a host the user did
+        not choose; on the first request, it would let that host answer with
+        a 402 that names its own payTo, which the client would then sign.
+        swarm_connect never answers a payable route with a redirect.
         """
+        kwargs["allow_redirects"] = False
         response = requests.request(method, url, **kwargs)
         response.x402_payment = None
+        if 300 <= response.status_code < 400:
+            raise requests.exceptions.HTTPError(
+                f"{self._redirect_note(response)}, so no payment was signed.", response=response)
         if response.status_code != 402:
             return response
 
@@ -855,9 +870,10 @@ class GatewayClient:
         # IDEMPOTENCY_* answer or a success says what happened to it.
         outstanding = None
 
-        def unknown(reason: str):
+        def unknown(reason: str, status_code: Optional[int] = None):
             self._notify_payment_sent(outstanding)
-            return PaymentOutcomeUnknownError(f"{reason} The payment may have been taken.", **outstanding)
+            return PaymentOutcomeUnknownError(f"{reason} The payment may have been taken.",
+                                              status_code=status_code, **outstanding)
 
         def new_authorization() -> str:
             nonlocal signatures
@@ -909,6 +925,15 @@ class GatewayClient:
 
             if verbose:
                 print(f"DEBUG: Paid request status: {response.status_code}")
+
+            if 300 <= response.status_code < 400:
+                # Not followed (#265): the signed header reached only the
+                # configured gateway, which may have collected it. A re-run
+                # without the key would pay again.
+                if outstanding is None:
+                    outstanding = payment
+                raise unknown(f"{self._redirect_note(response)}, so the signed payment went only to "
+                              "the configured gateway.", status_code=response.status_code)
 
             # The payment receipt (PAYMENT-RESPONSE for v2, X-PAYMENT-RESPONSE
             # for v1). The gateway sends it only
@@ -998,6 +1023,17 @@ class GatewayClient:
                 self._notify_payment_sent(payment if fresh_success else (outstanding or payment))
             self._raise_for_paid_failure(response, payment, outstanding)
             return response
+
+    @staticmethod
+    def _redirect_note(response: requests.Response) -> str:
+        """Say that a 3xx answer was not followed, with its target cut to scheme and host (#265)."""
+        location = response.headers.get("Location")
+        target = None
+        if location:
+            # Gateway input: only scheme, host and port, and cleaned before it is shown
+            target = _sanitize_gateway_text(redact_url(urljoin(response.url or "", location)), limit=120)
+        return (f"HTTP {response.status_code}: the gateway answered with a redirect"
+                + (f" to {target}" if target else "") + ". The redirect was not followed")
 
     # Longest gateway message shown; the allowance refusals run to about 330.
     _GATEWAY_MESSAGE_LIMIT = 500
