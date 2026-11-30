@@ -89,11 +89,11 @@ def stamp_extend(stamp_id: str, duration_hours: int = 48):
     """Attempt to extend a stamp on the free tier (--free: no payment).
 
     The stamp came from a --free upload, so it is a shared stamp, which the
-    gateway lets anyone extend on the free tier. A paid --x402 extension is
-    not used: on the default gateway it would spend real USDC on a stamp
-    anyone can use.
+    gateway lets anyone extend on the free tier. --no-x402 keeps x402 off even
+    when X402_ENABLED=true is set, so a refusal (HTTP 402) is never paid: on
+    the default gateway a payment would spend real USDC on a stamp anyone can use.
     """
-    result = subprocess.run(["swarm-prov-upload", "--free", "stamps", "extend", stamp_id,
+    result = subprocess.run(["swarm-prov-upload", "--free", "--no-x402", "stamps", "extend", stamp_id,
                              "--duration-hours", str(duration_hours)])
     return result.returncode == 0
 

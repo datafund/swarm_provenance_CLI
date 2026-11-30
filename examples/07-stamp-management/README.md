@@ -99,7 +99,7 @@ The `stamp_lifecycle.py` script runs steps 1 to 6 above:
 python stamp_lifecycle.py --file sample_data.txt
 ```
 
-It uploads with `--free`, from the pool when it can (`--usePool`) and otherwise with a new free-tier stamp. Step 6 then runs `swarm-prov-upload --free stamps extend <stamp_id> --duration-hours 48`: a free-tier extension, with no payment. A stamp bought on the free tier is shared, and the gateway lets anyone extend a shared stamp on the free tier. A pool stamp cannot be extended, so step 6 fails for a pool stamp, and also when the free tier is rate limited or used up; the script reports that and finishes. The script never makes a paid (`--x402`) request.
+It uploads with `--free`, from the pool when it can (`--usePool`) and otherwise with a new free-tier stamp. Step 6 then runs `swarm-prov-upload --free --no-x402 stamps extend <stamp_id> --duration-hours 48`: a free-tier extension, with no payment. `--no-x402` keeps payments off even when `X402_ENABLED=true` is set, so a refused extension is reported, not paid. A stamp bought on the free tier is shared, and the gateway lets anyone extend a shared stamp on the free tier. A pool stamp cannot be extended, so step 6 fails for a pool stamp, and also when the free tier is rate limited or used up; the script reports that and finishes. The extension never makes a payment.
 
 ## Files
 
