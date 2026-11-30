@@ -74,6 +74,86 @@ def test_network_pay_to_pin_and_keys_from_dotenv_are_named_never_their_values(tm
     assert pay_to not in result.stderr
 
 
+@pytest.mark.parametrize("pointer_from_env", [False, True])
+def test_custom_key_variables_from_dotenv_are_named_never_their_values(tmp_path, pointer_from_env):
+    work = tmp_path / "work"
+    work.mkdir()
+    x402_key = "0x" + "a5" * 32
+    chain_key = "0x" + "b6" * 32
+    pointers = {"X402_PRIVATE_KEY_ENV": "MY_X402_KEY", "CHAIN_WALLET_KEY_ENV": "MY_CHAIN_KEY"}
+    lines = {"MY_X402_KEY": x402_key, "MY_CHAIN_KEY": chain_key}
+    env = _env()
+    if pointer_from_env:
+        env.update(pointers)  # the pointers come from the environment, the keys from the file
+    else:
+        lines.update(pointers)
+    (work / ".env").write_text("".join(f"{k}={v}\n" for k, v in lines.items()))
+
+    result = _run_cli(["x402", "status"], work, env, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    notice = [line for line in result.stderr.splitlines() if line.startswith("Payment settings taken")]
+    assert len(notice) == 1, result.stderr
+    assert "MY_X402_KEY" in notice[0]
+    assert "MY_CHAIN_KEY" in notice[0]
+    assert ("X402_PRIVATE_KEY_ENV" in notice[0]) is not pointer_from_env
+    for secret in (x402_key, chain_key):
+        for text in (result.stdout, result.stderr):
+            assert secret[2:18] not in text
+
+
+def test_custom_key_variable_already_in_environment_is_not_attributed_to_dotenv(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / ".env").write_text("X402_PRIVATE_KEY_ENV=MY_X402_KEY\nMY_X402_KEY=" + "0x" + "a5" * 32 + "\n")
+    env = _env()
+    env["MY_X402_KEY"] = "0x" + "c7" * 32
+
+    result = _run_cli(["x402", "status"], work, env, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "MY_X402_KEY" not in result.stderr
+    assert "a5a5a5a5a5a5a5a5" not in result.stderr + result.stdout
+    assert "c7c7c7c7c7c7c7c7" not in result.stderr + result.stdout
+
+
+def test_key_shaped_pointer_is_never_named(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    key_as_name = "e8" * 32
+    (work / ".env").write_text(f"CHAIN_WALLET_KEY_ENV={key_as_name}\n{key_as_name}=x\n")
+
+    result = _run_cli(["x402", "status"], work, _env(), tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "CHAIN_WALLET_KEY_ENV" in result.stderr
+    assert "e8e8e8e8e8e8e8e8" not in result.stderr + result.stdout
+
+
+def test_json_command_with_dotenv_prints_one_json_document_and_the_notice_on_stderr(tmp_path):
+    pytest.importorskip("web3")
+    import json
+
+    work = tmp_path / "work"
+    work.mkdir()
+    dotenv = work / ".env"
+    # An unroutable local RPC: the command fails on the missing wallet key before any call
+    dotenv.write_text("X402_MAX_AUTO_PAY_USD=0.4242\nCHAIN_RPC_URL=http://127.0.0.1:9/rpc-secret-path\n")
+    env = _env()
+    env.pop("PROVENANCE_WALLET_KEY", None)
+
+    result = _run_cli(["chain", "balance", "--json"], work, env, tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    document = json.loads(result.stdout)  # exactly one JSON document on stdout
+    assert document["error"] == "configuration_error"
+    assert f"Loaded settings from {dotenv}" in result.stderr
+    assert "X402_MAX_AUTO_PAY_USD" in result.stderr
+    assert "Loaded settings" not in result.stdout
+    for value in ("0.4242", "rpc-secret-path"):
+        assert value not in result.stdout + result.stderr
+
+
 def test_setting_already_in_environment_is_not_attributed_to_dotenv(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
