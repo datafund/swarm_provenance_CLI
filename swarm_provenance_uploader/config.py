@@ -82,9 +82,11 @@ X402_ENABLED = os.getenv("X402_ENABLED", "false").lower() == "true"
 # X402_PRIVATE_KEY_ENV and X402_RPC_URL are read when they are used, by
 # core.x402_client.resolve_x402_private_key() and X402Client (#141).
 
-# Network: "base-sepolia" (test USDC, the staging gateway; default) or "base"
-# (Base mainnet: what the default production gateway charges, in real USDC)
-X402_NETWORK = os.getenv("X402_NETWORK", "base-sepolia")
+# Network: "base-sepolia" (test USDC, the staging gateway) or "base" (Base
+# mainnet: what the default production gateway charges, in real USDC). Unset
+# or blank (None): the network follows the gateway, "base" for the production
+# gateway and "base-sepolia" for any other (#257).
+X402_NETWORK = os.getenv("X402_NETWORK", "").strip() or None
 
 # Auto-pay without prompting (disabled by default for safety)
 X402_AUTO_PAY = os.getenv("X402_AUTO_PAY", "false").lower() == "true"
@@ -93,7 +95,10 @@ X402_AUTO_PAY = os.getenv("X402_AUTO_PAY", "false").lower() == "true"
 # string written: GatewayClient parses it exactly, and the CLI reports a value
 # that is not a finite number of 0 or more (#152). A blank value counts as not set.
 X402_MAX_AUTO_PAY_USD = os.getenv("X402_MAX_AUTO_PAY_USD", "")
-if not X402_MAX_AUTO_PAY_USD.strip():
+# Whether the limit was written (#257): auto-pay on Base mainnet needs one
+# above 0; the built-in 1.00 does not count.
+X402_MAX_AUTO_PAY_USD_SET = bool(X402_MAX_AUTO_PAY_USD.strip())
+if not X402_MAX_AUTO_PAY_USD_SET:
     X402_MAX_AUTO_PAY_USD = "1.00"
 
 # Only sign payments to this address (optional). Pin it to the gateway

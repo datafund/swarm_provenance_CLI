@@ -278,7 +278,9 @@ class TestX402ClientSelectPaymentOption:
             f"No payment options for network 'base-sepolia'. Available: ['{gateway_network}']. This gateway")
         assert "real USDC on Base mainnet" in message
         assert "X402_NETWORK=base " in message
-        assert "(or the global option --x402-network base before the command)" in message
+        # The copyable command keeps --x402; no second aside naming the option (#257 review)
+        assert "swarm-prov-upload --x402 --x402-network base <command>" in message
+        assert "(or the global option" not in message
         # --max-pay limits auto-pay only; without auto-pay the prompt is the check (#250 review)
         assert "check the amount in the payment prompt" in message
         assert "with auto-pay (--auto-pay or X402_AUTO_PAY=true), keep --max-pay small" in message
@@ -293,7 +295,8 @@ class TestX402ClientSelectPaymentOption:
 
         assert f"Available: ['{gateway_network}']. This gateway takes test USDC on Base Sepolia" in message
         assert "X402_NETWORK=base-sepolia" in message
-        assert "(or the global option --x402-network base-sepolia before the command)" in message
+        assert "swarm-prov-upload --x402 --x402-network base-sepolia <command>" in message
+        assert "(or the global option" not in message
         assert "real USDC" not in message
 
     @pytest.mark.parametrize("configured, available, expected", [
@@ -306,10 +309,12 @@ class TestX402ClientSelectPaymentOption:
 
         assert expected in _network_mismatch_hint(configured, available)
 
-    def test_unrelated_network_mismatch_has_no_hint(self, mock_eth_deps):
+    def test_unrelated_network_mismatch_names_the_supported_networks(self, mock_eth_deps):
         message = self._mismatch_message("base-sepolia", "polygon")
 
-        assert message == "No payment options for network 'base-sepolia'. Available: ['polygon']"
+        # Not a bare "No payment options" (#257)
+        assert message == ("No payment options for network 'base-sepolia'. Available: ['polygon']. "
+                           "This client pays only on base-sepolia or base.")
 
     def test_prefers_exact_scheme(self, mock_eth_deps):
         """Tests that 'exact' scheme is preferred."""
@@ -1186,6 +1191,134 @@ class TestX402ClientSettingsSources:
         assert "d" * 16 not in str(exc_info.value)
         assert "X402_PRIVATE_KEY_ENV is not a valid variable name" in str(exc_info.value)
         mock_eth_deps["account_class"].from_key.assert_not_called()
+
+
+# --- The network follows the gateway (#257) ---------------------------------
+
+class TestGatewayDefaultNetwork:
+    """With no network set, the production gateway pays on base and every other gateway on base-sepolia (#257)."""
+
+    @pytest.mark.parametrize("url", [
+        "https://provenance-gateway.datafund.io",
+        "https://provenance-gateway.datafund.io/",
+        "https://provenance-gateway.datafund.io/api/v1",
+        "https://PROVENANCE-GATEWAY.Datafund.IO",
+        "http://provenance-gateway.datafund.io",
+        "https://provenance-gateway.datafund.io:443",
+    ])
+    def test_production_gateway_pays_on_base(self, url):
+        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+
+        assert gateway_default_network(url) == "base"
+
+    @pytest.mark.parametrize("url", [
+        "https://provenance-gateway.dev.datafund.io",
+        "https://provenance-gateway.dev.datafund.io/",
+        "https://Provenance-Gateway.dev.datafund.io",
+    ])
+    def test_staging_gateway_pays_on_base_sepolia(self, url):
+        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+
+        assert gateway_default_network(url) == "base-sepolia"
+
+    @pytest.mark.parametrize("url", [
+        "http://localhost:8000",
+        "https://my-gateway.example.com",
+        "https://provenance-gateway.datafund.io.example.com",
+        "https://evil-provenance-gateway.datafund.io",
+        "https://example.com/provenance-gateway.datafund.io",
+        "provenance-gateway.datafund.io",  # no scheme: no hostname to match
+        "",
+        None,
+        "http://[::1",  # urlparse raises ValueError
+    ])
+    def test_other_gateways_fall_back_to_base_sepolia(self, url):
+        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+
+        assert gateway_default_network(url) == "base-sepolia"
+
+    def test_production_url_matches_the_default_gateway(self):
+        from swarm_provenance_uploader import config
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_uploader.core.x402_client import PRODUCTION_GATEWAY_URL
+
+        assert PRODUCTION_GATEWAY_URL == config.GATEWAY_DEFAULT_URL == GatewayClient.DEFAULT_URL
+
+
+class TestMismatchHintNamesTheOption:
+    """The mismatch error names the exact global option that works (#257)."""
+
+    def test_mainnet_offer_names_x402_network_base(self, mock_eth_deps):
+        message = TestX402ClientSelectPaymentOption._mismatch_message("base-sepolia", "base")
+
+        assert "run the command again with: swarm-prov-upload --x402 --x402-network base <command>." in message
+        assert "X402_NETWORK=base works too, but only when --x402-network is not given." in message
+        assert "real USDC on Base mainnet" in message
+        assert "auto-pay on Base mainnet needs an explicit --max-pay or X402_MAX_AUTO_PAY_USD above 0." in message
+
+    def test_testnet_offer_names_x402_network_base_sepolia(self, mock_eth_deps):
+        message = TestX402ClientSelectPaymentOption._mismatch_message("base", "base-sepolia")
+
+        assert "run the command again with: swarm-prov-upload --x402 --x402-network base-sepolia <command>." in message
+        assert "X402_NETWORK=base-sepolia works too, but only when --x402-network is not given." in message
+        assert "real USDC" not in message
+
+    @pytest.mark.parametrize("available", [["polygon"], ["eip155:1"], []])
+    def test_unsupported_offer_is_not_a_bare_error(self, available):
+        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+
+        assert _network_mismatch_hint("base-sepolia", available) == \
+            "This client pays only on base-sepolia or base."
+
+
+class TestMismatchCommandKeepsTheGateway:
+    """The copyable command repeats a --gateway-url that is not the default gateway (#257 review)."""
+
+    @pytest.mark.parametrize("configured, available, network", [
+        ("base-sepolia", ["base"], "base"),
+        ("base", ["base-sepolia"], "base-sepolia"),
+    ])
+    def test_custom_gateway_is_in_the_command(self, configured, available, network):
+        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+
+        hint = _network_mismatch_hint(configured, available, gateway_url="https://my-gw.example.com")
+        assert (f"swarm-prov-upload --x402 --gateway-url https://my-gw.example.com "
+                f"--x402-network {network} <command>.") in hint
+
+    def test_staging_gateway_is_in_the_command(self):
+        from swarm_provenance_uploader.core.x402_client import STAGING_GATEWAY_URL, _network_mismatch_hint
+
+        hint = _network_mismatch_hint("base", ["base-sepolia"], gateway_url=STAGING_GATEWAY_URL + "/")
+        assert (f"swarm-prov-upload --x402 --gateway-url {STAGING_GATEWAY_URL} "
+                "--x402-network base-sepolia <command>.") in hint
+
+    @pytest.mark.parametrize("gateway_url", [None, "https://provenance-gateway.datafund.io",
+                                             "https://provenance-gateway.datafund.io/"])
+    def test_default_gateway_gives_no_gateway_url(self, gateway_url):
+        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+
+        hint = _network_mismatch_hint("base-sepolia", ["base"], gateway_url=gateway_url)
+        assert "run the command again with: swarm-prov-upload --x402 --x402-network base <command>." in hint
+        assert "--x402 --gateway-url" not in hint
+
+    def test_credentials_are_redacted(self):
+        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+
+        hint = _network_mismatch_hint("base-sepolia", ["base"],
+                                      gateway_url="https://user:hunter2@gw.example.com/v1?api_key=s3cr3t")
+        assert "hunter2" not in hint and "s3cr3t" not in hint and "user" not in hint
+        assert "swarm-prov-upload --x402 --gateway-url https://gw.example.com/" in hint
+
+    def test_select_payment_option_passes_the_gateway(self, mock_eth_deps):
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        client = X402Client(network="base-sepolia")
+        requirements = X402PaymentRequirements(accepts=[X402PaymentOption(
+            scheme="exact", network="base", maxAmountRequired="50000",
+            resource="/test", payTo=DUMMY_PAY_TO)])
+        with pytest.raises(X402NetworkError) as exc_info:
+            client.select_payment_option(requirements, gateway_url="https://my-gw.example.com")
+        assert "--x402 --gateway-url https://my-gw.example.com --x402-network base" in str(exc_info.value)
 
 
 # --- x402 v2: the PAYMENT-REQUIRED header (#248) ---

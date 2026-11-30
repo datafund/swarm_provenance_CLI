@@ -30,6 +30,14 @@ swarm-prov-upload --version
 # Check connectivity
 swarm-prov-upload health
 
+# The default gateway charges for stamps and uploads (real USDC on Base mainnet).
+# These examples use the free tier (--free, rate-limited) or FREE_TIER=true; leave
+# X402_AUTO_PAY unset. With x402 enabled, a payment request that the gateway sends
+# instead is handled like any other: the CLI asks, or with auto-pay pays without a
+# prompt when the amount is within your auto-pay limit (on Base mainnet, a limit
+# set with --max-pay or X402_MAX_AUTO_PAY_USD). Or pay with test USDC on the
+# staging gateway (see "x402 payment mode" below).
+
 # Upload data (purchases stamp with 25 hour validity)
 swarm-prov-upload --free upload --file /path/to/data.txt
 
@@ -87,12 +95,14 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ### Gateway backend (default)
 No local Bee node required. Uses the Datafund provenance gateway.
 
+The default gateway charges for stamps and uploads in real USDC on Base mainnet. The examples below use the free tier (`--free`); you can also set `FREE_TIER=true`. Leave `X402_AUTO_PAY` unset: with x402 enabled, a payment request that the gateway sends instead of serving the free tier is handled like any other: the CLI asks, or with auto-pay pays it without a prompt when the amount is within your auto-pay limit (on Base mainnet, a limit set with `--max-pay` or `X402_MAX_AUTO_PAY_USD`). You can also pay with `--x402` (see [x402 payment mode](#x402-payment-mode-optional)), or test with test USDC on the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io --x402`).
+
 ```bash
 # Uses gateway by default
-swarm-prov-upload upload --file data.txt
+swarm-prov-upload --free upload --file data.txt
 
 # Or explicitly
-swarm-prov-upload --backend gateway upload --file data.txt
+swarm-prov-upload --backend gateway --free upload --file data.txt
 
 # Custom gateway URL
 swarm-prov-upload --gateway-url https://custom.gateway.io upload --file data.txt
@@ -192,11 +202,23 @@ swarm-prov-upload upload --file data.txt
 
 x402 enables pay-per-request payments using USDC on Base chain. When the gateway requires payment (HTTP 402), the CLI automatically handles the payment flow.
 
-> **Warning: the default gateway (`https://provenance-gateway.datafund.io`) charges real USDC on Base mainnet.** The CLI's default network is `base-sepolia` (test USDC), so against the default gateway `--x402` stops with "No payment options for network 'base-sepolia'" and pays nothing.
+> **Warning: the default gateway (`https://provenance-gateway.datafund.io`) charges real USDC on Base mainnet.** When `X402_NETWORK` and `--x402-network` are not set, the network follows the gateway: `base` (real USDC) for the default gateway, and `base-sepolia` (test USDC) for the staging gateway and for any other gateway URL. For a custom gateway that charges on Base mainnet, set `X402_NETWORK=base`. A network you set always wins.
 > - **To test** without real money, use the staging gateway, which takes test USDC on Base Sepolia: `--gateway-url https://provenance-gateway.dev.datafund.io`. Or use the free tier (`--free`, 3 requests per minute and 3 free small pooled stamps per client per day on the default gateway, no wallet).
-> - **To pay on the default gateway**, set `X402_NETWORK=base` (or the global option `--x402-network base` before the command) and leave auto-pay off: the CLI then asks before every payment, whatever the amount, so check the amount in the prompt before you confirm. `--max-pay` (`X402_MAX_AUTO_PAY_USD`) is the per-payment limit for auto-pay only; if you enable auto-pay, keep it small, for example `--auto-pay --max-pay 0.05`.
 >
 > The software is alpha: refunds should not be expected. The payer needs USDC but no ETH; the facilitator pays the gas.
+
+### Pay on production (real USDC)
+
+The minimum steps to pay on the default gateway:
+
+1. Install the x402 extra: `pip install -e .[x402]`.
+2. Set the wallet key in `X402_PRIVATE_KEY`, read from your password manager for each command (see [docs/x402-setup.md](docs/x402-setup.md#private-key)). Fund the wallet with USDC on Base mainnet.
+3. Add `--x402` to the command: `swarm-prov-upload --x402 upload --file data.txt`.
+4. Either answer the prompt, or use `--auto-pay` together with `--max-pay`:
+   - Without auto-pay, the CLI asks before every payment, whatever the amount, and warns that it pays real USDC. Check the amount before you confirm.
+   - With auto-pay, set the per-payment limit explicitly and keep it small: `swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file data.txt`. On Base mainnet, auto-pay is refused before anything is signed unless `--max-pay` or `X402_MAX_AUTO_PAY_USD` is set to a value above 0; the built-in limit of 1.00 does not count.
+
+`swarm-prov-upload x402 status` shows the network in use and where it came from.
 
 ### Quick start (staging gateway, test USDC)
 
@@ -208,7 +230,7 @@ pip install -e .[x402]
 # X402_PRIVATE_KEY: read it from your password manager for each command,
 # never export it in your shell (see docs/x402-setup.md#private-key)
 export X402_ENABLED=true
-export X402_NETWORK=base-sepolia     # test USDC on the staging gateway (default)
+# No X402_NETWORK needed: the staging gateway gets base-sepolia (test USDC)
 
 # Check x402 status
 swarm-prov-upload x402 status
@@ -223,7 +245,7 @@ swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x40
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 --auto-pay --max-pay 0.05 upload --file data.txt
 ```
 
-On the default gateway (real USDC), the same upload is `X402_NETWORK=base swarm-prov-upload --x402 upload --file data.txt`. It asks before every payment; check the amount in the prompt before you confirm.
+On the default gateway (real USDC), the same upload is `swarm-prov-upload --x402 upload --file data.txt`: the network follows the gateway, so it pays on `base`. It asks before every payment; check the amount in the prompt before you confirm. See [Pay on production](#pay-on-production-real-usdc).
 
 ### x402 commands
 
@@ -245,10 +267,10 @@ swarm-prov-upload x402 info
 | `X402_ENABLED` | Enable x402 payments | `false` |
 | `X402_PRIVATE_KEY` | Wallet private key (keep secret!) | - |
 | `X402_PRIVATE_KEY_ENV` | Name of the variable that holds the key. When set to another name, only that variable is read. A value that is not a valid variable name, or that looks like a key, is rejected and not printed | `X402_PRIVATE_KEY` |
-| `X402_NETWORK` | `base-sepolia` (test USDC, the staging gateway) or `base` (Base mainnet: what the default production gateway charges, in real USDC). The CAIP-2 ids `eip155:84532` and `eip155:8453` also work | `base-sepolia` |
+| `X402_NETWORK` | `base-sepolia` (test USDC, the staging gateway) or `base` (Base mainnet: what the default production gateway charges, in real USDC). The CAIP-2 ids `eip155:84532` and `eip155:8453` also work | Follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL |
 | `X402_PROTOCOL` | x402 version to pay with: `auto` (x402 v2 when the gateway offers it, else v1), `v1` (`X-PAYMENT` only) or `v2` (`PAYMENT-SIGNATURE` only). A payment request that does not offer the chosen version is refused before anything is signed. The global option `--x402-protocol` overrides it | `auto` |
 | `X402_AUTO_PAY` | Auto-pay without prompts | `false` |
-| `X402_MAX_AUTO_PAY_USD` | Maximum auto-pay amount per payment, used only with auto-pay. A finite number of 0 or more; `inf`, `nan`, negative and non-numeric values are rejected | `1.00` |
+| `X402_MAX_AUTO_PAY_USD` | Maximum auto-pay amount per payment, used only with auto-pay. A finite number of 0 or more; `inf`, `nan`, negative and non-numeric values are rejected. On Base mainnet, auto-pay needs this or `--max-pay` set above 0 | `1.00` (counts only on Base Sepolia) |
 | `X402_EXPECTED_PAY_TO` | Only pay this recipient address (optional) | not set |
 | `X402_RPC_URL` | Custom RPC URL for the USDC balance and EIP-712 domain checks (optional). Like `CHAIN_RPC_URLS`, applies whichever `X402_NETWORK` is selected | Uses the network preset |
 
@@ -261,8 +283,8 @@ The signing key and `x402 status` use the same lookup: the variable named by `X4
 | `--free` / `--no-free` | Enable/disable free tier mode |
 | `--x402` / `--no-x402` | Enable/disable x402 for this command |
 | `--auto-pay` / `--no-auto-pay` | Enable/disable auto-pay |
-| `--max-pay FLOAT` | Maximum auto-pay amount in USD per payment, used only with auto-pay (`--auto-pay` or `X402_AUTO_PAY=true`). A finite number of 0 or more; `inf` is rejected |
-| `--x402-network TEXT` | Network: `base-sepolia` or `base` (or the CAIP-2 ids `eip155:84532` and `eip155:8453`) |
+| `--max-pay FLOAT` | Maximum auto-pay amount in USD per payment, used only with auto-pay (`--auto-pay` or `X402_AUTO_PAY=true`). A finite number of 0 or more; `inf` is rejected. Required, above 0, for auto-pay on Base mainnet (or `X402_MAX_AUTO_PAY_USD`) |
+| `--x402-network TEXT` | Network: `base-sepolia` or `base` (or the CAIP-2 ids `eip155:84532` and `eip155:8453`). Overrides `X402_NETWORK`; without either, the network follows the gateway |
 | `--idempotency-key TEXT` | Idempotency-Key for this command's paid requests; pass the key printed by a failed run to repeat it without paying twice (on a gateway that supports it) |
 
 ### Testnet setup (staging gateway)
@@ -271,7 +293,7 @@ Test USDC works only with the staging gateway, `https://provenance-gateway.dev.d
 
 1. **Get testnet USDC**: https://faucet.circle.com/ (Base Sepolia). No ETH is needed: the facilitator pays the gas.
 2. **Configure wallet**: Set `X402_PRIVATE_KEY` with your wallet's private key
-3. **Point the CLI at staging**: `--gateway-url https://provenance-gateway.dev.datafund.io`, with the default `X402_NETWORK=base-sepolia`
+3. **Point the CLI at staging**: `--gateway-url https://provenance-gateway.dev.datafund.io`. With `X402_NETWORK` not set, the network follows the gateway and is `base-sepolia`
 
 See [docs/x402-setup.md](docs/x402-setup.md) for detailed setup instructions.
 
@@ -403,7 +425,7 @@ When the RPC in use cannot be reached, times out, or does not answer with JSON-R
 ### Testnet setup
 
 1. **Get testnet ETH** (for gas): https://www.alchemy.com/faucets/base-sepolia
-2. **Get testnet USDC** (if using x402): https://faucet.circle.com/. Test USDC works only with the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`); the default gateway charges real USDC on Base mainnet
+2. **Get testnet USDC** (staging gateway only): https://faucet.circle.com/. Test USDC works only with the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`); the default gateway charges real USDC on Base mainnet
 3. **Configure wallet**: Set `PROVENANCE_WALLET_KEY` with your wallet's private key. Only commands that write to the chain, and `chain balance`, need it. `chain get`, `verify`, `lookup` and `status` (without `--set`) work without a key
 
 See [docs/chain-setup.md](docs/chain-setup.md) for detailed setup instructions and [docs/chain-workflows.md](docs/chain-workflows.md) for workflow diagrams.
@@ -641,8 +663,8 @@ swarm-prov-upload stamps info <stamp_id>
 # Prints the batch ID and the expiry the gateway reports: an estimate read right after the top-up,
 # which may not include the extension yet (check it with stamps info).
 # On the default gateway (real USDC on Base mainnet):
-X402_NETWORK=base swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48
-# On the staging gateway (test USDC on Base Sepolia, the default X402_NETWORK):
+swarm-prov-upload --x402 stamps extend <stamp_id> --duration-hours 48
+# On the staging gateway (test USDC on Base Sepolia, the network that gateway gets):
 swarm-prov-upload --gateway-url https://provenance-gateway.dev.datafund.io --x402 stamps extend <stamp_id> --duration-hours 48
 
 # Check stamp health (can it be used for uploads?)
@@ -1038,7 +1060,8 @@ See [examples/README.md](examples/README.md) for the full guide with walkthrough
 │  └─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘     │
 │                                                                                 │
 │  Networks: Base Sepolia (testnet) | Base (mainnet)                             │
-│  Payment: USDC stablecoin via x402 facilitator (https://x402.org)              │
+│  Payment: USDC stablecoin via the gateway's x402 facilitator                   │
+│           (protocol: https://x402.org)                                         │
 └─────────────────────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────────────────┐

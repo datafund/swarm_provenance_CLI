@@ -18,7 +18,7 @@ from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import (GatewayClient, _sanitize_gateway_text, is_insecure_gateway_url,
                                   is_valid_idempotency_key)
-from .core.x402_client import normalize_network
+from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
 from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
@@ -269,7 +269,11 @@ _x402_config = {
     "enabled": config.X402_ENABLED,
     "auto_pay": config.X402_AUTO_PAY,
     "max_auto_pay_usd": config.X402_MAX_AUTO_PAY_USD,
+    # Whether the limit was set (X402_MAX_AUTO_PAY_USD or --max-pay), not the built-in 1.00 (#257)
+    "max_auto_pay_set": config.X402_MAX_AUTO_PAY_USD_SET,
+    # None: the network follows the gateway (#257); see _x402_network()
     "network": normalize_network(config.X402_NETWORK),
+    "network_source": "X402_NETWORK" if config.X402_NETWORK else None,
     "expected_pay_to": config.X402_EXPECTED_PAY_TO,
     # auto | v1 | v2 (#249); kept as written, checked where a client is built
     "protocol": config.X402_PROTOCOL,
@@ -389,6 +393,24 @@ def _format_usdc(raw: int) -> str:
     return f"${raw // 1_000_000}.{raw % 1_000_000:06d}"
 
 
+def _x402_network(gateway_url: Optional[str] = None):
+    """The x402 network in use and where it came from (#257).
+
+    Returns (network, source): source is the setting that chose it
+    ("X402_NETWORK" or "--x402-network"), or None when the network follows
+    the gateway (gateway_url, else the configured gateway URL).
+    """
+    if _x402_config["network"]:
+        return _x402_config["network"], _x402_config.get("network_source") or "X402_NETWORK"
+    return gateway_default_network(gateway_url or _backend_config["gateway_url"]), None
+
+
+def _auto_pay_cap_set() -> bool:
+    """Whether auto-pay may pay on Base mainnet: a limit above 0 was set (#257)."""
+    limit = _auto_pay_limit()
+    return bool(_x402_config.get("max_auto_pay_set") and limit is not None and limit > 0)
+
+
 def _x402_payment_callback(amount_usd: str, description: str, option=None) -> bool:
     """
     Callback for x402 payment confirmation prompts.
@@ -407,9 +429,11 @@ def _x402_payment_callback(amount_usd: str, description: str, option=None) -> bo
     """
     from .core.x402_client import USDC_CONTRACTS
 
-    network = option.network if option is not None else _x402_config["network"]
+    network = option.network if option is not None else _x402_network()[0]
     typer.echo("")
     typer.secho(f"Payment required: {amount_usd} USDC", fg=typer.colors.YELLOW, bold=True)
+    if normalize_network(network) == "base":
+        typer.secho("  Real money: this pays real USDC on Base mainnet.", fg=typer.colors.RED, bold=True)
     typer.echo(f"  For:     {description}")
     typer.echo(f"  Network: {network}")
     if option is not None:
@@ -967,8 +991,9 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
     if _x402_config["enabled"]:
         # An invalid --max-pay already stopped the command in main().
         _check_auto_pay_limit("X402_MAX_AUTO_PAY_USD")
+        network = _x402_network(gateway_url)[0]
         if verbose:
-            typer.echo(f"    x402 payments enabled ({_x402_config['network']})")
+            typer.echo(f"    x402 payments enabled ({network})")
 
         if is_insecure_gateway_url(gateway_url) and not _backend_config.get("_http_warning_shown"):
             typer.secho(
@@ -979,14 +1004,18 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
             _backend_config["_http_warning_shown"] = True
 
         # The CLI shows its own warning above; the library's would repeat it.
+        # Only a limit that was set is passed: the library's built-in one
+        # does not allow auto-pay on Base mainnet (#257)
+        limit = ({"x402_max_auto_pay_usd": _x402_config["max_auto_pay_usd"]}
+                 if _x402_config.get("max_auto_pay_set") else {})
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", exceptions.InsecureGatewayWarning)
             return GatewayClient(
                 base_url=gateway_url,
                 x402_enabled=True,
-                x402_network=_x402_config["network"],
+                x402_network=network,
                 x402_auto_pay=_x402_config["auto_pay"],
-                x402_max_auto_pay_usd=_x402_config["max_auto_pay_usd"],
+                **limit,
                 x402_payment_callback=_x402_payment_callback,
                 x402_on_payment_sent=_record_x402_payment,
                 x402_expected_pay_to=_x402_config["expected_pay_to"],
@@ -2742,10 +2771,15 @@ def x402_status(
     enabled_str = typer.style("Enabled", fg=typer.colors.GREEN) if enabled else typer.style("Disabled", fg=typer.colors.YELLOW)
     typer.echo(f"  Status:       {enabled_str}")
 
-    # Network
-    network = _x402_config["network"]
+    # Network, and what chose it (#257)
+    network, source = _x402_network()
     network_color = typer.colors.CYAN if network == "base-sepolia" else typer.colors.MAGENTA
-    typer.echo(f"  Network:      {typer.style(network, fg=network_color)}")
+    origin = (f"from {source}" if source else
+              f"default for the gateway {redact_url(_backend_config['gateway_url'])}")
+    typer.echo(f"  Network:      {typer.style(network, fg=network_color)} ({origin})")
+    if network == "base":
+        typer.secho("  Note: base is Base mainnet; payments use real USDC on Base mainnet.",
+                    fg=typer.colors.YELLOW)
 
     # Auto-pay settings
     auto_pay = _x402_config["auto_pay"]
@@ -2758,6 +2792,10 @@ def x402_status(
                     "commands that pay will exit with an error.", fg=typer.colors.YELLOW)
     else:
         typer.echo(f"  Max auto-pay: ${_format_max_pay(max_pay)}")
+    if auto_pay and network == "base" and max_pay is not None and not _auto_pay_cap_set():
+        typer.secho("  WARNING: auto-pay is refused on Base mainnet until you set --max-pay or "
+                    "X402_MAX_AUTO_PAY_USD (above 0); the built-in limit does not count.",
+                    fg=typer.colors.YELLOW)
     expected_pay_to = _x402_config.get("expected_pay_to")
     typer.echo(f"  Pay-to pin:   {expected_pay_to or 'none (any recipient the gateway names)'}")
     if expected_pay_to and not re.fullmatch(r"0x[0-9a-fA-F]{40}", expected_pay_to.strip()):
@@ -2856,7 +2894,7 @@ def x402_balance(
         typer.echo("Or keep it in a .env file with mode 600 (chmod 600 .env), never committed.")
         raise typer.Exit(code=1)
 
-    network = _x402_config["network"]
+    network = _x402_network()[0]
 
     try:
         from .core.x402_client import X402Client
@@ -2907,7 +2945,9 @@ def x402_info():
 
     typer.echo("\n3. Fund the wallet with USDC (no ETH needed: the facilitator pays gas).")
     typer.echo(f"   The default gateway ({config.GATEWAY_DEFAULT_URL}) charges")
-    typer.echo("   real USDC on Base mainnet. Pay it with X402_NETWORK=base (or --x402-network base).")
+    typer.echo("   real USDC on Base mainnet. The network follows the gateway: base (real USDC)")
+    typer.echo("   on the default gateway, base-sepolia on the staging gateway. X402_NETWORK or")
+    typer.echo("   --x402-network sets it for any other gateway.")
     typer.echo("   Test USDC on Base Sepolia (https://faucet.circle.com/) works only with the staging gateway:")
     typer.echo(f"   --gateway-url {config.GATEWAY_STAGING_URL}")
     typer.echo("   Or try the rate-limited free tier first, without a wallet: --free")
@@ -2916,17 +2956,19 @@ def x402_info():
     typer.echo("   On the staging gateway:")
     typer.echo(f"   swarm-prov-upload --gateway-url {config.GATEWAY_STAGING_URL} --x402 upload --file data.txt")
     typer.echo("   On the default gateway (real USDC):")
-    typer.echo("   X402_NETWORK=base swarm-prov-upload --x402 upload --file data.txt")
+    typer.echo("   swarm-prov-upload --x402 upload --file data.txt")
 
     typer.echo("\n5. Without auto-pay (--auto-pay or X402_AUTO_PAY=true), the CLI asks before each")
     typer.echo("   payment: check the amount in the prompt before you confirm.")
     typer.echo("   --max-pay (X402_MAX_AUTO_PAY_USD) is the per-payment limit for auto-pay only.")
-    typer.echo("   If you enable auto-pay, keep it small. This software is alpha; spend small amounts:")
-    typer.echo("   X402_NETWORK=base swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file data.txt")
+    typer.echo("   If you enable auto-pay, keep it small. This software is alpha; spend small amounts.")
+    typer.echo("   On the default gateway, auto-pay needs --max-pay (or X402_MAX_AUTO_PAY_USD) above 0:")
+    typer.echo("   swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload --file data.txt")
 
     typer.echo("\nConfiguration options (.env or environment):")
     typer.echo("   X402_ENABLED=true          # Enable by default")
-    typer.echo("   X402_NETWORK=base-sepolia  # default; 'base' for the default gateway (real USDC)")
+    typer.echo("   X402_NETWORK=base          # unset: follows the gateway (base for the default")
+    typer.echo("                              # gateway, real USDC; base-sepolia for others)")
     typer.echo("   X402_AUTO_PAY=false        # Auto-pay without prompts")
     typer.echo("   X402_MAX_AUTO_PAY_USD=1.00 # Max auto-pay per payment")
 
@@ -4783,18 +4825,23 @@ def main(
     auto_pay: Annotated[Optional[bool], typer.Option(
         "--auto-pay/--no-auto-pay",
         show_default=False,
-        help="Auto-pay without prompting (up to --max-pay limit). --no-auto-pay overrides X402_AUTO_PAY."
+        help="Auto-pay without prompting, up to the per-payment limit. --no-auto-pay overrides X402_AUTO_PAY. "
+             "On Base mainnet it needs a limit above 0 from X402_MAX_AUTO_PAY_USD or --max-pay; "
+             "the built-in 1.00 does not count."
     )] = None,
     max_pay: Annotated[Optional[str], typer.Option(
         "--max-pay",
         metavar="FLOAT",  # kept as written, then parsed exactly (#152)
-        help="Maximum auto-pay amount in USD per payment, used only with auto-pay (--auto-pay or X402_AUTO_PAY=true).",
+        help="Maximum auto-pay amount in USD per payment, used only with auto-pay (--auto-pay or X402_AUTO_PAY=true). "
+             "Mainnet auto-pay needs it above 0, not the built-in 1.00.",
         show_default=_max_pay_help_default(),  # X402_MAX_AUTO_PAY_USD, as x402 status shows it (#144)
     )] = None,
     x402_network: Annotated[Optional[str], typer.Option(
         "--x402-network",
         help="x402 network: 'base-sepolia' (test USDC, staging gateway) or 'base' (real USDC, the default gateway); CAIP-2 ids eip155:84532 / eip155:8453 also work.",
-        show_default=_x402_config["network"],  # X402_NETWORK, normalized (#144)
+        # X402_NETWORK, normalized (#144); unset, it follows the gateway (#257)
+        show_default=(_x402_config["network"]
+                      or "follows the gateway: base for the default gateway, base-sepolia for others"),
     )] = None,
     chain: Annotated[Optional[str], typer.Option(
         "--chain",
@@ -4877,6 +4924,7 @@ def main(
         _x402_config["auto_pay"] = auto_pay
     if max_pay is not None:
         _x402_config["max_auto_pay_usd"] = max_pay
+        _x402_config["max_auto_pay_set"] = True
     if x402_network:
         network = normalize_network(x402_network)
         if network not in ("base-sepolia", "base"):
@@ -4886,6 +4934,7 @@ def main(
                         "(or 'eip155:84532' or 'eip155:8453').", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         _x402_config["network"] = network
+        _x402_config["network_source"] = "--x402-network"
 
     # Free tier configuration
     if free is not None:
