@@ -1240,7 +1240,8 @@ def upload(
 
     # Display signature info if signing was used
     if use_signing:
-        _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose)
+        _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose,
+                                 uploaded=json.loads(final_payload_bytes))
 
 
 def _gateway_option(gateway_url: Optional[str]) -> str:
@@ -1262,15 +1263,18 @@ def _gateway_option(gateway_url: Optional[str]) -> str:
     return f"--gateway-url {base} "
 
 
-def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False):
+def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False,
+                             uploaded: Optional[dict] = None):
     """
     After a signed upload, check the notary signature of the stored record and report it.
 
     The gateway's upload answer carries no signed document, so the record is
     read back by its reference (a plain GET: no payment, no free-tier request)
     and checked against the gateway's notary address with the code `download`
-    uses. Prints the signer and time when the signature verifies, and a
-    warning otherwise. The upload has succeeded either way: this never exits.
+    uses. Prints the signer and time when the signature verifies and the
+    record holds the uploaded `data` and `content_hash` (``uploaded``, the
+    document that was sent), and a warning otherwise. The upload has
+    succeeded either way: this never exits.
     """
     from .core.notary_utils import extract_notary_signature, verify_notary_signature
     from .core.gateway_client import _sanitize_gateway_text
@@ -1290,6 +1294,9 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         document = json.loads(gw_client.download_data(reference, verbose=verbose))
     except Exception as e:
         return unconfirmed(f"the stored record could not be read back ({_error_text(e)}).")
+    if uploaded is not None and (not isinstance(document, dict) or any(
+            document.get(field) != uploaded.get(field) for field in ("data", "content_hash"))):
+        return unconfirmed("the stored record does not hold the data that was uploaded.")
     notary_sig = extract_notary_signature(document)
     if notary_sig is None:
         return unconfirmed("the stored record has no notary signature.")
