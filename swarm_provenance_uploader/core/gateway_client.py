@@ -1684,12 +1684,130 @@ class GatewayClient:
 
     # --- Data ---
 
+    def _owner_proof_key(self, private_key: Optional[str] = None) -> Tuple[str, Optional[str]]:
+        """The key that signs owner proofs and a printable name of where it came from.
+
+        Raises:
+            OwnerProofError: If no key is configured. The message never contains the key.
+        """
+        from ..exceptions import OwnerProofError
+
+        key = private_key or self._x402_private_key
+        if key:
+            return key, None
+        from .x402_client import (INVALID_PRIVATE_KEY_ENV_MESSAGE, printable_key_env_name,
+                                  resolve_x402_private_key, x402_private_key_env_name)
+        key, key_name = resolve_x402_private_key()
+        if not key:
+            name = x402_private_key_env_name()
+            if name is None:
+                raise OwnerProofError(f"{INVALID_PRIVATE_KEY_ENV_MESSAGE}, so no x402 key was read "
+                                      "to sign the owner proof.")
+            raise OwnerProofError(
+                "An owner proof is signed with the x402 wallet key, and none is set. "
+                f"Put the key of the wallet that bought the stamp in {printable_key_env_name(name)}.")
+        return key, printable_key_env_name(key_name)
+
+    def owner_proof_signer(self, private_key: Optional[str] = None) -> str:
+        """The address that sign_owner_proof() would sign with, without signing anything.
+
+        Finds and checks the key as sign_owner_proof() does, so a caller can
+        stop before any request when owner proofs cannot be signed (#202).
+
+        Raises:
+            OwnerProofError: If no key is configured, the key is not valid, or
+                eth-account is not installed. The message never contains the key.
+        """
+        from .owner_proof import owner_proof_address
+
+        key, key_name = self._owner_proof_key(private_key)
+        return owner_proof_address(key, key_name=key_name)
+
+    def sign_owner_proof(self, stamp_id: str, private_key: Optional[str] = None,
+                         timestamp: Optional[int] = None):
+        """Sign an owner proof for one upload to a stamp this wallet owns (#202).
+
+        A stamp bought with an x402 payment belongs to the paying wallet, so
+        the proof is signed with the x402 key: `private_key` if given, else
+        this client's `x402_private_key`, else the key in the environment,
+        found as for payments (X402_PRIVATE_KEY, the variable named by
+        X402_PRIVATE_KEY_ENV, or SWARM_X402_PRIVATE_KEY). x402 does not need
+        to be enabled. Pass the result to an upload method as `owner_proof`.
+        To check the key earlier without signing, use owner_proof_signer().
+
+        Returns:
+            OwnerProof
+
+        Raises:
+            OwnerProofError: If no key is configured, the key is not valid, or
+                eth-account is not installed. The message never contains the key.
+            ValueError: If stamp_id is not 64 hex digits.
+        """
+        from .owner_proof import sign_owner_proof
+
+        key, key_name = self._owner_proof_key(private_key)
+        return sign_owner_proof(key, stamp_id, timestamp=timestamp, key_name=key_name)
+
+    def _send_owner_proof_upload(self, url: str, params: dict, files: dict, headers: dict,
+                                 owner_proof, verbose: bool = False) -> requests.Response:
+        """POST an upload that carries an owner proof (#202), on the free tier.
+
+        The request is never paid: X-Payment-Mode is free, and a 402 raises
+        PaymentRequiredError without signing a payment, so an x402 retry never
+        carries the proof. The proof is refused before sending when it is for
+        another stamp, no longer fresh, or would go over plain http to a host
+        that is not this machine. Redirects are not followed, so the proof
+        reaches only this client's gateway.
+        """
+        from ..exceptions import OwnerProofError
+        from .owner_proof import OWNER_PROOF_REUSE_MARGIN_SECONDS, OwnerProof
+
+        if not isinstance(owner_proof, OwnerProof):
+            raise TypeError("owner_proof must be an OwnerProof (see GatewayClient.sign_owner_proof)")
+        if owner_proof.stamp_id != params["stamp_id"]:
+            raise OwnerProofError("The owner proof was signed for another stamp; sign one for "
+                                  f"{params['stamp_id']}.")
+        if not owner_proof.is_fresh():
+            raise OwnerProofError(
+                f"The owner proof is {abs(owner_proof.age()):.0f} s from this computer's clock, past the "
+                f"gateway's 5-minute window less {OWNER_PROOF_REUSE_MARGIN_SECONDS} s; sign a new one.")
+        if is_insecure_gateway_url(self.base_url):
+            raise OwnerProofError(
+                f"Not sending an owner proof over plain http to {urlparse(self.base_url).hostname}: "
+                "anyone on the way could use it. Use an https gateway URL.")
+        headers = {**headers, "X-Payment-Mode": "free", **owner_proof.headers()}
+        if verbose:
+            print(f"DEBUG: Owner proof for {owner_proof.stamp_id}: timestamp {owner_proof.timestamp}, "
+                  f"signer {owner_proof.signer} (signature not shown); free tier, not paid")
+        with requests.Session() as session:
+            # Plain http is allowed only to this machine. Ignore HTTP_PROXY and
+            # the like there, so the proof is never sent in cleartext to a proxy.
+            # https keeps the environment (CA bundle; a proxy sees only a tunnel).
+            session.trust_env = urlparse(self.base_url).scheme != "http"
+            response = session.request("POST", url, params=params, files=files, headers=headers,
+                                       timeout=self.PAID_REQUEST_TIMEOUT, allow_redirects=False)
+        response.x402_payment = None
+        if 300 <= response.status_code < 400:
+            raise requests.exceptions.HTTPError(
+                f"HTTP {response.status_code}: the gateway redirected the owner-proof upload. The "
+                "redirect was not followed, so the proof went only to the configured gateway.",
+                response=response)
+        if response.status_code == 402:
+            code, message = self._gateway_error(response)
+            raise PaymentRequiredError(
+                "Payment required" + (f" ({code})" if code else "") + (f": {message}" if message else ".")
+                + " An upload with an owner proof uses the free tier and is never paid.",
+                code=code, gateway_message=message, free_tier_used=True)
+        return response
+
     def upload_data(
         self,
         data: bytes,
         stamp_id: str,
         content_type: str = "application/json",
         verbose: bool = False,
+        *,
+        owner_proof=None,
     ) -> str:
         """
         Upload data to Swarm via the gateway.
@@ -1699,9 +1817,16 @@ class GatewayClient:
             stamp_id: Postage stamp ID to use
             content_type: Content type of the data
             verbose: Enable debug output
+            owner_proof: An OwnerProof from sign_owner_proof() for an upload to
+                a stamp you own (#202). The upload then goes on the free tier
+                with the proof and is never paid.
 
         Returns:
             The Swarm reference hash.
+
+        Raises:
+            OwnerProofError: If owner_proof is for another stamp, no longer
+                fresh, or the gateway URL is plain http (not loopback).
         """
         url = self._make_url("/api/v1/data/")
         params = {"stamp_id": stamp_id.lower(), "content_type": content_type}
@@ -1721,16 +1846,20 @@ class GatewayClient:
             if self.free_tier:
                 headers["X-Payment-Mode"] = "free"
 
-            # Use _make_paid_request for x402 support
-            response = self._make_paid_request(
-                "POST",
-                url,
-                params=params,
-                files=files,
-                headers=headers,
-                timeout=self.PAID_REQUEST_TIMEOUT,
-                verbose=verbose,
-            )
+            if owner_proof is not None:
+                # Free tier with the proof; never paid (#202)
+                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+            else:
+                # Use _make_paid_request for x402 support
+                response = self._make_paid_request(
+                    "POST",
+                    url,
+                    params=params,
+                    files=files,
+                    headers=headers,
+                    timeout=self.PAID_REQUEST_TIMEOUT,
+                    verbose=verbose,
+                )
             if verbose:
                 print(f"DEBUG: Upload status: {response.status_code}")
             self._raise_for_gateway_error(response)
@@ -2172,6 +2301,8 @@ class GatewayClient:
         sign: str = "notary",
         content_type: str = "application/json",
         verbose: bool = False,
+        *,
+        owner_proof=None,
     ) -> SignedDocumentResponse:
         """
         Upload data to Swarm with notary signing.
@@ -2185,6 +2316,7 @@ class GatewayClient:
             sign: Signing mode, currently only 'notary' is supported
             content_type: Content type (always forced to application/json for signing)
             verbose: Enable debug output
+            owner_proof: An OwnerProof for a stamp you own, as for upload_data (#202).
 
         Returns:
             SignedDocumentResponse with the reference. signed_document is
@@ -2198,6 +2330,7 @@ class GatewayClient:
             InvalidDocumentFormatError: If document is not valid JSON or missing 'data' field
             ValueError: If the gateway does not accept the `sign` option
             ConnectionError: If the request fails, or the gateway sends no reference
+            OwnerProofError: If owner_proof cannot be sent, as for upload_data
         """
         url = self._make_url("/api/v1/data/")
         params = {
@@ -2221,16 +2354,20 @@ class GatewayClient:
             if self.free_tier:
                 headers["X-Payment-Mode"] = "free"
 
-            # Use _make_paid_request for x402 support
-            response = self._make_paid_request(
-                "POST",
-                url,
-                params=params,
-                files=files,
-                headers=headers,
-                timeout=self.PAID_REQUEST_TIMEOUT,
-                verbose=verbose,
-            )
+            if owner_proof is not None:
+                # Free tier with the proof; never paid (#202)
+                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+            else:
+                # Use _make_paid_request for x402 support
+                response = self._make_paid_request(
+                    "POST",
+                    url,
+                    params=params,
+                    files=files,
+                    headers=headers,
+                    timeout=self.PAID_REQUEST_TIMEOUT,
+                    verbose=verbose,
+                )
 
             if verbose:
                 print(f"DEBUG: Upload with signing status: {response.status_code}")
@@ -2285,6 +2422,8 @@ class GatewayClient:
         include_timing: bool = False,
         redundancy: Optional[int] = None,
         verbose: bool = False,
+        *,
+        owner_proof=None,
     ) -> ManifestUploadResponse:
         """Upload a TAR archive as a Swarm manifest.
 
@@ -2300,12 +2439,14 @@ class GatewayClient:
             redundancy: Erasure coding level 0-4. None sends no level, and the
                 gateway uses its default (2).
             verbose: Enable debug output.
+            owner_proof: An OwnerProof for a stamp you own, as for upload_data (#202).
 
         Returns:
             ManifestUploadResponse with reference and file count.
 
         Raises:
             ValueError: If redundancy is not an integer from 0 to 4.
+            OwnerProofError: If owner_proof cannot be sent, as for upload_data.
         """
         if redundancy is not None and (
             isinstance(redundancy, bool) or not isinstance(redundancy, int) or not 0 <= redundancy <= 4
@@ -2342,15 +2483,19 @@ class GatewayClient:
             if self.free_tier:
                 headers["X-Payment-Mode"] = "free"
 
-            response = self._make_paid_request(
-                "POST",
-                url,
-                params=params,
-                files=files,
-                headers=headers,
-                timeout=self.PAID_REQUEST_TIMEOUT,
-                verbose=verbose,
-            )
+            if owner_proof is not None:
+                # Free tier with the proof; never paid (#202)
+                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+            else:
+                response = self._make_paid_request(
+                    "POST",
+                    url,
+                    params=params,
+                    files=files,
+                    headers=headers,
+                    timeout=self.PAID_REQUEST_TIMEOUT,
+                    verbose=verbose,
+                )
 
             if verbose:
                 print(f"DEBUG: Upload manifest status: {response.status_code}")
