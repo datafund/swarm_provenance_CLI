@@ -1072,6 +1072,7 @@ def upload(
     stamp_check_interval: Annotated[int, typer.Option("--stamp-interval", min=0, help="Seconds to wait between stamp usability checks.")] = 20,
     use_pool: Annotated[bool, typer.Option("--usePool", help="Acquire stamp from pool instead of purchasing (gateway only, faster ~5s vs >1min).")] = False,
     sign: Annotated[Optional[str], typer.Option("--sign", help="Sign document with notary service. Value: 'notary' (gateway only).")] = None,
+    owner_proof: Annotated[bool, typer.Option("--owner-proof", help="Upload to a stamp your x402 wallet bought, on the free tier with a signed owner proof instead of a payment. Needs --stamp-id; signs with the x402 key (X402_PRIVATE_KEY).")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output for debugging.")] = False
 ):
     """
@@ -1084,6 +1085,7 @@ def upload(
     Use --size for preset sizes: small, medium, large.
     Use --usePool to acquire from pool (faster, gateway only).
     Use --sign notary to add a notary signature (gateway only).
+    Use --owner-proof with --stamp-id to upload to a stamp you bought, without paying again.
     """
     stamp_id = _validated_stamp_id(stamp_id)
 
@@ -1091,6 +1093,7 @@ def upload(
     use_gateway = _backend_config["backend"] == "gateway"
     gateway_url = _backend_config["gateway_url"]
     local_bee_url = bee_url or _backend_config["bee_url"]
+    _check_owner_proof_options(owner_proof, stamp_id, use_gateway, gateway_url)
 
     # Validate --sign option
     use_signing = False
@@ -1299,6 +1302,10 @@ def upload(
             return _gateway_stamp_info(gw_client, stamp_id, verbose)
         return swarm_client.get_stamp_info(local_bee_url, stamp_id, verbose=verbose)
 
+    if owner_proof:
+        # Before the stamp check: without a usable key, nothing is sent (#202)
+        _check_owner_proof_key_or_exit(_get_gateway_client_with_x402(gateway_url, verbose))
+
     _wait_for_stamp_usable(stamp_id, _get_stamp_info, stamp_source,
                            stamp_check_retries, stamp_check_interval, verbose)
 
@@ -1319,17 +1326,21 @@ def upload(
     if verbose:
         typer.echo(f"    (Using stamp_id: {stamp_id.lower()} in header)")
 
+    proof = None
     try:
         if use_gateway:
             gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
+            if owner_proof:
+                proof = _sign_owner_proof_or_exit(gw_client, stamp_id)
             if use_signing:
                 # Upload with notary signing
                 result = gw_client.upload_data_with_signing(
-                    final_payload_bytes, stamp_id, sign="notary", verbose=verbose
+                    final_payload_bytes, stamp_id, sign="notary", verbose=verbose, owner_proof=proof
                 )
                 swarm_ref_hash = result.reference
             else:
-                swarm_ref_hash = gw_client.upload_data(final_payload_bytes, stamp_id, verbose=verbose)
+                swarm_ref_hash = gw_client.upload_data(final_payload_bytes, stamp_id, verbose=verbose,
+                                                       owner_proof=proof)
         else:
             swarm_ref_hash = swarm_client.upload_data(local_bee_url, final_payload_bytes, stamp_id, verbose=verbose)
     except exceptions.NotaryNotEnabledError:
@@ -1344,12 +1355,15 @@ def upload(
         typer.secho(f"\nERROR: Invalid document format for signing: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
     except exceptions.PaymentRequiredError as e:
+        if proof is not None:
+            _report_owner_proof_payment_required(e)
         _report_payment_required(e)
     except exceptions.PaymentOutcomeUnknownError as e:
         _report_payment_outcome(e, "the upload", final_step=True, missing="Swarm reference")
     except typer.Exit:
         raise  # already reported, e.g. an invalid auto-pay limit (#152)
     except Exception as e:
+        _report_owner_access_error(e, proof)
         typer.secho(f"ERROR: Failed uploading data: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
@@ -1451,6 +1465,164 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         msg_format = notary_sig.get("signed_message_format")
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
+
+
+# --- Owner proofs (#202) ---
+
+def _owner_proof_option_error(error: str, message: str) -> NoReturn:
+    _json_error(error, message)
+    typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=1)
+
+
+def _check_owner_proof_options(owner_proof: bool, stamp_id: Optional[str], use_gateway: bool,
+                               gateway_url: str) -> None:
+    """Exit 1 before any request when --owner-proof cannot be used."""
+    if not owner_proof:
+        return
+    if not use_gateway:
+        _owner_proof_option_error("configuration_error",
+                                  "--owner-proof requires the gateway backend. Use --backend gateway")
+    if not stamp_id:
+        _owner_proof_option_error("invalid_input",
+                                  "--owner-proof requires --stamp-id: it proves that you own an existing stamp.")
+    if is_insecure_gateway_url(gateway_url):
+        _owner_proof_option_error(
+            "configuration_error",
+            f"--owner-proof is not sent over plain http ({redact_urls(gateway_url)}): anyone on the "
+            "way could use the proof. Use an https gateway URL.")
+
+
+def _owner_proof_key_error(e: exceptions.OwnerProofError) -> NoReturn:
+    if e.install:
+        _json_error("missing_dependencies", str(e), install=e.install)
+    else:
+        _json_error("configuration_error", str(e))
+    typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+    raise typer.Exit(code=1)
+
+
+def _check_owner_proof_key_or_exit(gw_client: GatewayClient) -> None:
+    """Find and check the x402 key before the first request, or exit 1 (#202).
+
+    Nothing is signed here: the proof is signed just before the upload, so its
+    5-minute window starts as late as possible.
+    """
+    try:
+        gw_client.owner_proof_signer()
+    except exceptions.OwnerProofError as e:
+        _owner_proof_key_error(e)
+
+
+def _sign_owner_proof_or_exit(gw_client: GatewayClient, stamp_id: str):
+    """Sign the owner proof for this upload with the x402 key, or exit 1."""
+    try:
+        proof = gw_client.sign_owner_proof(stamp_id)
+    except exceptions.OwnerProofError as e:
+        _owner_proof_key_error(e)
+    typer.echo(f"Signed an owner proof with the x402 wallet {proof.signer}.")
+    if _x402_config["enabled"]:
+        typer.echo("The upload goes on the free tier with the owner proof, so nothing is paid for it "
+                   "(--x402 is not used for this upload).")
+    return proof
+
+
+def _gateway_clock_offset(response) -> str:
+    """ " (the gateway's clock is about N s ahead of ...)" from the Date header, or ""."""
+    from email.utils import parsedate_to_datetime
+
+    try:
+        offset = parsedate_to_datetime(response.headers.get("Date")).timestamp() - time.time()
+    except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
+        return ""
+    if abs(offset) < 5:
+        return ""
+    direction = "ahead of" if offset > 0 else "behind"
+    return f" (the gateway's clock is about {abs(offset):.0f} s {direction} this computer's)"
+
+
+def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> NoReturn:
+    """A 402 to an owner-proof upload: the free tier was refused; nothing was signed or paid."""
+    message = f"The gateway asked for a payment for the owner-proof upload. {e}"
+    _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
+    typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    typer.echo("No payment was signed or made. To pay for the upload from the wallet that owns the "
+               "stamp instead, run the command with --x402 and without --owner-proof.", err=True)
+    raise typer.Exit(code=1)
+
+
+def _gateway_error_fields(e: Exception) -> dict:
+    """{"code", "status"} of an HTTP error answer behind e, for a JSON error document; {} for other errors.
+
+    `status` comes from any requests HTTPError with a response, also a page
+    the gateway did not write (a proxy's 502) or a refused redirect. `code`
+    is included only when the gateway sent one (GatewayHTTPError).
+    """
+    import requests
+
+    cause = e if isinstance(e, requests.exceptions.HTTPError) else e.__cause__
+    if not isinstance(cause, requests.exceptions.HTTPError) or cause.response is None:
+        return {}
+    code = cause.code if isinstance(cause, exceptions.GatewayHTTPError) else None
+    fields = {"code": code} if code else {}
+    fields["status"] = cause.response.status_code
+    return fields
+
+
+def _report_owner_access_error(e: Exception, proof) -> None:
+    """Report 401 OWNER_PROOF_INVALID and 403 STAMP_OWNERSHIP_DENIED of an upload, then exit 1.
+
+    Returns without output for any other error. proof is the OwnerProof
+    sent, or None when the upload had none.
+    """
+    cause = e if isinstance(e, exceptions.GatewayHTTPError) else e.__cause__
+    if not isinstance(cause, exceptions.GatewayHTTPError):
+        return
+    message = (cause.gateway_message or "").lower()
+    if cause.code == "OWNER_PROOF_INVALID" and proof is not None:
+        headline = "Owner proof refused"
+        if "stale or in the future" in message:
+            hint = ("Check this computer's clock: the gateway accepts an owner proof only within 5 "
+                    "minutes of its own clock" + _gateway_clock_offset(cause.response) + ". The proof "
+                    "is signed just before the upload, so an upload that takes longer can also pass the window.")
+        elif "already been used" in message or "restarted" in message or "in use" in message:
+            hint = "Run the command again: it signs a new owner proof."
+        else:
+            # A proof signed with the wrong key is still valid and gets 403, so a
+            # 401 here means the gateway could not read the X-Owner-* headers.
+            hint = ("The gateway could not read the owner proof: something between this computer and "
+                    "the gateway (for example a proxy) may have changed or dropped the X-Owner-Timestamp "
+                    "and X-Owner-Signature headers. Run the command again to sign a new owner proof.")
+    elif cause.code == "STAMP_OWNERSHIP_DENIED":
+        # The reason is one of swarm_connect's check_access refusals
+        headline = "Upload refused"
+        unpaid = _backend_config["free_tier"] or not _x402_config["enabled"]
+        if "gateway pool" in message:
+            hint = ("This stamp is in the gateway's pool and belongs to no one yet, so nobody can "
+                    "upload to it directly. Take a stamp from the pool with --usePool (instead of "
+                    "--stamp-id): it then belongs to you.")
+        elif "not registered" in message:
+            hint = ("No wallet owns this stamp on this gateway, for example because it expired or was "
+                    "bought through another gateway. Use a stamp this gateway lists for your wallet "
+                    "(swarm-prov-upload stamps list --wallet <address>), or buy a new one.")
+        elif "stamp owned by" in message and proof is not None:
+            hint = (f"The x402 wallet {proof.signer} does not own this stamp. A stamp belongs to the "
+                    "wallet that paid for it: set the x402 key of that wallet.")
+        elif "stamp owned by" in message and unpaid:
+            hint = ("If your x402 wallet bought this stamp, add --owner-proof to upload to it on the "
+                    "free tier with a signed owner proof.")
+        elif proof is not None:
+            hint = (f"The gateway refused this stamp for the x402 wallet {proof.signer}; "
+                    "its message above gives the reason.")
+        else:
+            return
+    else:
+        return
+    text = f"{headline}: {redact_urls(str(cause))}"
+    _json_error("upload_failed", text, step="upload", code=cause.code, status=cause.status_code, hint=hint)
+    typer.secho(f"ERROR: {text}", fg=typer.colors.RED, err=True)
+    typer.echo(hint, err=True)
+    raise typer.Exit(code=1)
 
 
 _ETH_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -1843,6 +2015,7 @@ def upload_collection(
     stamp_check_retries: Annotated[int, typer.Option("--stamp-retries", min=1, help="Number of times to check for stamp usability.")] = 12,
     stamp_check_interval: Annotated[int, typer.Option("--stamp-interval", min=0, help="Seconds to wait between stamp usability checks.")] = 20,
     output_json: Annotated[bool, typer.Option("--json", help="Output result as JSON.")] = False,
+    owner_proof: Annotated[bool, typer.Option("--owner-proof", help="Upload to a stamp your x402 wallet bought, on the free tier with a signed owner proof instead of a payment. Needs --stamp-id; signs with the x402 key (X402_PRIVATE_KEY).")] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output for debugging.")] = False,
 ):
     """Upload a directory as a Swarm manifest (collection).
@@ -1865,6 +2038,7 @@ def upload_collection(
             fg=typer.colors.RED, err=True,
         )
         raise typer.Exit(code=1)
+    _check_owner_proof_options(owner_proof, stamp_id, True, _backend_config["gateway_url"])
 
     # Validate directory
     dir_path = Path(directory).resolve()
@@ -1985,11 +2159,16 @@ def upload_collection(
                 _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
 
+        if owner_proof:
+            # Before the stamp check: without a usable key, nothing is sent (#202)
+            _check_owner_proof_key_or_exit(gw_client)
+
         # Wait until the stamp is usable: the gateway cannot upload to it before that
         _wait_for_stamp_usable(stamp_id, lambda: _gateway_stamp_info(gw_client, stamp_id, verbose),
                                stamp_source, stamp_check_retries, stamp_check_interval, verbose)
 
         # Upload manifest
+        proof = _sign_owner_proof_or_exit(gw_client, stamp_id) if owner_proof else None
         typer.echo("Uploading collection to Swarm...")
         not_returned = None  # with --json: the upload worked but its result cannot be returned
         try:
@@ -2000,8 +2179,11 @@ def upload_collection(
                 include_timing=verbose,
                 redundancy=redundancy,
                 verbose=verbose,
+                owner_proof=proof,
             )
         except exceptions.PaymentRequiredError as e:
+            if proof is not None:
+                _report_owner_proof_payment_required(e)
             _report_payment_required(e)
         except exceptions.PaymentOutcomeUnknownError as e:
             if output_json and isinstance(e, exceptions.PaymentDeliveredNotStoredError):
@@ -2010,7 +2192,9 @@ def upload_collection(
                 _report_payment_outcome(e, "the collection upload", final_step=True,
                                         missing="Swarm reference")
         except Exception as e:
-            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload")
+            _report_owner_access_error(e, proof)
+            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload",
+                        **_gateway_error_fields(e))
             typer.secho(f"ERROR: Failed uploading collection: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:

@@ -389,6 +389,22 @@ class SignatureVerificationError(NotaryError):
         self.reason = reason
 
 
+# --- Owner Proof Exceptions ---
+
+class OwnerProofError(ProvenanceError):
+    """An owner proof (#202) cannot be signed or sent.
+
+    Raised before anything is sent: no key is configured, the key is not
+    valid, eth-account is not installed (`install` then holds the pip
+    command), or the proof is stale, for another stamp, or would go to a
+    plain-http gateway. The message never contains the key.
+    """
+
+    def __init__(self, message: str, install: str = None):
+        super().__init__(message)
+        self.install = install
+
+
 # --- Chain / Blockchain Exceptions ---
 # Canonical definitions live in chain/exceptions.py; re-exported here
 # for backward compatibility. The re-export is lazy: chain/exceptions.py
