@@ -1270,8 +1270,9 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
 
     The gateway's upload answer carries no signed document, so the record is
     read back by its reference (a plain GET: no payment, no free-tier request)
-    and checked against the gateway's notary address with the code `download`
-    uses. Prints the signer and time when the signature verifies and the
+    and checked with the same signature check as `download`, always against
+    the notary address from the gateway's /notary/info (NOTARY_ADDRESS is
+    not used). Prints the signer and time when the signature verifies and the
     record holds the uploaded `data` and `content_hash` (``uploaded``, the
     document that was sent), and a warning otherwise. The upload has
     succeeded either way: this never exits.
