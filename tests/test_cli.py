@@ -1857,7 +1857,8 @@ class TestUploadWithSign:
             message="Data uploaded successfully",
         )
         mock_client.download_data.return_value = json.dumps({
-            "data": "base64data",
+            "data": "dGVzdCBwcm92ZW5hbmNlIGRhdGE=",
+            "content_hash": "46cfa4e312ca76722213cdd0f21f8bd827e7f105282a359da5f5c067a0c53502",
             "signatures": [
                 {
                     "type": "notary",
@@ -1967,13 +1968,17 @@ class TestSignedUploadConfirmation:
         from eth_account import Account
         return Account.from_key(key).address
 
-    def _stored_record(self, signing_key=None):
-        """The record as the gateway stores it: signed over `data` when a key is given."""
+    def _stored_record(self, signing_key=None, data="dGVzdCBwcm92ZW5hbmNlIGRhdGE="):
+        """The record as the gateway stores it: signed over `data` when a key is given.
+
+        The default data and content_hash are those of the uploaded "test provenance data".
+        """
         import hashlib
         from eth_account import Account
         from eth_account.messages import encode_defunct
 
-        record = {"data": "dGVzdCBwcm92ZW5hbmNlIGRhdGE=", "content_hash": "c" * 64, "stamp_id": DUMMY_STAMP}
+        record = {"data": data, "content_hash": hashlib.sha256(b"test provenance data").hexdigest(),
+                  "stamp_id": DUMMY_STAMP}
         if signing_key:
             data_hash = hashlib.sha256(
                 json.dumps(record["data"], sort_keys=True, separators=(",", ":")).encode()
@@ -2055,6 +2060,25 @@ class TestSignedUploadConfirmation:
         assert "Signature added" not in result.output
         assert "could not be confirmed" in result.output
         assert "Signer mismatch" in result.output
+
+    def test_warns_when_the_stored_record_holds_other_data(self, requests_mock, tmp_path):
+        # Validly signed by the gateway's notary, but over data that is not the upload's
+        stored = self._stored_record(self.NOTARY_KEY, data="b3RoZXIgZGF0YQ==")
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert "does not hold the data that was uploaded" in result.output
+
+    def test_warns_when_the_stored_record_has_another_content_hash(self, requests_mock, tmp_path):
+        stored = self._stored_record(self.NOTARY_KEY)
+        stored["content_hash"] = "c" * 64
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "does not hold the data that was uploaded" in result.output
 
     def test_warns_when_the_stored_record_cannot_be_read_back(self, requests_mock, tmp_path):
         result = self._signed_upload(requests_mock, tmp_path, None)
