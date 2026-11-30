@@ -1972,8 +1972,13 @@ def stamps_list(
         typer.echo(header + (" Label" if full else ""))
         typer.echo("-" * (len(header) - 1 + (6 if full else 0)))
 
+        from .core.file_utils import is_stamp_id
         for stamp in result.stamps:
-            stamp_id_str = stamp.batchID if full else f"{stamp.batchID[:8]}...{stamp.batchID[-8:]}"
+            # Gateway-sent: printed only when it is a stamp ID, so it cannot carry terminal controls
+            if not is_stamp_id(stamp.batchID):
+                stamp_id_str = "(not a stamp ID)"
+            else:
+                stamp_id_str = stamp.batchID if full else f"{stamp.batchID[:8]}...{stamp.batchID[-8:]}"
             # Pad before styling: colour codes would count towards the width
             usable_str = _format_usable(stamp.usable, 8)
             ttl_str = _format_ttl(stamp.batchTTL)
@@ -2023,7 +2028,7 @@ def stamps_info(
                 raise typer.Exit(code=1)
 
             typer.echo(f"\nStamp Details:")
-            typer.echo(f"  Batch ID:    {stamp.batchID}")
+            typer.echo(f"  Batch ID:    {stamp_id}")  # the validated ID asked for, not the gateway's text
             typer.echo(f"  Usable:      {_format_usable(stamp.usable)}")
             # `local`: the batch is on this gateway's node. The gateway sends no `exists`.
             typer.echo(f"  Local:       {'Unknown' if stamp.local is None else 'Yes' if stamp.local else 'No'}")
@@ -2040,7 +2045,7 @@ def stamps_info(
                 raise typer.Exit(code=1)
 
             typer.echo(f"\nStamp Details:")
-            typer.echo(f"  Batch ID:    {stamp_info.get('batchID', 'N/A')}")
+            typer.echo(f"  Batch ID:    {stamp_id}")
             typer.echo(f"  Usable:      {'Yes' if stamp_info.get('usable') else 'No'}")
             typer.echo(f"  Exists:      {'Yes' if stamp_info.get('exists') else 'No'}")
             ttl = stamp_info.get('batchTTL')
