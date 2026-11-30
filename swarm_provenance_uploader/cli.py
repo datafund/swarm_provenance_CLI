@@ -2189,23 +2189,24 @@ def stamps_pool_status(
         typer.echo(f"\n  Availability by size:")
         size_names = {"17": "small", "20": "medium", "22": "large"}
         for depth_str, count in status.current_levels.items():
-            size_name = size_names.get(depth_str, f"depth-{depth_str}")
+            # Gateway-sent text below is cleaned of control characters before printing
+            size_name = size_names.get(depth_str, f"depth-{_sanitize_gateway_text(str(depth_str), limit=10)}")
             target = status.reserve_config.get(depth_str, 0)
             available = len(status.available_stamps.get(depth_str, []))
             status_color = typer.colors.GREEN if available > 0 else typer.colors.RED
-            typer.echo(f"    {size_name:<8} (depth {depth_str}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
+            typer.echo(f"    {size_name:<8} (depth {_sanitize_gateway_text(str(depth_str), limit=10)}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
 
         # Maintenance info
         if status.last_check:
-            typer.echo(f"\n  Last check:   {status.last_check}")
+            typer.echo(f"\n  Last check:   {_sanitize_gateway_text(status.last_check)}")
         if status.next_check:
-            typer.echo(f"  Next check:   {status.next_check}")
+            typer.echo(f"  Next check:   {_sanitize_gateway_text(status.next_check)}")
 
         # Errors
         if status.errors:
             typer.echo(f"\n  Errors:")
             for error in status.errors:
-                typer.secho(f"    - {error}", fg=typer.colors.RED)
+                typer.secho(f"    - {_sanitize_gateway_text(str(error), limit=500)}", fg=typer.colors.RED)
 
     except exceptions.PoolNotEnabledError:
         typer.secho("Pool is not enabled on this gateway.", fg=typer.colors.YELLOW)
@@ -2239,7 +2240,8 @@ def stamps_check(
 
         typer.echo(f"\nStamp Health Check:")
         typer.echo("-" * 50)
-        typer.echo(f"  Stamp ID:   {health.stamp_id[:16]}...{health.stamp_id[-8:]}")
+        # The validated ID asked for, not the gateway's text; other gateway text is cleaned
+        typer.echo(f"  Stamp ID:   {stamp_id[:16]}...{stamp_id[-8:]}")
 
         # Can upload status
         if health.can_upload:
@@ -2251,25 +2253,29 @@ def stamps_check(
         if health.errors:
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
-                typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.RED)
+                typer.secho(f"    [{_sanitize_gateway_text(issue.code)}] "
+                            f"{_sanitize_gateway_text(issue.message, limit=500)}", fg=typer.colors.RED)
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {key}: {value}")
+                        typer.echo(f"      {_sanitize_gateway_text(str(key))}: "
+                                   f"{_sanitize_gateway_text(str(value), limit=200)}")
 
         # Warnings (non-blocking)
         if health.warnings:
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
-                typer.secho(f"    [{issue.code}] {issue.message}", fg=typer.colors.YELLOW)
+                typer.secho(f"    [{_sanitize_gateway_text(issue.code)}] "
+                            f"{_sanitize_gateway_text(issue.message, limit=500)}", fg=typer.colors.YELLOW)
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {key}: {value}")
+                        typer.echo(f"      {_sanitize_gateway_text(str(key))}: "
+                                   f"{_sanitize_gateway_text(str(value), limit=200)}")
 
         # Detailed status (verbose only)
         if health.status and verbose:
             typer.echo(f"\n  Detailed status:")
             for key, value in health.status.items():
-                typer.echo(f"    {key}: {value}")
+                typer.echo(f"    {_sanitize_gateway_text(str(key))}: {_sanitize_gateway_text(str(value), limit=200)}")
 
         # Exit with error code if can't upload
         if not health.can_upload:
