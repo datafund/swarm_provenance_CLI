@@ -1273,6 +1273,11 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     warning otherwise. The upload has succeeded either way: this never exits.
     """
     from .core.notary_utils import extract_notary_signature, verify_notary_signature
+    from .core.gateway_client import _sanitize_gateway_text
+
+    def _error_text(e: Exception) -> str:
+        # Text from the network: no credentials in URLs, no control or bidi characters
+        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
 
     def unconfirmed(reason: str):
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
@@ -1284,14 +1289,14 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     try:
         document = json.loads(gw_client.download_data(reference, verbose=verbose))
     except Exception as e:
-        return unconfirmed(f"the stored record could not be read back ({e}).")
+        return unconfirmed(f"the stored record could not be read back ({_error_text(e)}).")
     notary_sig = extract_notary_signature(document)
     if notary_sig is None:
         return unconfirmed("the stored record has no notary signature.")
     try:
         expected_address = gw_client.get_notary_info(verbose=verbose).address
     except Exception as e:
-        return unconfirmed(f"the gateway's notary address could not be fetched ({e}).")
+        return unconfirmed(f"the gateway's notary address could not be fetched ({_error_text(e)}).")
     if not expected_address:
         return unconfirmed("the gateway reports no notary address.")
     is_valid, error_msg = verify_notary_signature(document, expected_address)
