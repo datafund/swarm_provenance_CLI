@@ -20,7 +20,7 @@ from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_vali
 from .core.x402_client import normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
-from .chain.redact import redact_url, redact_urls
+from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
 
 # --json (#211, #241): the stream that gets the command's JSON document (None
 # when JSON output is off), and whether the document has been written.
@@ -1243,6 +1243,25 @@ def upload(
         _report_upload_signature(gw_client, gateway_url, swarm_ref_hash, verbose)
 
 
+def _gateway_option(gateway_url: Optional[str]) -> str:
+    """`--gateway-url <url> ` for a command the user is told to run, or "" for the default gateway.
+
+    Only the scheme, host and port are kept (redact_url): credentials, path
+    and query of the URL are never printed.
+    """
+    if not gateway_url or gateway_url.strip().rstrip("/") == config.GATEWAY_DEFAULT_URL:
+        return ""
+    base = redact_url(gateway_url)
+    if base.endswith("/" + REDACTED):
+        base = base[: -len(REDACTED) - 1]
+    base = base.rstrip("/")
+    if base == REDACTED:
+        base = "<url>"
+    if base == config.GATEWAY_DEFAULT_URL:
+        return ""
+    return f"--gateway-url {base} "
+
+
 def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False):
     """
     After a signed upload, check the notary signature of the stored record and report it.
@@ -1259,7 +1278,8 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
                     fg=typer.colors.YELLOW, err=True)
         typer.echo(f"The upload itself succeeded. To check the stored record: "
-                   f"swarm-prov-upload download {reference} --require-signature", err=True)
+                   f"swarm-prov-upload {_gateway_option(gateway_url)}download {reference} --require-signature",
+                   err=True)
 
     try:
         document = json.loads(gw_client.download_data(reference, verbose=verbose))
