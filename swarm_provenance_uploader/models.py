@@ -252,11 +252,15 @@ class SignedDocumentResponse(BaseModel):
 
     Contains the Swarm reference. The gateway does not return the signed
     document: download the reference to read the stored record and its signature.
+
+    signed_document is kept for library compatibility and is always None:
+    GatewayClient.upload_data_with_signing() does not read it from the
+    gateway's answer.
     """
     reference: str = Field(description="Swarm reference hash")
     signed_document: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="The signed document, if the answer carried one (the gateway sends none)"
+        description="Always None; kept for compatibility (the upload answer is not read for it)"
     )
     message: Optional[str] = Field(default=None, description="Status message")
 

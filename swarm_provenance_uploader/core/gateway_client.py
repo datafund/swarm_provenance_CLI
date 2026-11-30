@@ -1949,9 +1949,10 @@ class GatewayClient:
             verbose: Enable debug output
 
         Returns:
-            SignedDocumentResponse with the reference. The gateway's answer
-            carries no signed document, so signed_document is None: read the
-            stored record back with download_data() to see its signature.
+            SignedDocumentResponse with the reference. signed_document is
+            always None: the gateway's answer carries no signed document and
+            the field is not read from it. Read the stored record back with
+            download_data() to see its signature.
 
         Raises:
             NotaryNotEnabledError: If notary is not enabled
@@ -2021,22 +2022,14 @@ class GatewayClient:
                 data_response = response.json()
 
                 # The gateway answers with the reference (and message, expires_at,
-                # timing); it sends no signed_document
+                # timing); it sends no signed document, and none is read (#172)
                 reference = self._require_reference(data_response, response, "upload data with signing")
-                signed_doc = data_response.get("signed_document")
                 message = data_response.get("message")
 
             if verbose:
                 print(f"DEBUG: Upload reference: {reference}")
-                if signed_doc:
-                    sigs = signed_doc.get("signatures", [])
-                    print(f"DEBUG: Document has {len(sigs)} signature(s)")
 
-            return SignedDocumentResponse(
-                reference=reference,
-                signed_document=signed_doc,
-                message=message,
-            )
+            return SignedDocumentResponse(reference=reference, message=message)
 
         except (NotaryNotEnabledError, NotaryNotConfiguredError, InvalidDocumentFormatError):
             raise
