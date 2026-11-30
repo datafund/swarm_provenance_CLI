@@ -1995,7 +1995,8 @@ class TestStampLifecycleHelper:
                                   return_value=subprocess.CompletedProcess([], 0, "", ""))
         assert mod.stamp_extend(FAKE_STAMP_ID) is True
         cmd = run.call_args[0][0]
-        assert cmd[:4] == ["swarm-prov-upload", "--free", "stamps", "extend"]
+        # --no-x402: no payment even when X402_ENABLED=true is set
+        assert cmd[:5] == ["swarm-prov-upload", "--free", "--no-x402", "stamps", "extend"]
         assert "--x402" not in cmd
 
 
