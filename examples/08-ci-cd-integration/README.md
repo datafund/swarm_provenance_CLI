@@ -25,7 +25,7 @@ By archiving artifacts to Swarm with a provenance standard, each build gets a co
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
