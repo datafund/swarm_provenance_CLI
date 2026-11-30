@@ -2002,7 +2002,7 @@ class TestSignedUploadConfirmation:
         stored is the record served for the new reference, or None for HTTP 404.
         gw is the gateway URL the mocks answer on (default: the default gateway).
         """
-        gw = gw or self.GW
+        gw = (gw or self.GW).rstrip("/")
         test_file = tmp_path / "data.txt"
         test_file.write_text("test provenance data")
         requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}", json={
@@ -2108,6 +2108,34 @@ class TestSignedUploadConfirmation:
     def test_the_gateway_option_keeps_only_scheme_host_and_port(self, url, option):
         from swarm_provenance_uploader.cli import _gateway_option
         assert _gateway_option(url) == option
+
+    # The client joins API paths to the host, so the mocks answer on scheme, credentials and host
+    SECRET_GW = "https://user:secret@gw.example.org/prefix?key=abc"
+    SECRET_GW_HOST = "https://user:secret@gw.example.org"
+
+    @pytest.mark.parametrize("signed", [True, False], ids=["verified", "warning"])
+    def test_a_gateway_url_with_credentials_is_never_printed(self, requests_mock, tmp_path, signed):
+        stored = self._stored_record(self.NOTARY_KEY) if signed else None
+        result = self._signed_upload(requests_mock, tmp_path, stored, "--gateway-url", self.SECRET_GW,
+                                     gw=self.SECRET_GW_HOST)
+
+        assert result.exit_code == 0, result.output
+        assert ("Signature added" in result.output) is signed
+        assert ("could not be confirmed" in result.output) is not signed
+        assert "gw.example.org" in result.output
+        for leaked in ("secret", "prefix", "key=abc"):
+            assert leaked not in result.output
+
+    def test_the_signer_in_a_mismatch_warning_is_cleaned(self, requests_mock, tmp_path):
+        stored = self._stored_record(self.FOREIGN_KEY)
+        stored["signatures"][0]["signer"] = "0xabc\x07\u202edef"
+        result = self._signed_upload(requests_mock, tmp_path, stored)
+
+        assert result.exit_code == 0, result.output
+        assert "could not be confirmed" in result.output
+        assert "Signer mismatch" in result.output
+        assert "\x07" not in result.output
+        assert "\u202e" not in result.output
 
     def test_the_check_command_has_no_gateway_option_for_the_default_gateway(self, requests_mock, tmp_path):
         result = self._signed_upload(requests_mock, tmp_path, None)
