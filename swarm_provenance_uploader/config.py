@@ -24,9 +24,21 @@ PAYMENT_SETTING_NAMES = ("X402_ENABLED", "X402_AUTO_PAY", "X402_MAX_AUTO_PAY_USD
 DOTENV_PATH = _dotenv_path or None
 DOTENV_PAYMENT_SETTINGS = []
 if _dotenv_path:
-    DOTENV_PAYMENT_SETTINGS = [name for name, value in dotenv_values(_dotenv_path).items()
+    _dotenv_values = dotenv_values(_dotenv_path)
+    DOTENV_PAYMENT_SETTINGS = [name for name, value in _dotenv_values.items()
                                if name in PAYMENT_SETTING_NAMES and value is not None
                                and name not in os.environ]
+    # X402_PRIVATE_KEY_ENV and CHAIN_WALLET_KEY_ENV name the variable that holds a
+    # key. When that variable comes from the .env, name it too: only a valid
+    # name that does not look like a key (the rule of x402_private_key_env_name)
+    import re as _re
+    for _pointer in ("X402_PRIVATE_KEY_ENV", "CHAIN_WALLET_KEY_ENV"):
+        _name = (os.environ.get(_pointer) or _dotenv_values.get(_pointer) or "").strip()
+        if (_re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", _name) and not _re.search(r"[0-9a-fA-F]{32,}", _name)
+                and not _re.fullmatch(r"[0-9a-fA-F]+", _name)
+                and _dotenv_values.get(_name) is not None and _name not in os.environ
+                and _name not in DOTENV_PAYMENT_SETTINGS):
+            DOTENV_PAYMENT_SETTINGS.append(_name)
     load_dotenv(_dotenv_path)
 
 # --- Defaults ---
