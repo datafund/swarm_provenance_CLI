@@ -202,15 +202,18 @@ def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
 USE_FREE_TIER = "Use --free for the free tier."
 
 
-def paying_instead_warning(offers_mainnet: bool, flag: str = "--x402") -> str:
+def paying_instead_warning(offers_mainnet: bool, flag: Optional[str] = "--x402") -> str:
     """The real-money warning that goes with paying through --x402 instead (#254).
 
     flag is how paying is named: "--x402", or with the protocol setting that
     pays the offered x402 version, such as "--x402 --x402-protocol v2 (or auto)".
+    None when the text right before it already names the way to pay: the
+    warning then says "Paying that way" and does not repeat the flag.
     """
+    how = "Paying that way" if flag is None else f"Paying with {flag} instead"
     if offers_mainnet:
-        return f"Paying with {flag} instead spends real USDC on Base mainnet."
-    return f"Paying with {flag} instead spends USDC; on Base mainnet that is real money."
+        return f"{how} spends real USDC on Base mainnet."
+    return f"{how} spends USDC; on Base mainnet that is real money."
 
 
 def _offers_mainnet(accepts) -> bool:
@@ -315,9 +318,10 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
     if resets_at:
         others.append(f"wait until the allowance resets at {resets_at}")
     way = f" Or {', or '.join(others)}." if others else ""
-    # The refusal names --x402-protocol: only with the real-money warning (#254)
+    # The refusal names --x402-protocol: the real-money warning follows, without
+    # naming it again (#254)
     if offered_version in (1, 2):
-        way += " " + paying_instead_warning(_offers_mainnet(accepts), f"--x402-protocol v{offered_version}")
+        way += " " + paying_instead_warning(_offers_mainnet(accepts), None)
     # summary: the message without the advice, for a caller that gives its own
     # (the CLI, whose advice line states which x402 version the gateway takes).
     # That leaves only the fact that payable_requirements() signed nothing.
@@ -1894,11 +1898,14 @@ class GatewayClient:
                     and isinstance(body.get("detail"), dict):
                 body = body["detail"]
             accepts = body.get("accepts") if isinstance(body, dict) else None
+            accepts = accepts if isinstance(accepts, list) else []
+            # Also the v2 PAYMENT-REQUIRED header's offers, read as when paying
+            _, offered = _offered_amounts(body, response.headers, accepts)
             raise PaymentRequiredError(
                 "Payment required" + (f" ({code})" if code else "") + (f": {message}" if message else ".")
                 + " An upload with an owner proof uses the free tier and is never paid.",
                 code=code, gateway_message=message, free_tier_used=True,
-                offers_mainnet=_offers_mainnet(accepts if isinstance(accepts, list) else []))
+                offers_mainnet=_offers_mainnet(accepts) or _offers_mainnet(offered))
         return response
 
     def upload_data(

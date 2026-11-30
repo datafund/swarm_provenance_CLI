@@ -868,9 +868,9 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
                    f"auto){free}{wait}.", err=True)
     else:
         typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
-    # --x402-protocol only with the real-money warning (#254)
-    flag = f"--x402-protocol v{offered}" if offered in (1, 2) else "--x402-protocol auto"
-    typer.echo(paying_instead_warning(_offers_mainnet(e.payment_options), flag), err=True)
+    # The advice above names --x402-protocol: the real-money warning follows,
+    # without naming it again (#254)
+    typer.echo(paying_instead_warning(_offers_mainnet(e.payment_options), None), err=True)
     raise typer.Exit(code=1)
 
 
@@ -1575,10 +1575,10 @@ def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> 
     message = f"The gateway asked for a payment for the owner-proof upload. {e}"
     _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    # --x402 only with the real-money warning, on the same line (#254)
     typer.echo("No payment was signed or made. To pay for the upload from the wallet that owns the "
-               "stamp instead, run the command with --x402 and without --owner-proof.", err=True)
-    # --x402 only with the real-money warning (#254)
-    typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False)), err=True)
+               "stamp, run the command with --x402 and without --owner-proof. "
+               + paying_instead_warning(getattr(e, "offers_mainnet", False), None), err=True)
     raise typer.Exit(code=1)
 
 
