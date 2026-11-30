@@ -9,10 +9,10 @@
 Safe defaults:
 
 - Start with verification: `swarm-prov-upload download <reference> --require-signature` needs no wallet and no payment.
-- Then use the free tier (`--free`, which sends `X-Payment-Mode: free`) or the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`, test USDC on Base Sepolia).
+- Then use the free tier with `--free --no-x402`, or the staging gateway (`--gateway-url https://provenance-gateway.dev.datafund.io`, test USDC on Base Sepolia). `--free` alone only sends the `X-Payment-Mode: free` header: the CLI reads `X402_ENABLED` and `X402_AUTO_PAY` from the environment and from a `.env` file, so the free tier is spend-free only with `--no-x402`.
 - Never spend (an x402 payment, a stamp purchase or extension, or an on-chain transaction) without the user's explicit approval of the amount.
 - When you pay, always set the payment cap with `--max-pay`. It caps each payment, not the command: one `upload` without `--stamp-id` sends two payments (the stamp, then the upload). Read the quotes from `GET /api/v1/pricing`, ask the user to approve the expected total and the number of payments, set `--max-pay` to the largest single approved payment, and prefer `--stamp-id` with an existing stamp so that one command sends one payment.
-- Never ask for, receive, type or print a private key, and never put one in a command line, a file in the repository or the conversation. The CLI reads keys from `X402_PRIVATE_KEY` (payments and owner proofs) and `PROVENANCE_WALLET_KEY` (chain writes). Either the user sets the variable outside the conversation (`swarm-prov-upload x402 status` shows whether it is set without printing it), or the command resolves a secret reference such as `"$(op read 'op://<vault>/<item>/<field>')"` (see [docs/x402-setup.md](docs/x402-setup.md#private-key)), or the user runs the paying command themselves.
+- Never ask for, receive, type or print a private key, and never put one in a command line, a file in the repository or the conversation. The CLI reads keys from `X402_PRIVATE_KEY` (payments and owner proofs) and `PROVENANCE_WALLET_KEY` (chain writes). Either the user sets the variable outside the conversation (`swarm-prov-upload x402 status` shows `Configured` or `Not set`, never the key), or the command resolves a secret reference such as `"$(op read 'op://<vault>/<item>/<field>')"` (see [docs/x402-setup.md](docs/x402-setup.md#private-key)), or the user runs the paying command themselves.
 
 ## Working on this repository
 

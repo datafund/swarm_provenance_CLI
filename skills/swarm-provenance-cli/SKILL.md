@@ -18,11 +18,11 @@ description: Use the swarm-prov-upload command-line tool to verify a provenance 
 Follow these rules in every session:
 
 1. Start with verification (step 1). It needs no wallet and no payment.
-2. Then use the free tier (`--free`, which sends `X-Payment-Mode: free`) or the staging gateway.
+2. Then use the free tier or the staging gateway. On the free tier, always pass `--free --no-x402`. `--free` only sends the `X-Payment-Mode: free` header. The CLI also reads `X402_ENABLED` and `X402_AUTO_PAY` from the environment and from a `.env` file, so without `--no-x402` a payment request from the gateway can be paid. With `--no-x402`, a payment request makes the command exit 1, and nothing is paid.
 3. Never spend without the user's explicit approval of the amount. Spending means an x402 payment, a stamp purchase or extension, or an on-chain transaction.
 4. When you pay, always set the payment cap with `--max-pay`. It is a cap per payment, not per command, and one `upload` without `--stamp-id` sends two payments (the stamp, then the upload). Before you pay, read the quotes from `GET /api/v1/pricing`, ask the user to approve the expected total and the number of payments, and set `--max-pay` to the largest single payment they approved. Prefer `--stamp-id` with an existing stamp, so that one command sends one payment.
 5. Never ask for, receive, type or print a private key. Keys never go in a command line, a file in the repository, or the conversation. The CLI reads them from environment variables (`X402_PRIVATE_KEY` for payments and owner proofs, `PROVENANCE_WALLET_KEY` for chain writes). Use one of these ways:
-   - The user sets the variable in your environment outside the conversation. Check it with a command that does not print the key: `swarm-prov-upload x402 status` shows `Private key:  Configured (from X402_PRIVATE_KEY)` or `Not set`.
+   - The user sets the variable in your environment outside the conversation. Check it with a command that does not print the key: `swarm-prov-upload x402 status` shows `Private key:` followed by `Configured` or `Not set` (from the release after v0.12.0, `Configured` also names the variable, for example `(from X402_PRIVATE_KEY)`).
    - The command reads the key from the user's password manager through a secret reference that the shell resolves, for example `X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')"` (see [docs/x402-setup.md](../../docs/x402-setup.md#private-key)). The user gives you the reference, never the value.
    - The user runs the paying command themselves.
 
@@ -46,7 +46,7 @@ Tag `v0.12.0` is the latest release. Some steps in this skill need **the release
 | Works in v0.12.0 | Needs the release after v0.12.0 |
 |---|---|
 | `download` with notary signature checks | x402 payments on the default gateway (in v0.12.0 the network defaults to `base-sepolia`, so the first payment fails) |
-| `--free` uploads | x402 v2 (`PAYMENT-SIGNATURE`) and `--x402-protocol` |
+| `--free --no-x402` uploads | x402 v2 (`PAYMENT-SIGNATURE`) and `--x402-protocol` |
 | `--max-pay` | The mainnet rule for auto-pay (an explicit limit is required) |
 | `chain anchor`, `chain get`, `chain verify` | `--owner-proof`, `chain wait`, `chain verify --require-active` and `--owner` |
 | `--json` on `chain` commands and `upload-collection` | `--json` that keeps stdout to exactly one JSON document, and the `unused_stamp_id` field |
@@ -80,7 +80,7 @@ Any failure exits with code 1:
 Know what the check proves:
 
 - Without `--notary-address`, the expected signer is the notary address that the serving gateway reports. To pin the signer, pass `--notary-address <address>` or set `NOTARY_ADDRESS`.
-- On the gateway backend, the content is not checked against the Swarm reference itself; the CLI prints a note that says so. To check it chunk by chunk against your own Bee node, run `swarm-prov-upload --backend local download <REFERENCE> --verify-reference`.
+- On the gateway backend, the content is not checked against the Swarm reference itself; the CLI prints a note that says so. To check it chunk by chunk against your own Bee node, run `swarm-prov-upload --backend local download <REFERENCE> --verify-reference --notary-address <address>`. On the local backend, `--notary-address` (or `NOTARY_ADDRESS`) is required for a signed document: there is no gateway to report the notary address, so without it the download exits 1.
 - `--no-verify` skips the signature check. Do not use it to verify a receipt.
 
 ## Step 2: upload on the free tier
@@ -88,7 +88,7 @@ Know what the check proves:
 The free tier needs no wallet and is rate-limited by the gateway.
 
 ```bash
-swarm-prov-upload --free upload --file data.txt --sign notary
+swarm-prov-upload --free --no-x402 upload --file data.txt --sign notary
 ```
 
 - Without `--stamp-id` or `--usePool`, `upload` buys a new stamp. The default validity is 25 hours (`--duration` sets hours, minimum 24; `--size` takes `small`, `medium` or `large`).
@@ -98,11 +98,13 @@ swarm-prov-upload --free upload --file data.txt --sign notary
 
 `upload` has no `--json` option. On success it prints `SUCCESS! Upload complete.`, then the line `Swarm Reference Hash:`, then the reference on its own line. Read the reference from the line after `Swarm Reference Hash:`. If the gateway asks for payment and x402 is off, the command exits 1 and nothing is paid.
 
-To upload a directory as a Swarm manifest, use `swarm-prov-upload --free upload-collection <directory> --json`.
+To upload a directory as a Swarm manifest, use `swarm-prov-upload --free --no-x402 upload-collection <directory> --json`.
 
 ## Step 3: pay with x402 within a limit
 
-Do this only after the user approves the amounts. Check the prices first: `GET https://provenance-gateway.datafund.io/api/v1/pricing` returns the network and a quote for each paid request (for example `stamp_purchase` and `data_upload`). Tell the user how many payments the command sends and the expected total, and get their approval for both.
+Do this only after the user approves the amounts. Check the prices first: `GET https://provenance-gateway.datafund.io/api/v1/pricing` returns the network and a quote for each paid request (for example `stamp_purchase` and `data_upload`). Each quote is for fixed parameters, which its `description` names: for example a stamp of depth 17 for 25 hours, and an upload of 4096 bytes. A larger file, `--size` or `--duration` changes the amount. Tell the user how many payments the command sends and the expected total, and get their approval for both.
+
+A payment above `--max-pay` is not paid automatically: the CLI prompts, and without input it pays nothing. Then ask the user again, with the amount that the CLI reports. Raise `--max-pay` only after the user approves that amount.
 
 Without auto-pay, the CLI asks before every payment (default No). If there is no input, for example in a script or an agent session, it answers No and pays nothing. To pay from an agent session, use auto-pay with an explicit cap:
 
@@ -115,7 +117,7 @@ X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
 - `--max-pay` is the limit per payment in USD, compared exactly as written (`0.05` allows a payment of exactly 0.05 USDC). A payment above it is not auto-paid: the CLI prompts, and without input it pays nothing.
 - On Base mainnet, auto-pay is refused before anything is signed unless `--max-pay` or `X402_MAX_AUTO_PAY_USD` is set above 0. The built-in default of 1.00 does not count.
 - One command can send more than one payment: without `--stamp-id`, `upload` pays for the stamp and then for the upload, each up to `--max-pay`. With `--stamp-id`, it sends one payment. The CLI prints the total as `Payments sent: <amount> USDC (<n> payment(s))`; compare it with what the user approved.
-- The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network and where it came from; `x402 balance` shows the USDC balance.
+- The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network (and, from the release after v0.12.0, where it came from); `x402 balance` shows the USDC balance.
 - `X402_EXPECTED_PAY_TO` makes the CLI sign only payments to that address.
 - If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again.
 
