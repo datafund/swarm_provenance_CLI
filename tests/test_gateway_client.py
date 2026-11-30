@@ -1054,6 +1054,23 @@ class TestGatewayClientNotary:
         assert result.message == "Data uploaded successfully"
         assert result.signed_document is None
 
+    def test_upload_with_signing_ignores_a_signed_document_in_the_answer(self, requests_mock):
+        """signed_document is never read from the upload answer (#172): the record is what the reference serves."""
+        requests_mock.post(
+            "https://test.gateway.io/api/v1/data/",
+            json={
+                "reference": DUMMY_SWARM_REF,
+                "message": "Data uploaded successfully",
+                "signed_document": {"data": "forged", "signatures": [{"type": "notary"}]},
+            },
+        )
+
+        client = GatewayClient(base_url="https://test.gateway.io")
+        result = client.upload_data_with_signing(b'{"data": "test"}', DUMMY_STAMP)
+
+        assert result.reference == DUMMY_SWARM_REF
+        assert result.signed_document is None
+
     def test_upload_with_signing_notary_not_enabled(self, requests_mock):
         """Tests upload when notary not enabled."""
         from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
