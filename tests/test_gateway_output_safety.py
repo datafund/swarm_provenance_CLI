@@ -14,6 +14,17 @@ STAMP_BODY = {"batchID": STAMP, "usable": True, "exists": True, "depth": 17, "am
               "utilization": 0}
 
 
+@pytest.fixture(autouse=True)
+def _restore_backend_config():
+    """--backend and --gateway-url change the CLI's module-level settings: restore them."""
+    from swarm_provenance_uploader.cli import _backend_config
+
+    saved = dict(_backend_config)
+    yield
+    _backend_config.clear()
+    _backend_config.update(saved)
+
+
 def _no_injected_sequences(text):
     return "\x1b]" not in text and "\x07" not in text and "\x1b[2K" not in text
 
