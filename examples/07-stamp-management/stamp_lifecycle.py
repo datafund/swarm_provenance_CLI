@@ -8,7 +8,7 @@ Demonstrates the full postage stamp lifecycle:
 3. List all stamps
 4. Inspect stamp details
 5. Health-check a stamp
-6. Attempt to extend a stamp (paid; needs x402 from the stamp's wallet)
+6. Attempt to extend the stamp on the free tier (--free, no payment)
 
 Usage:
     python stamp_lifecycle.py
@@ -86,9 +86,14 @@ def stamp_check(stamp_id: str):
 
 
 def stamp_extend(stamp_id: str, duration_hours: int = 48):
-    """Attempt to extend a stamp (paid; needs --x402 from the wallet that bought it)."""
-    # Not captured: the payment prompt ("Pay now?") must reach the terminal
-    result = subprocess.run(["swarm-prov-upload", "--x402", "stamps", "extend", stamp_id,
+    """Attempt to extend a stamp on the free tier (--free: no payment).
+
+    The stamp came from a --free upload, so it is a shared stamp, which the
+    gateway lets anyone extend on the free tier. A paid --x402 extension is
+    not used: on the default gateway it would spend real USDC on a stamp
+    anyone can use.
+    """
+    result = subprocess.run(["swarm-prov-upload", "--free", "stamps", "extend", stamp_id,
                              "--duration-hours", str(duration_hours)])
     return result.returncode == 0
 
@@ -154,12 +159,14 @@ def main():
         print(f"\n--- Step 5: Stamp health check ---")
         stamp_check(stamp_id)
 
-        # Step 6: Attempt extend (may fail without funded wallet)
-        print(f"\n--- Step 6: Attempt stamp extension ---")
-        print("Note: Extension is paid; a stamp you bought needs --x402 from the same wallet.")
+        # Step 6: Attempt extend on the free tier (no payment)
+        print(f"\n--- Step 6: Attempt stamp extension (free tier) ---")
+        print("Note: A shared stamp from --free can be extended with --free. "
+              "A pool stamp cannot be extended.")
         ok = stamp_extend(stamp_id)
         if not ok:
-            print("Extension failed (expected without a paid x402 request from the stamp's wallet).")
+            print("Extension failed (expected for a pool stamp, or when the free tier "
+                  "is rate limited or used up).")
             print("This is normal for demo environments.")
     else:
         print("\n--- Steps 4-6: Skipped (no stamp ID available) ---")
