@@ -1252,15 +1252,19 @@ def _gateway_option(gateway_url: Optional[str]) -> str:
     """
     if not gateway_url or gateway_url.strip().rstrip("/") == config.GATEWAY_DEFAULT_URL:
         return ""
+    base = _gateway_base(gateway_url)
+    if base == config.GATEWAY_DEFAULT_URL:
+        return ""
+    return f"--gateway-url {base} "
+
+
+def _gateway_base(gateway_url: str) -> str:
+    """The gateway URL with only its scheme, host and port (redact_url), or "<url>"."""
     base = redact_url(gateway_url)
     if base.endswith("/" + REDACTED):
         base = base[: -len(REDACTED) - 1]
     base = base.rstrip("/")
-    if base == REDACTED:
-        base = "<url>"
-    if base == config.GATEWAY_DEFAULT_URL:
-        return ""
-    return f"--gateway-url {base} "
+    return "<url>" if base == REDACTED else base
 
 
 def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, reference: str, verbose: bool = False,
@@ -1309,11 +1313,13 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         return unconfirmed("the gateway reports no notary address.")
     is_valid, error_msg = verify_notary_signature(document, expected_address)
     if not is_valid:
-        return unconfirmed(f"the signature of the stored record was not verified ({error_msg}).")
+        # error_msg can quote the signer, a value from the stored record
+        return unconfirmed("the signature of the stored record was not verified "
+                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
 
     typer.echo("\nSignature added (verified on the stored record):")
     typer.echo(f"  Type:      {notary_sig.get('type', 'notary')}")
-    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {gateway_url})")
+    typer.echo(f"  Signer:    {notary_sig.get('signer', '')} (the notary of {_gateway_base(gateway_url)})")
     typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'N/A')}")
     if verbose:
         typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'N/A')}")
