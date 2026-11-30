@@ -1991,26 +1991,28 @@ class TestSignedUploadConfirmation:
             }]
         return record
 
-    def _signed_upload(self, requests_mock, tmp_path, stored, *global_args):
+    def _signed_upload(self, requests_mock, tmp_path, stored, *global_args, gw=None):
         """Run `upload --sign notary` against a gateway that answers as the real one does.
 
         stored is the record served for the new reference, or None for HTTP 404.
+        gw is the gateway URL the mocks answer on (default: the default gateway).
         """
+        gw = gw or self.GW
         test_file = tmp_path / "data.txt"
         test_file.write_text("test provenance data")
-        requests_mock.get(f"{self.GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+        requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}", json={
             "batchID": DUMMY_STAMP, "amount": "1", "depth": 17, "bucketDepth": 16, "batchTTL": 86400,
             "utilization": 1, "usable": True, "local": True})
-        requests_mock.post(f"{self.GW}/api/v1/data/", json={
+        requests_mock.post(f"{gw}/api/v1/data/", json={
             "reference": DUMMY_SWARM_REF,
             "message": "Data uploaded successfully",
             "expires_at": "2026-11-28T09:15:00Z",
         })
         if stored is None:
-            requests_mock.get(f"{self.GW}/api/v1/data/{DUMMY_SWARM_REF}", status_code=404)
+            requests_mock.get(f"{gw}/api/v1/data/{DUMMY_SWARM_REF}", status_code=404)
         else:
-            requests_mock.get(f"{self.GW}/api/v1/data/{DUMMY_SWARM_REF}", content=json.dumps(stored).encode())
-        requests_mock.get(f"{self.GW}/api/v1/notary/info", json={
+            requests_mock.get(f"{gw}/api/v1/data/{DUMMY_SWARM_REF}", content=json.dumps(stored).encode())
+        requests_mock.get(f"{gw}/api/v1/notary/info", json={
             "enabled": True, "available": True, "address": self._address(self.NOTARY_KEY), "message": None})
         return runner.invoke(app, [*global_args, "upload", "--file", str(test_file),
                                    "--stamp-id", DUMMY_STAMP, "--sign", "notary"])
@@ -2062,6 +2064,32 @@ class TestSignedUploadConfirmation:
         assert "Signature added" not in result.output
         assert "could not be confirmed" in result.output
         assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output
+
+    def test_the_check_command_names_a_gateway_that_is_not_the_default(self, requests_mock, tmp_path):
+        gw = "https://gw.example.org"
+        result = self._signed_upload(requests_mock, tmp_path, None, "--gateway-url", gw, gw=gw)
+
+        assert result.exit_code == 0, result.output
+        assert "could not be confirmed" in result.output
+        assert (f"swarm-prov-upload --gateway-url {gw} download {DUMMY_SWARM_REF} --require-signature"
+                in result.output)
+
+    @pytest.mark.parametrize("url, option", [
+        ("https://provenance-gateway.datafund.io", ""),
+        ("https://provenance-gateway.datafund.io/", ""),
+        ("https://gw.example.org", "--gateway-url https://gw.example.org "),
+        ("https://user:secret@gw.example.org:8443/prefix?key=abc#x", "--gateway-url https://gw.example.org:8443 "),
+        ("http://127.0.0.1:8000/", "--gateway-url http://127.0.0.1:8000 "),
+    ])
+    def test_the_gateway_option_keeps_only_scheme_host_and_port(self, url, option):
+        from swarm_provenance_uploader.cli import _gateway_option
+        assert _gateway_option(url) == option
+
+    def test_the_check_command_has_no_gateway_option_for_the_default_gateway(self, requests_mock, tmp_path):
+        result = self._signed_upload(requests_mock, tmp_path, None)
+
+        assert f"swarm-prov-upload download {DUMMY_SWARM_REF} --require-signature" in result.output
+        assert "--gateway-url" not in result.output
 
     def test_an_unsigned_upload_does_not_read_the_record_back(self, requests_mock, tmp_path):
         test_file = tmp_path / "data.txt"
