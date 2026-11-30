@@ -280,7 +280,7 @@ def test_stamps_check_issues_and_status_have_no_control_sequences(requests_mock)
 
 def test_stamps_pool_status_has_no_control_sequences(requests_mock):
     requests_mock.get(f"{GW}/api/v1/pool/status", json={
-        "enabled": True, "reserve_config": {"17": 2}, "current_levels": {"17": 1},
+        "enabled": True, "reserve_config": {"17": 2, "1" + CSI: 3}, "current_levels": {"17": 1, "1" + CSI: 4},
         "available_stamps": {"17": [STAMP]}, "total_stamps": 1, "low_reserve_warning": False,
         "last_check": "2026-11-30T10:00:00Z" + OSC, "next_check": "2026-11-30T11:00:00Z" + CSI,
         "errors": ["Bee unreachable" + OSC + CSI]})
@@ -291,3 +291,29 @@ def test_stamps_pool_status_has_no_control_sequences(requests_mock):
     assert _no_osc_or_csi(result.output)
     for shown in ("2026-11-30T10:00:00Z", "2026-11-30T11:00:00Z", "Bee unreachable"):
         assert shown in result.output
+    # A depth key outside the known sizes: both its label and its depth text are cleaned
+    # (control characters become spaces, so the CSI's printable rest stays, harmless)
+    assert "depth-1 [2K [1A (depth 1 [2K [1A): " in result.output
+    assert "/ 4 total (target: 3)" in result.output
+
+
+def test_stamps_check_and_pool_status_print_nothing_for_empty_gateway_text(requests_mock):
+    issue = {"code": "\x07", "message": "", "details": {"ttl": "\x1b"}}
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}/check", json={
+        "stamp_id": STAMP, "can_upload": False, "errors": [issue], "warnings": [issue],
+        "status": {"utilization": ""}})
+    requests_mock.get(f"{GW}/api/v1/pool/status", json={
+        "enabled": True, "reserve_config": {}, "current_levels": {}, "available_stamps": {},
+        "total_stamps": 0, "low_reserve_warning": False,
+        "last_check": "\x07", "next_check": "\x1b", "errors": [""]})
+
+    check = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP, "-v"])
+    pool = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "pool-status"])
+
+    assert check.exit_code == 1
+    assert pool.exit_code == 0, pool.output
+    assert "None" not in check.output
+    assert "None" not in pool.output
+    assert "    [] " in check.output
+    assert "      ttl: \n" in check.output
+    assert "    utilization: \n" in check.output
