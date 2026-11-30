@@ -38,6 +38,8 @@ def reset_backend_config():
     _x402_config["auto_pay"] = False
     _x402_config["max_auto_pay_usd"] = 1.00
     _x402_config["network"] = "base-sepolia"
+    _x402_config["network_source"] = "X402_NETWORK"
+    _x402_config["max_auto_pay_set"] = False
     _x402_config["expected_pay_to"] = None
     _backend_config.pop("_http_warning_shown", None)
     _chain_config["rpc_fallbacks"] = None
@@ -58,6 +60,8 @@ def reset_backend_config():
     _x402_config["auto_pay"] = False
     _x402_config["max_auto_pay_usd"] = 1.00
     _x402_config["network"] = "base-sepolia"
+    _x402_config["network_source"] = "X402_NETWORK"
+    _x402_config["max_auto_pay_set"] = False
     _x402_config["expected_pay_to"] = None
     _backend_config.pop("_http_warning_shown", None)
     _chain_config["rpc_fallbacks"] = None
@@ -906,7 +910,8 @@ class TestRootHelpDefaults:
 
     @pytest.mark.parametrize("text", [
         "[default: (1.00)]",
-        "[default: (base-sepolia)]",
+        # No X402_NETWORK in the test environment: the network follows the gateway (#257)
+        "[default: (follows the gateway: base for the default gateway, base-sepolia for others)]",
         "[default: (a new random key per command)]",
     ])
     def test_help_shows_other_defaults(self, text):
@@ -964,16 +969,20 @@ STAGING_GATEWAY = "https://provenance-gateway.dev.datafund.io"
 class TestRealMoneyTexts:
     """The default gateway charges real USDC on Base mainnet; the texts say so (#250)."""
 
-    def test_default_network_stays_base_sepolia(self, monkeypatch, tmp_path):
-        """The built-in default, whatever a developer's .env or environment sets."""
+    @pytest.mark.parametrize("value", [None, "", "  "])
+    def test_unset_network_is_none_so_it_follows_the_gateway(self, monkeypatch, tmp_path, value):
+        """No built-in network: unset or blank X402_NETWORK follows the gateway (#257)."""
         import importlib
         from swarm_provenance_uploader import config
 
-        monkeypatch.delenv("X402_NETWORK", raising=False)
+        if value is None:
+            monkeypatch.delenv("X402_NETWORK", raising=False)
+        else:
+            monkeypatch.setenv("X402_NETWORK", value)
         monkeypatch.chdir(tmp_path)  # no .env here for config's find_dotenv(usecwd=True)
         try:
             importlib.reload(config)
-            assert config.X402_NETWORK == "base-sepolia"
+            assert config.X402_NETWORK is None
             assert config.GATEWAY_STAGING_URL == STAGING_GATEWAY
         finally:
             monkeypatch.undo()
@@ -989,14 +998,19 @@ class TestRealMoneyTexts:
         assert "--auto-pay --max-pay 0.05" in result.stdout
         assert "asks before each payment unless auto-pay is on" in result.stdout
         assert "Without auto-pay (--auto-pay or X402_AUTO_PAY=true), the CLI asks" in result.stdout
-        # Every example command names its gateway or network (#251 review)
-        for line in result.stdout.splitlines():
+        # Each example is for the staging gateway, or for the default gateway with the
+        # network following it: no X402_NETWORK=base prefix is needed (#251 review, #257)
+        lines = result.stdout.splitlines()
+        for i, line in enumerate(lines):
             if "--x402 " in line and "swarm-prov-upload" in line:
-                assert "--gateway-url" in line or "X402_NETWORK=base " in line, line
-        # Each example names its gateway: staging, or X402_NETWORK=base for the default one
+                assert "X402_NETWORK" not in line, line
+                assert "--gateway-url" in line or any("default gateway" in prev for prev in lines[max(0, i - 2):i]), line
         assert f"--gateway-url {STAGING_GATEWAY} --x402 upload" in result.stdout
-        assert "X402_NETWORK=base swarm-prov-upload --x402 upload" in result.stdout
-        assert "X402_NETWORK=base swarm-prov-upload --x402 --auto-pay --max-pay 0.05" in result.stdout
+        assert "   swarm-prov-upload --x402 upload --file data.txt" in result.stdout
+        assert "   swarm-prov-upload --x402 --auto-pay --max-pay 0.05 upload" in result.stdout
+        info = " ".join(result.stdout.split())
+        assert "The network follows the gateway: base (real USDC) on the default gateway, base-sepolia on the staging gateway" in info
+        assert "Pay it with X402_NETWORK=base" not in info
         assert "check the amount in the prompt" in result.stdout
         assert "limit for auto-pay only" in result.stdout
         assert "up to $1 without prompting" not in result.stdout
@@ -1054,6 +1068,8 @@ class TestRealMoneyTexts:
         assert "real USDC on Base mainnet" in output
         assert "X402_NETWORK=base " in output
         assert f"--gateway-url {STAGING_GATEWAY}" in output
+        # The exact command, with the gateway chosen by --gateway-url (#257)
+        assert "swarm-prov-upload --x402 --gateway-url https://test.gateway.io --x402-network base <command>" in output
 
 
 class TestX402GlobalFlags:
@@ -12469,6 +12485,309 @@ class TestFreeAllowanceRefusal:
         assert "Instead, you can:" not in result.stderr
 
 
+# --- The network follows the gateway; mainnet auto-pay needs a cap (#257) ---
+
+PROD_GATEWAY = "https://provenance-gateway.datafund.io"
+
+
+class TestNetworkFollowsGatewayCli:
+    @staticmethod
+    def _gateway_kwargs(mocker, args):
+        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, args + ["upload", "--file", "d.txt", "--stamp-id", DUMMY_STAMP])
+        assert gateway.called, result.output
+        return gateway.call_args.kwargs
+
+    @pytest.mark.parametrize("gateway_args, network", [
+        ([], "base"),
+        (["--gateway-url", PROD_GATEWAY + "/"], "base"),
+        (["--gateway-url", STAGING_GATEWAY], "base-sepolia"),
+        (["--gateway-url", "http://localhost:8000"], "base-sepolia"),
+    ])
+    def test_unset_network_follows_the_gateway(self, mocker, gateway_args, network):
+        _x402_config.update(network=None, network_source=None)
+        kwargs = self._gateway_kwargs(mocker, ["--x402"] + gateway_args)
+        assert kwargs["x402_network"] == network
+
+    def test_x402_network_setting_wins(self, mocker):
+        _x402_config.update(network="base-sepolia", network_source="X402_NETWORK")
+        assert self._gateway_kwargs(mocker, ["--x402"])["x402_network"] == "base-sepolia"
+
+    def test_flag_wins_over_the_setting(self, mocker):
+        _x402_config.update(network="base", network_source="X402_NETWORK")
+        kwargs = self._gateway_kwargs(mocker, ["--x402", "--x402-network", "base-sepolia"])
+        assert kwargs["x402_network"] == "base-sepolia"
+        assert _x402_config["network_source"] == "--x402-network"
+
+    def test_unset_cap_is_not_passed(self, mocker):
+        """The library's built-in limit is used, which does not count as set."""
+        _x402_config.update(network=None, network_source=None)
+        assert "x402_max_auto_pay_usd" not in self._gateway_kwargs(mocker, ["--x402"])
+
+    def test_explicit_cap_is_passed(self, mocker):
+        _x402_config.update(max_auto_pay_usd="0.05", max_auto_pay_set=True)
+        assert self._gateway_kwargs(mocker, ["--x402"])["x402_max_auto_pay_usd"] == "0.05"
+
+    def test_max_pay_flag_counts_as_set(self, mocker):
+        kwargs = self._gateway_kwargs(mocker, ["--x402", "--max-pay", "0.05"])
+        assert kwargs["x402_max_auto_pay_usd"] == "0.05"
+        assert _x402_config["max_auto_pay_set"] is True
+
+
+def _mainnet_x402_stub(mocker, amount="50000"):
+    """A stand-in X402Client offering one base option; signing is recorded, never real."""
+    from unittest.mock import MagicMock
+    from swarm_provenance_uploader.core.gateway_client import GatewayClient
+    from swarm_provenance_uploader.models import X402PaymentOption
+
+    x402 = MagicMock()
+    x402.select_payment_option.return_value = X402PaymentOption(
+        scheme="exact", network="base", maxAmountRequired=amount, resource="/api/v1/stamps/",
+        payTo="0x1234567890AbcdEF1234567890aBcDeF12345678",
+        asset="0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913")
+    x402.format_amount_usd.side_effect = lambda a: f"${int(a) / 1_000_000:.6f}"
+    x402.sign_payment.side_effect = RuntimeError("signing reached (stub)")
+    mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+    return x402
+
+
+class TestMainnetAutoPayCli:
+    """End to end against a stubbed base-only 402: nothing is signed without an explicit cap (#257)."""
+
+    @staticmethod
+    def _upload(mocker, requests_mock, args, amount="50000"):
+        x402 = _mainnet_x402_stub(mocker, amount)
+        requests_mock.post(f"{PROD_GATEWAY}/api/v1/stamps/", status_code=402, json={"x402Version": 1, "accepts": []})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, args + ["upload", "--file", "d.txt"])
+        return result, x402
+
+    def test_auto_pay_without_cap_refused(self, mocker, requests_mock):
+        _x402_config.update(network=None, network_source=None)
+        result, x402 = self._upload(mocker, requests_mock, ["--x402", "--auto-pay"])
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "--max-pay or X402_MAX_AUTO_PAY_USD" in output
+        assert "real USDC" in output
+        x402.sign_payment.assert_not_called()
+
+    def test_auto_pay_with_zero_max_pay_refused(self, mocker, requests_mock):
+        _x402_config.update(network=None, network_source=None)
+        result, x402 = self._upload(mocker, requests_mock, ["--x402", "--auto-pay", "--max-pay", "0"], amount="0")
+        assert result.exit_code == 1
+        assert "X402_MAX_AUTO_PAY_USD" in " ".join(result.output.split())
+        x402.sign_payment.assert_not_called()
+
+    def test_auto_pay_with_max_pay_reaches_signing(self, mocker, requests_mock):
+        _x402_config.update(network=None, network_source=None)
+        result, x402 = self._upload(mocker, requests_mock, ["--x402", "--auto-pay", "--max-pay", "0.05"])
+        x402.sign_payment.assert_called_once()
+
+    def test_auto_pay_with_env_cap_reaches_signing(self, mocker, requests_mock):
+        _x402_config.update(network=None, network_source=None, max_auto_pay_usd="0.05", max_auto_pay_set=True)
+        result, x402 = self._upload(mocker, requests_mock, ["--x402", "--auto-pay"])
+        x402.sign_payment.assert_called_once()
+
+    def test_json_refusal_is_one_document(self, mocker, requests_mock):
+        """upload-collection --json: the refusal is one payment_required document on stdout."""
+        _x402_config.update(network=None, network_source=None)
+        x402 = _mainnet_x402_stub(mocker)
+        requests_mock.post(f"{PROD_GATEWAY}/api/v1/stamps/", status_code=402, json={"x402Version": 1, "accepts": []})
+        runner_ = _json_runner()
+        with runner_.isolated_filesystem():
+            import os
+            os.makedirs("mydir")
+            with open("mydir/a.txt", "w") as f:
+                f.write("x")
+            result = runner_.invoke(app, ["--x402", "--auto-pay", "upload-collection", "mydir", "--json"])
+        assert result.exit_code == 1
+        doc = _one_json_document(result)
+        assert doc["error"] == "payment_required"
+        assert "X402_MAX_AUTO_PAY_USD" in doc["message"]
+        x402.sign_payment.assert_not_called()
+
+
+class TestRealMoneyPrompt:
+    def test_mainnet_prompt_warns_real_money(self):
+        result = _invoke_prompt("n\n", option=_payment_option(network="base"))
+        assert "Real money: this pays real USDC on Base mainnet." in result.output
+
+    def test_caip2_mainnet_prompt_warns_real_money(self):
+        result = _invoke_prompt("n\n", option=_payment_option(network="eip155:8453"))
+        assert "Real money" in result.output
+
+    def test_testnet_prompt_has_no_real_money_warning(self):
+        result = _invoke_prompt("n\n", option=_payment_option(network="base-sepolia"))
+        assert "Real money" not in result.output
+
+
+class TestX402StatusNetworkSource:
+    @staticmethod
+    def _status(args=()):
+        result = runner.invoke(app, [*args, "x402", "status"])
+        assert result.exit_code == 0, result.output
+        return result.output
+
+    def test_gateway_default_on_production(self):
+        _x402_config.update(network=None, network_source=None)
+        output = self._status()
+        assert f"Network:      base (default for the gateway {PROD_GATEWAY})" in output
+        assert "real USDC on Base mainnet" in output
+
+    def test_gateway_default_on_staging(self):
+        _x402_config.update(network=None, network_source=None)
+        output = self._status(["--gateway-url", STAGING_GATEWAY])
+        assert f"Network:      base-sepolia (default for the gateway {STAGING_GATEWAY})" in output
+        assert "real USDC" not in output
+
+    def test_gateway_url_credentials_not_shown(self):
+        _x402_config.update(network=None, network_source=None)
+        output = self._status(["--gateway-url", "https://user:hunter2@gw.example.com"])
+        assert "hunter2" not in output
+        assert "Network:      base-sepolia (default for the gateway" in output
+
+    def test_from_setting(self):
+        _x402_config.update(network="base", network_source="X402_NETWORK")
+        output = self._status(["--gateway-url", STAGING_GATEWAY])
+        assert "Network:      base (from X402_NETWORK)" in output
+        assert "real USDC on Base mainnet" in output
+
+    def test_from_flag(self):
+        _x402_config.update(network=None, network_source=None)
+        output = self._status(["--x402-network", "base-sepolia"])
+        assert "Network:      base-sepolia (from --x402-network)" in output
+
+    def test_warns_when_auto_pay_will_be_refused(self):
+        _x402_config.update(network=None, network_source=None, auto_pay=True)
+        output = " ".join(self._status().split())
+        assert "auto-pay is refused on Base mainnet until you set --max-pay or X402_MAX_AUTO_PAY_USD" in output
+
+    @pytest.mark.parametrize("args, updates", [
+        (["--max-pay", "0.05"], {"auto_pay": True}),
+        ([], {"auto_pay": False}),
+        (["--gateway-url", STAGING_GATEWAY], {"auto_pay": True}),
+    ])
+    def test_no_refusal_warning_otherwise(self, args, updates):
+        _x402_config.update(network=None, network_source=None, **updates)
+        assert "auto-pay is refused" not in " ".join(self._status(args).split())
+
+    def test_zero_cap_gets_the_refusal_warning(self):
+        _x402_config.update(network=None, network_source=None, auto_pay=True)
+        output = " ".join(self._status(["--max-pay", "0"]).split())
+        assert "auto-pay is refused on Base mainnet" in output
+
+
+class TestX402InfoNetworkDefault:
+    def test_info_says_the_network_follows_the_gateway(self):
+        result = runner.invoke(app, ["x402", "info"])
+        assert result.exit_code == 0
+        assert "# default; 'base'" not in result.stdout
+        assert "follows the gateway" in result.stdout
+
+
+# --- Review round 1 (#257) ---------------------------------------------------
+
+class TestMainnetAutoPayOtherPaidPaths:
+    """Stamp extension and pool acquisition: auto-pay without a cap signs nothing on base (#257)."""
+
+    POOL_STATUS = {"enabled": True, "reserve_config": {"17": 5}, "current_levels": {"17": 1},
+                   "available_stamps": {"17": [DUMMY_STAMP]}, "total_stamps": 1,
+                   "low_reserve_warning": False, "errors": []}
+
+    @pytest.mark.parametrize("command", ["stamps extend", "upload --usePool"])
+    def test_auto_pay_without_cap_signs_nothing(self, mocker, requests_mock, command):
+        _x402_config.update(network=None, network_source=None)
+        x402 = _mainnet_x402_stub(mocker)
+        offer = {"x402Version": 1, "accepts": []}
+        requests_mock.patch(f"{PROD_GATEWAY}/api/v1/stamps/{DUMMY_STAMP}/extend", status_code=402, json=offer)
+        requests_mock.get(f"{PROD_GATEWAY}/api/v1/pool/status", json=self.POOL_STATUS)
+        requests_mock.post(f"{PROD_GATEWAY}/api/v1/pool/acquire", status_code=402, json=offer)
+        args = (["stamps", "extend", DUMMY_STAMP] if command == "stamps extend"
+                else ["upload", "--file", "d.txt", "--usePool"])
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", "--auto-pay", *args])
+        assert result.exit_code == 1, result.output
+        assert "X402_MAX_AUTO_PAY_USD" in " ".join(result.output.split())  # the 402 was reached
+        x402.select_payment_option.assert_called_once()
+        x402.sign_payment.assert_not_called()
+
+
+class TestX402BalanceFollowsGateway:
+    @pytest.mark.parametrize("gateway_args, network", [
+        ([], "base"),
+        (["--gateway-url", STAGING_GATEWAY], "base-sepolia"),
+    ])
+    def test_balance_uses_the_gateway_network(self, monkeypatch, gateway_args, network):
+        from unittest.mock import patch
+
+        _x402_config.update(network=None, network_source=None)
+        monkeypatch.setenv("X402_PRIVATE_KEY", "0x" + "a" * 64)  # gitleaks:allow (dummy test key)
+        monkeypatch.delenv("X402_PRIVATE_KEY_ENV", raising=False)
+        with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+            client_class.return_value.get_usdc_balance.return_value = (1_000_000, 1.0)
+            client_class.return_value.wallet_address = "0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00"
+            result = runner.invoke(app, [*gateway_args, "x402", "balance"])
+        assert result.exit_code == 0, result.output
+        assert client_class.call_args.kwargs["network"] == network
+        assert f"Network: {network}\n" in result.output
+
+
+class TestAutoPayHelpNamesTheMainnetCap:
+    @staticmethod
+    def _option_help(option):
+        result = runner.invoke(app, ["--help"], terminal_width=250, env={"COLUMNS": "250"})
+        assert result.exit_code == 0
+        text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+        flat = " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
+        start = flat.index(option + " ")
+        return flat[start:start + 400]
+
+    def test_max_pay_help(self):
+        help_text = self._option_help("--max-pay")
+        assert "Mainnet auto-pay needs it above 0, not the built-in 1.00." in help_text
+
+    def test_auto_pay_help(self):
+        help_text = self._option_help("--auto-pay")
+        assert ("On Base mainnet it needs a limit above 0 from X402_MAX_AUTO_PAY_USD or --max-pay; "
+                "the built-in 1.00 does not count.") in help_text
+
+
+class TestMismatchCommandKeepsTheGatewayCli:
+    """End to end, both directions: the rerun command repeats the chosen gateway (#257 review)."""
+
+    @pytest.mark.parametrize("configured, offered, flag", [
+        ("base-sepolia", "base", "base"),
+        ("base", "base-sepolia", "base-sepolia"),
+    ])
+    def test_gateway_url_in_the_rerun_command(self, requests_mock, mocker, configured, offered, flag):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_uploader.core.x402_client import X402Client
+
+        x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
+        x402.network = configured
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        gw = "https://my-gw.example.com"
+        requests_mock.post(f"{gw}/api/v1/stamps/", status_code=402, json={"x402Version": 1, "accepts": [{
+            "scheme": "exact", "network": offered, "maxAmountRequired": "50000",
+            "resource": "/api/v1/stamps/", "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678"}]})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", "--x402-network", configured, "--gateway-url", gw,
+                                         "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        output = " ".join(result.output.split())
+        assert f"swarm-prov-upload --x402 --gateway-url {gw} --x402-network {flag} <command>" in output
+
+
 # --- x402 protocol: auto | v1 | v2 (#249) ---
 
 @pytest.fixture(autouse=True)
@@ -13110,3 +13429,43 @@ class TestX402VersionThroughTheCli:
         assert "amounts: ['50000']" in document["message"]
         assert "70000" not in result.stdout
 
+
+
+class TestMainnetCapWithV2OffersCli:
+    """End to end: --x402 --auto-pay against the production gateway with a v2-only
+    eip155:8453 offer and no explicit limit is refused before signing (#257, #249)."""
+
+    def _upload(self, mocker, requests_mock, args):
+        pytest.importorskip("eth_account")
+        pytest.importorskip("web3")
+        from eth_utils import keccak
+        from swarm_provenance_uploader.core import x402_client
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from tests.test_gateway_client import V2_MAINNET_ONLY, V2_TEST_KEY_TEXT
+
+        x402_client._eth_account = x402_client._web3 = None
+        x402 = x402_client.X402Client(private_key="0x" + keccak(text=V2_TEST_KEY_TEXT).hex(),
+                                      network="base", skip_domain_validation=True)
+        sign = mocker.patch.object(x402, "sign_payment", side_effect=RuntimeError("signing reached"))
+        mocker.patch.object(GatewayClient, "_get_x402_client", return_value=x402)
+        requests_mock.post(f"{PROD_GATEWAY}/api/v1/stamps/", status_code=402, **V2_MAINNET_ONLY)
+        _x402_config.update(network=None, network_source=None)
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", PROD_GATEWAY, *args, "upload", "--file", "d.txt"])
+        return result, sign
+
+    def test_auto_pay_without_a_limit_is_refused(self, mocker, requests_mock):
+        result, sign = self._upload(mocker, requests_mock, ["--x402", "--auto-pay"])
+        output = " ".join(result.output.split())
+        assert result.exit_code == 1
+        assert "--max-pay or X402_MAX_AUTO_PAY_USD" in output
+        assert "real USDC" in output
+        sign.assert_not_called()
+
+    def test_auto_pay_with_a_limit_reaches_signing(self, mocker, requests_mock):
+        result, sign = self._upload(mocker, requests_mock, ["--x402", "--auto-pay", "--max-pay", "0.10"])
+        sign.assert_called_once()
+        assert sign.call_args.args[0].network == "eip155:8453"
+        assert sign.call_args.args[0].x402_version == 2

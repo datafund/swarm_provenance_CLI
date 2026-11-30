@@ -627,8 +627,8 @@ class TestGatewayClientX402:
         client = GatewayClient(base_url="https://test.gateway.io")
         assert client.x402_enabled is False
 
-    def test_x402_default_network_is_base_sepolia(self):
-        """Tests default x402 network is base-sepolia."""
+    def test_x402_default_network_is_base_sepolia_for_a_custom_gateway(self):
+        """With no network set, a gateway other than production pays on base-sepolia (#257)."""
         client = GatewayClient(
             base_url="https://test.gateway.io",
             x402_enabled=True,
@@ -4101,6 +4101,118 @@ class TestFreeAllowanceRefusal402:
                                   "--x402 instead spends USDC; on Base mainnet that is real money.")
 
 
+# --- The network follows the gateway; mainnet auto-pay needs a cap (#257) ---
+
+class TestNetworkFollowsGateway:
+    @pytest.mark.parametrize("url, network", [
+        ("https://provenance-gateway.datafund.io", "base"),
+        ("https://provenance-gateway.dev.datafund.io", "base-sepolia"),
+        ("http://localhost:8000", "base-sepolia"),
+    ])
+    def test_unset_network_follows_the_gateway(self, url, network):
+        assert GatewayClient(base_url=url, x402_enabled=True)._x402_network == network
+
+    def test_default_url_pays_on_base(self, monkeypatch):
+        monkeypatch.delenv("PROVENANCE_GATEWAY_URL", raising=False)
+        assert GatewayClient(x402_enabled=True)._x402_network == "base"
+
+    @pytest.mark.parametrize("url, network", [
+        ("https://provenance-gateway.datafund.io", "base-sepolia"),
+        ("https://provenance-gateway.dev.datafund.io", "base"),
+    ])
+    def test_explicit_network_wins(self, url, network):
+        assert GatewayClient(base_url=url, x402_enabled=True, x402_network=network)._x402_network == network
+
+
+class TestMainnetAutoPayNeedsExplicitCap:
+    """On Base mainnet, auto-pay pays only with a cap set explicitly, above 0 (#257)."""
+
+    def _purchase(self, mock_x402, requests_mock, network="base", amount="50000", **kwargs):
+        mock_x402.select_payment_option.return_value = _option(amount=amount, network=network)
+        requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "json": {"batchID": DUMMY_STAMP}}])
+        client, patcher = _client_with(mock_x402, **kwargs)
+        try:
+            return client.purchase_stamp()
+        finally:
+            patcher.stop()
+
+    @pytest.mark.parametrize("network", ["base", "eip155:8453"])
+    def test_default_cap_refused_on_mainnet(self, mock_x402, requests_mock, network):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            self._purchase(mock_x402, requests_mock, network=network, x402_auto_pay=True)
+        message = str(exc_info.value)
+        assert "Base mainnet" in message and "real USDC" in message
+        assert "--max-pay or X402_MAX_AUTO_PAY_USD" in message
+        assert "Nothing was signed" in message
+        mock_x402.sign_payment.assert_not_called()
+        assert requests_mock.call_count == 1
+
+    def test_refused_also_with_a_callback(self, mock_x402, requests_mock):
+        from unittest.mock import MagicMock
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        callback = MagicMock(return_value=True)
+        with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
+            self._purchase(mock_x402, requests_mock, x402_auto_pay=True, x402_payment_callback=callback)
+        callback.assert_not_called()
+        mock_x402.sign_payment.assert_not_called()
+
+    @pytest.mark.parametrize("cap", [0, "0", "0.0", -0.0])
+    def test_zero_cap_does_not_count_as_set(self, mock_x402, requests_mock, cap):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
+            self._purchase(mock_x402, requests_mock, amount="0", x402_auto_pay=True, x402_max_auto_pay_usd=cap)
+        mock_x402.sign_payment.assert_not_called()
+
+    @pytest.mark.parametrize("cap", [-1, "-0.01"])
+    def test_negative_cap_still_rejected(self, cap):
+        with pytest.raises(ValueError, match="x402_max_auto_pay_usd"):
+            GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, x402_max_auto_pay_usd=cap)
+
+    @pytest.mark.parametrize("cap", [1.00, "1.00", "0.05"])
+    def test_explicit_cap_pays_on_mainnet(self, mock_x402, requests_mock, cap):
+        assert self._purchase(mock_x402, requests_mock, x402_auto_pay=True, x402_max_auto_pay_usd=cap) == DUMMY_STAMP
+        mock_x402.sign_payment.assert_called_once()
+
+    def test_explicit_cap_still_limits_on_mainnet(self, mock_x402, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        with pytest.raises(PaymentRequiredError, match="exceeds the auto-pay limit"):
+            self._purchase(mock_x402, requests_mock, amount="60000", x402_auto_pay=True, x402_max_auto_pay_usd="0.05")
+        mock_x402.sign_payment.assert_not_called()
+
+    def test_default_cap_still_pays_on_testnet(self, mock_x402, requests_mock):
+        assert self._purchase(mock_x402, requests_mock, network="base-sepolia", x402_auto_pay=True) == DUMMY_STAMP
+        mock_x402.sign_payment.assert_called_once()
+
+    def test_default_cap_is_one_dollar(self):
+        from decimal import Decimal
+
+        assert GatewayClient(base_url=GW, x402_enabled=True)._x402_max_auto_pay_usd == Decimal("1.00")
+
+    def test_prompted_payment_works_on_mainnet(self, mock_x402, requests_mock):
+        from unittest.mock import MagicMock
+
+        callback = MagicMock(return_value=True)
+        assert self._purchase(mock_x402, requests_mock, x402_payment_callback=callback) == DUMMY_STAMP
+        callback.assert_called_once()
+        mock_x402.sign_payment.assert_called_once()
+
+
+class TestMismatchHintGetsTheGateway:
+    def test_base_url_is_passed_to_the_option_selection(self, mock_x402, requests_mock):
+        requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "json": {"batchID": DUMMY_STAMP}}])
+        client, patcher = _client_with(mock_x402, x402_payment_callback=lambda *a: True)
+        try:
+            client.purchase_stamp()
+        finally:
+            patcher.stop()
+        assert mock_x402.select_payment_option.call_args.kwargs["gateway_url"] == GW
+
+
 # --- x402 v2: the PAYMENT-REQUIRED header (#248) ---
 
 V1_402 = {
@@ -4850,3 +4962,96 @@ class TestVerboseReceiptIsCleaned:
         assert "DEBUG: Payment successful" in out
         assert "\x1b" not in out
 
+
+
+# --- The mainnet auto-pay cap with x402 v2 offers (#257 with #249) ---
+
+MAINNET_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+PRODUCTION_GW = "https://provenance-gateway.datafund.io"
+V2_MAINNET_PAYMENT_REQUIRED = {
+    **V2_PAYMENT_REQUIRED,
+    "accepts": [{**V2_PAYMENT_REQUIRED["accepts"][0], "network": "eip155:8453", "asset": MAINNET_USDC,
+                 "extra": {"name": "USD Coin", "version": "2"}}],
+}
+V2_MAINNET_ONLY = dict(json={**V2_MAINNET_PAYMENT_REQUIRED, "code": "HTTP_402", "message": "Payment required"},
+                       headers={"PAYMENT-REQUIRED": _payment_required_header(V2_MAINNET_PAYMENT_REQUIRED)})
+
+
+class TestMainnetCapWithV2Offers:
+    """Auto-pay of a v2 offer on eip155:8453 needs an explicit limit above 0, like a v1
+    offer on base: refused before anything is signed (#257, #249)."""
+
+    @pytest.fixture
+    def mainnet_x402(self):
+        """A real X402Client on base with a test key; signing is recorded."""
+        pytest.importorskip("eth_account")
+        pytest.importorskip("web3")
+        from unittest.mock import patch
+        from eth_utils import keccak
+        from swarm_provenance_uploader.core import x402_client
+
+        x402_client._eth_account = x402_client._web3 = None
+        client = x402_client.X402Client(private_key="0x" + keccak(text=V2_TEST_KEY_TEXT).hex(),
+                                        network="base", skip_domain_validation=True)
+        with patch.object(client, "sign_payment", wraps=client.sign_payment) as sign:
+            yield client, sign
+
+    def _purchase(self, requests_mock, x402, base_url=GW, shape=V2_MAINNET_ONLY, **kwargs):
+        requests_mock.post(f"{base_url}/api/v1/stamps/", [{"status_code": 402, **shape}, CREATED])
+        client = GatewayClient(base_url=base_url, x402_enabled=True, x402_auto_pay=True, **kwargs)
+        client._x402_client = x402
+        return client.purchase_stamp()
+
+    @pytest.mark.parametrize("network_setting", [{"x402_network": "base"}, {"x402_network": "eip155:8453"}, {}])
+    def test_v2_mainnet_offer_refused_without_an_explicit_limit(self, requests_mock, mainnet_x402,
+                                                                network_setting):
+        """With no network set, the production gateway's network (base) is followed (#257)."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        x402, sign = mainnet_x402
+        base_url = PRODUCTION_GW if not network_setting else GW
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            self._purchase(requests_mock, x402, base_url=base_url, **network_setting)
+        message = str(exc_info.value)
+        assert "--max-pay or X402_MAX_AUTO_PAY_USD" in message
+        assert "Nothing was signed" in message
+        sign.assert_not_called()
+        assert len(requests_mock.request_history) == 1
+        assert _paid_requests(requests_mock) == []
+
+    def test_refused_also_with_a_prompt_callback(self, requests_mock, mainnet_x402):
+        from unittest.mock import MagicMock
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        x402, sign = mainnet_x402
+        callback = MagicMock(return_value=True)
+        with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
+            self._purchase(requests_mock, x402, x402_network="base", x402_payment_callback=callback)
+        callback.assert_not_called()
+        sign.assert_not_called()
+
+    def test_dual_402_on_mainnet_refused_too(self, requests_mock, mainnet_x402):
+        """A dual 402 pays the v2 offer with auto; the cap applies before it is signed."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        v1_mainnet = {**V1_402, "accepts": [{**V1_402["accepts"][0], "network": "base", "asset": MAINNET_USDC,
+                                             "extra": {"name": "USD Coin", "version": "2"}}]}
+        shape = dict(json=v1_mainnet,
+                     headers={"PAYMENT-REQUIRED": _payment_required_header(V2_MAINNET_PAYMENT_REQUIRED)})
+        x402, sign = mainnet_x402
+        with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
+            self._purchase(requests_mock, x402, shape=shape, x402_network="base")
+        sign.assert_not_called()
+
+    def test_explicit_limit_signs_the_v2_offer(self, requests_mock, mainnet_x402):
+        """The control: with a limit set, the same offer is signed with x402 v2."""
+        import base64
+        import json
+
+        x402, sign = mainnet_x402
+        assert self._purchase(requests_mock, x402, x402_network="base",
+                              x402_max_auto_pay_usd="0.10") == DUMMY_STAMP
+        sign.assert_called_once()
+        [paid] = _paid_requests(requests_mock)
+        payment = json.loads(base64.b64decode(paid.headers["PAYMENT-SIGNATURE"]))
+        assert payment["accepted"]["network"] == "eip155:8453"

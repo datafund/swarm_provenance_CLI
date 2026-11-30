@@ -43,6 +43,7 @@ from ..exceptions import (
     NotaryNotConfiguredError,
     InvalidDocumentFormatError,
 )
+from .x402_client import gateway_default_network, normalize_network
 from ..models import (
     StampDetails,
     StampListResponse,
@@ -65,6 +66,16 @@ from ..models import (
 
 
 IDEMPOTENCY_HEADER = "Idempotency-Key"
+
+
+class _BuiltInLimit:
+    """The x402_max_auto_pay_usd default: 1.00, not set by the caller (#257)."""
+
+    def __repr__(self):
+        return "1.00 (built-in)"
+
+
+_BUILT_IN_LIMIT = _BuiltInLimit()
 
 
 def is_valid_idempotency_key(key: str) -> bool:
@@ -324,6 +335,7 @@ class GatewayClient:
     """
 
     DEFAULT_URL = "https://provenance-gateway.datafund.io"
+    DEFAULT_MAX_AUTO_PAY_USD = "1.00"
 
     # (connect, read) timeout for requests that may carry a payment. The read
     # timeout must outlast the gateway's own work after settling: for a paid
@@ -352,9 +364,9 @@ class GatewayClient:
         api_key: Optional[str] = None,
         x402_enabled: bool = False,
         x402_private_key: Optional[str] = None,
-        x402_network: str = "base-sepolia",
+        x402_network: Optional[str] = None,
         x402_auto_pay: bool = False,
-        x402_max_auto_pay_usd: Union[float, int, str, Decimal] = 1.00,
+        x402_max_auto_pay_usd: Union[float, int, str, Decimal] = _BUILT_IN_LIMIT,
         x402_payment_callback: Optional[Callable[..., bool]] = None,
         free_tier: bool = False,
         x402_on_payment_sent: Optional[Callable[[dict], None]] = None,
@@ -371,14 +383,20 @@ class GatewayClient:
             api_key: Optional API key for authentication (future use)
             x402_enabled: Enable x402 payment support
             x402_private_key: Private key for signing payments
-            x402_network: Network for payments ('base-sepolia' or 'base')
+            x402_network: Network for payments ('base-sepolia' or 'base'). If
+                          None, it follows the gateway: 'base' for the
+                          production gateway, 'base-sepolia' for any other.
             x402_auto_pay: Auto-pay without prompting (up to max amount)
             x402_max_auto_pay_usd: Maximum auto-pay amount in USD. With auto-pay
                                    and no callback this is a hard cap: a larger
                                    amount is refused before anything is signed.
                                    Compared exactly, as the decimal value
                                    written (0.30 allows 0.30 USDC). Must be
-                                   finite and not negative.
+                                   finite and not negative. Left out, it is
+                                   the built-in 1.00, which does not count
+                                   as set: on Base mainnet, auto-pay is
+                                   refused unless a limit above 0 is passed
+                                   here (#257).
             x402_payment_callback: Optional callback for payment confirmation,
                                    asked for any amount not auto-paid.
                                    Called with (amount_usd, description) -> bool;
@@ -424,9 +442,14 @@ class GatewayClient:
         # x402 configuration
         self.x402_enabled = x402_enabled
         self._x402_private_key = x402_private_key  # gitleaks:allow (a variable name, not a key)
-        self._x402_network = x402_network
+        # No network set: the one the gateway charges on (#257)
+        self._x402_network = x402_network or gateway_default_network(self.base_url)
         self._x402_auto_pay = x402_auto_pay
-        self._x402_max_auto_pay_usd = parse_auto_pay_limit(x402_max_auto_pay_usd)
+        cap_given = x402_max_auto_pay_usd is not _BUILT_IN_LIMIT
+        self._x402_max_auto_pay_usd = parse_auto_pay_limit(
+            x402_max_auto_pay_usd if cap_given else self.DEFAULT_MAX_AUTO_PAY_USD)
+        # Only a limit given here, above 0, allows auto-pay on Base mainnet (#257)
+        self._x402_auto_pay_cap_set = cap_given and self._x402_max_auto_pay_usd > 0
         self._x402_payment_callback = x402_payment_callback
         self._x402_on_payment_sent = x402_on_payment_sent
         self._x402_expected_pay_to = x402_expected_pay_to
@@ -611,7 +634,7 @@ class GatewayClient:
             requirements = x402_client.payable_requirements(requirements, body)
         except X402VersionUnsupportedError as e:
             raise self._v2_only_paid_error(response, body, e) from None
-        option = x402_client.select_payment_option(requirements)
+        option = x402_client.select_payment_option(requirements, gateway_url=self.base_url)
         amount_usd = x402_client.format_amount_usd(option.maxAmountRequired)
         # Exact, and no float overflow for an absurdly long amount. Built from
         # a string: scaleb() would round to the 28-digit Decimal context (#152).
@@ -619,6 +642,18 @@ class GatewayClient:
 
         if verbose:
             print(f"DEBUG: Selected payment option: {amount_usd} on {option.network}")
+
+        # Real USDC: auto-pay needs a limit set on purpose, not the built-in
+        # one. Refused before anything is signed, also with a callback (#257).
+        if (self._x402_auto_pay and not self._x402_auto_pay_cap_set
+                and normalize_network(option.network) == "base"):
+            raise PaymentRequiredError(
+                f"Auto-pay of {amount_usd} refused: auto-pay on Base mainnet (real USDC) needs a "
+                "per-payment limit above 0 set explicitly with --max-pay or X402_MAX_AUTO_PAY_USD "
+                "(x402_max_auto_pay_usd in the library); the built-in limit does not count. "
+                "Nothing was signed. Without auto-pay, each payment is asked for in a prompt.",
+                payment_options=[option.model_dump()],
+            )
 
         # Check if we should auto-pay or need confirmation
         if not self._should_auto_pay(amount_float):
