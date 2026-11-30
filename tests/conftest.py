@@ -29,6 +29,19 @@ def _clear_rpc_url_secrets():
     clear_url_secrets()
 
 
+@pytest.fixture(autouse=True)
+def _no_gateway_version_lookup(monkeypatch):
+    """`x402 status` asks the gateway which x402 versions it accepts (#249).
+
+    No test reaches a real gateway: the lookup answers None ("unknown")
+    unless a test sets its own answer.
+    """
+    from swarm_provenance_uploader import cli
+
+    monkeypatch.setattr(cli, "_gateway_x402_versions", lambda gateway_url, verbose=False: None,
+                        raising=False)
+
+
 @pytest.fixture
 def failing_rpc_server():
     """A local "RPC" that fails every request and repeats the request path (#187).

@@ -71,9 +71,9 @@ echo
 # --- Step 3: Upload encrypted data with --enc tag ---
 echo "--- Step 3: Upload encrypted data with --enc AES-256-CBC-PBKDF2 ---"
 echo "Uploading (trying pool first)..."
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$ENCRYPTED_FILE" --enc "AES-256-CBC-PBKDF2" --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$ENCRYPTED_FILE" --enc "AES-256-CBC-PBKDF2" --usePool 2>&1) || {
     echo "Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$ENCRYPTED_FILE" --enc "AES-256-CBC-PBKDF2" 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$ENCRYPTED_FILE" --enc "AES-256-CBC-PBKDF2" 2>&1)
 }
 echo "$UPLOAD_OUTPUT"
 

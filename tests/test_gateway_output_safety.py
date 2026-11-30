@@ -78,17 +78,20 @@ def test_pool_batch_id_must_be_a_stamp_id(requests_mock):
 
 @pytest.mark.parametrize("verbose", [False, True])
 def test_signed_upload_prints_notary_fields_without_control_characters(mocker, tmp_path, verbose):
+    """The read-back report after a signed upload (#256) cleans the stored record's fields."""
+    import json
     from swarm_provenance_uploader.models import NotaryInfoResponse, SignedDocumentResponse, StampDetails
 
     data_file = tmp_path / "d.txt"
     data_file.write_text("x")
-    client = mocker.MagicMock()
-    client.get_stamp.return_value = StampDetails(**STAMP_BODY)
-    client.get_notary_info.return_value = NotaryInfoResponse(
-        enabled=True, available=True, address="0x" + "1" * 40, message=None)
-    client.upload_data_with_signing.return_value = SignedDocumentResponse(
-        reference="b" * 64,
-        signed_document={"data": "x", "signatures": [{
+    sent = {}
+
+    def upload_with_signing(payload, stamp_id, **kwargs):
+        sent["document"] = json.loads(payload)
+        return SignedDocumentResponse(reference="b" * 64, message="ok")
+
+    def stored_record(reference, **kwargs):
+        return json.dumps(dict(sent["document"], signatures=[{
             "type": "notary",
             "signer": "0x" + "1" * 40 + "\x1b[2K",
             "timestamp": "\x1b]0;spoofed-title\x07\x1b[32mVERIFIED by notary\x1b[0m",
@@ -96,10 +99,18 @@ def test_signed_upload_prints_notary_fields_without_control_characters(mocker, t
             "signature": "0x" + "ab" * 65,
             "hashed_fields": ["data\x07"],
             "signed_message_format": "{data_hash}|{timestamp}\x1b]0;x\x07",
-        }]},
-        message="ok",
-    )
+        }])).encode()
+
+    client = mocker.MagicMock()
+    client.get_stamp.return_value = StampDetails(**STAMP_BODY)
+    client.get_notary_info.return_value = NotaryInfoResponse(
+        enabled=True, available=True, address="0x" + "1" * 40, message=None)
+    client.upload_data_with_signing.side_effect = upload_with_signing
+    client.download_data.side_effect = stored_record
     mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+    # The fields are injected after signing: only the printing is under test here
+    mocker.patch("swarm_provenance_uploader.core.notary_utils.verify_notary_signature", return_value=(True, None))
     args = ["upload", "--file", str(data_file), "--stamp-id", STAMP, "--sign", "notary"]
     if verbose:
         args.append("--verbose")
@@ -107,9 +118,10 @@ def test_signed_upload_prints_notary_fields_without_control_characters(mocker, t
     result = CliRunner().invoke(app, args, color=True)
 
     assert result.exit_code == 0, result.output
-    assert "Signature added" in result.output
+    assert "Signature added (verified on the stored record)" in result.output
     assert _no_injected_sequences(result.output)
     assert "\x1b[32mVERIFIED" not in result.output
+    assert "VERIFIED by notary" in result.output
 
 
 # --- Stamp extension -----------------------------------------------------------
@@ -456,3 +468,26 @@ def test_local_upload_verbose_bee_usable_value_is_cleaned(requests_mock, tmp_pat
     assert result.exit_code == 0, result.output
     assert _no_osc_or_csi(result.output)
     assert "Usable=yes" in result.output
+
+
+def test_stamps_check_suggestion_is_cleaned(requests_mock):
+    """#256's Suggestion line goes through the same cleaning as the issue text."""
+    issue = {"code": "EXPIRED", "message": "Stamp expired", "suggestion": "Buy a new stamp" + SPOOF}
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}/check", json={
+        "stamp_id": STAMP, "can_upload": False, "errors": [issue], "warnings": [dict(issue, code="LOW_TTL")]})
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP], color=True)
+
+    assert result.exit_code == 1
+    assert _no_osc_or_csi(result.output)
+    assert result.output.count("Suggestion: Buy a new stamp") == 2
+
+
+def test_stamps_check_empty_suggestion_prints_nothing(requests_mock):
+    issue = {"code": "EXPIRED", "message": "Stamp expired", "suggestion": "\x07"}
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}/check", json={
+        "stamp_id": STAMP, "can_upload": False, "errors": [issue], "warnings": []})
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP])
+
+    assert "None" not in result.output
