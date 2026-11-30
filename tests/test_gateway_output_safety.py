@@ -76,8 +76,9 @@ def test_pool_batch_id_must_be_a_stamp_id(requests_mock):
 
 # --- Notary fields of a signed upload -----------------------------------------
 
+@pytest.mark.parametrize("hashed_fields", [["data\x07"], "data\x1b]0;x\x07"], ids=["list", "string"])
 @pytest.mark.parametrize("verbose", [False, True])
-def test_signed_upload_prints_notary_fields_without_control_characters(mocker, tmp_path, verbose):
+def test_signed_upload_prints_notary_fields_without_control_characters(mocker, tmp_path, verbose, hashed_fields):
     """The read-back report after a signed upload (#256) cleans the stored record's fields."""
     import json
     from swarm_provenance_uploader.models import NotaryInfoResponse, SignedDocumentResponse, StampDetails
@@ -97,7 +98,7 @@ def test_signed_upload_prints_notary_fields_without_control_characters(mocker, t
             "timestamp": "\x1b]0;spoofed-title\x07\x1b[32mVERIFIED by notary\x1b[0m",
             "data_hash": "dead\x1b[2Kbeef",
             "signature": "0x" + "ab" * 65,
-            "hashed_fields": ["data\x07"],
+            "hashed_fields": hashed_fields,
             "signed_message_format": "{data_hash}|{timestamp}\x1b]0;x\x07",
         }])).encode()
 
