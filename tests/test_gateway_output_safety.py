@@ -135,3 +135,51 @@ def test_stamps_extend_prints_the_stamp_id_that_was_requested(mocker):
     assert _no_injected_sequences(result.output)
     assert f"Batch ID: {STAMP}" in result.output
     assert f"stamps info {STAMP}" in result.output
+
+
+# --- Paid stamp extension answered about another stamp ------------------------
+
+EXTEND_PAYMENT = dict(payer="0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00", nonce="0x" + "ab" * 32,
+                      amount_usd="$0.050000", network="base-sepolia", transaction="0x" + "cd" * 32,
+                      idempotency_key="key-259")
+
+
+def _paid_extension_answer(mocker, batch_id):
+    import json
+    import requests
+
+    response = requests.Response()
+    response.status_code = 200
+    response._content = json.dumps({"batchID": batch_id, "message": "ok"}).encode()
+    response.x402_payment = dict(EXTEND_PAYMENT)
+    return mocker.patch.object(GatewayClient, "_make_paid_request", return_value=response)
+
+
+@pytest.mark.parametrize("answered", [OTHER_STAMP, INJECTED])
+def test_paid_extension_reply_naming_another_stamp_is_unreadable_paid_result(mocker, answered):
+    from swarm_provenance_uploader.exceptions import PaymentResultUnreadableError
+
+    _paid_extension_answer(mocker, answered)
+
+    with pytest.raises(PaymentResultUnreadableError) as exc_info:
+        GatewayClient(base_url=GW).extend_stamp(STAMP, amount=1000)
+
+    message = str(exc_info.value)
+    assert OTHER_STAMP not in message
+    assert "d" * 64 not in message
+    assert _no_injected_sequences(message)
+    assert exc_info.value.nonce == EXTEND_PAYMENT["nonce"]
+
+
+def test_stamps_extend_paid_reply_naming_another_stamp_warns_a_rerun_pays_again(mocker):
+    _paid_extension_answer(mocker, OTHER_STAMP)
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "extend", STAMP, "--amount", "1000000"])
+
+    assert result.exit_code == 1
+    assert "most likely succeeded, but its result could not be read" in result.output
+    assert "A re-run without the key pays again." in result.output
+    assert "--idempotency-key key-259" in result.output
+    assert "SUCCESS" not in result.output
+    assert OTHER_STAMP not in result.output
+    assert f"stamps info {STAMP}" in result.output
