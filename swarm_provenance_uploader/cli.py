@@ -862,17 +862,22 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     # The text gives the advice once, below, so the library's own is left out
     typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
     helps = e.free_tier_helps and not _backend_config.get("free_tier")
-    free = ", or --free for the free tier" if helps else ""
-    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
+    others = (["use --free for the free tier"] if helps else []) + (
+        [f"wait until the allowance resets at {e.resets_at}"] if e.resets_at else [])
     if offered in (1, 2):
         typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
                    f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
-                   f"auto){free}{wait}.", err=True)
+                   "auto).", err=True)
     else:
-        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
-    # The advice above names --x402-protocol: the real-money warning follows,
-    # without naming it again (#254)
-    typer.echo(paying_instead_warning(_offers_mainnet(e.payment_options), None), err=True)
+        typer.echo("Use --x402-protocol auto (or X402_PROTOCOL=auto).", err=True)
+    # Right after the protocol advice: the real-money warning names the x402
+    # version, not the setting, so it cannot read as the cost of --free or of
+    # waiting, which follow (#254)
+    typer.echo(paying_instead_warning(_offers_mainnet(e.payment_options),
+                                      x402_version=offered if offered in (1, 2) else None,
+                                      flag=None), err=True)
+    if others:
+        typer.echo(f"Or {', or '.join(others)}.", err=True)
     raise typer.Exit(code=1)
 
 

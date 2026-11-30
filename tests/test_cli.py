@@ -13133,7 +13133,7 @@ class TestX402VersionThroughTheCli:
         stderr = " ".join(result.stderr.split())
         assert stderr.count("--x402-protocol v2") == 1
         assert stderr.count(warning) == 1
-        assert "Paying with" not in stderr
+        assert "Paying with --x402" not in stderr
 
     @pytest.mark.parametrize("network, warning", [
         ("eip155:8453", "Paying with x402 v2 spends real USDC on Base mainnet."),

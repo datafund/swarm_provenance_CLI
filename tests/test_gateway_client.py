@@ -4904,7 +4904,7 @@ class TestPaymentRequiredV2PaidPath:
         assert str(error).count(warning) == 1
         # Right after the protocol advice, before the wait alternative (#254)
         assert str(error).index(warning) < str(error).index("wait until the allowance resets")
-        assert "Paying with" not in str(error)
+        assert "Paying with --x402" not in str(error)
 
     def test_mainnet_v2_offer_gets_the_mainnet_wording(self, requests_mock):
         """#254: an eip155:8453 offer in the refused 402 is Base mainnet, real USDC."""

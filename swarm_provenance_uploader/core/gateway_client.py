@@ -202,15 +202,21 @@ def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
 USE_FREE_TIER = "Use --free for the free tier."
 
 
-def paying_instead_warning(offers_mainnet: bool, flag: Optional[str] = "--x402") -> str:
+def paying_instead_warning(offers_mainnet: bool, flag: Optional[str] = "--x402",
+                           x402_version: Optional[int] = None) -> str:
     """The real-money warning that goes with paying through --x402 instead (#254).
 
     flag is how paying is named: "--x402", or with the protocol setting that
     pays the offered x402 version, such as "--x402 --x402-protocol v2 (or auto)".
     None when the text right before it already names the way to pay: the
     warning then says "Paying that way" and does not repeat the flag.
+    x402_version names what costs money without a flag ("Paying with x402
+    v2"), for a warning that may not directly follow the way to pay.
     """
-    how = "Paying that way" if flag is None else f"Paying with {flag} instead"
+    if x402_version is not None:
+        how = f"Paying with x402 v{x402_version}"
+    else:
+        how = "Paying that way" if flag is None else f"Paying with {flag} instead"
     if offers_mainnet:
         return f"{how} spends real USDC on Base mainnet."
     return f"{how} spends USDC; on Base mainnet that is real money."
@@ -318,10 +324,10 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
     if resets_at:
         others.append(f"wait until the allowance resets at {resets_at}")
     way = f" Or {', or '.join(others)}." if others else ""
-    # The refusal names --x402-protocol: the real-money warning follows, without
-    # naming it again (#254)
+    # The refusal names --x402-protocol: the real-money warning names the x402
+    # version, not the setting, and comes before the other alternatives (#254)
     if offered_version in (1, 2):
-        way += " " + paying_instead_warning(_offers_mainnet(accepts), None)
+        way = " " + paying_instead_warning(_offers_mainnet(accepts), x402_version=offered_version) + way
     # summary: the message without the advice, for a caller that gives its own
     # (the CLI, whose advice line states which x402 version the gateway takes).
     # That leaves only the fact that payable_requirements() signed nothing.
