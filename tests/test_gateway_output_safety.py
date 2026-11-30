@@ -183,3 +183,48 @@ def test_stamps_extend_paid_reply_naming_another_stamp_warns_a_rerun_pays_again(
     assert "SUCCESS" not in result.output
     assert OTHER_STAMP not in result.output
     assert f"stamps info {STAMP}" in result.output
+
+
+# --- stamps list and stamps info print no gateway-sent batch ID unchecked ---------
+# (Neither command has a --json option.)
+
+SPOOFED_ID = "c" * 64 + "\x1b]0;spoofed\x07"
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_stamps_list_does_not_print_a_batch_id_that_is_not_a_stamp_id(requests_mock, full):
+    requests_mock.get(f"{GW}/api/v1/stamps/", json={"total_count": 2, "stamps": [
+        dict(STAMP_BODY, batchID=SPOOFED_ID), dict(STAMP_BODY)]})
+    args = ["--gateway-url", GW, "stamps", "list"] + (["--full"] if full else [])
+
+    result = CliRunner().invoke(app, args, color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_injected_sequences(result.output)
+    assert "spoofed" not in result.output
+    assert "c" * 8 not in result.output
+    assert "not a stamp ID" in result.output
+    # The valid row is still listed
+    assert (STAMP if full else f"{STAMP[:8]}...{STAMP[-8:]}") in result.output
+
+
+def test_stamps_info_prints_the_stamp_id_that_was_requested(requests_mock):
+    requests_mock.get(f"{GW}/api/v1/stamps/{STAMP}", json=dict(STAMP_BODY, batchID=SPOOFED_ID))
+
+    result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "info", STAMP], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_injected_sequences(result.output)
+    assert "spoofed" not in result.output
+    assert f"Batch ID:    {STAMP}" in result.output
+
+
+def test_stamps_info_local_backend_prints_the_stamp_id_that_was_requested(mocker):
+    mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+                 return_value=dict(STAMP_BODY, batchID=SPOOFED_ID))
+
+    result = CliRunner().invoke(app, ["--backend", "local", "stamps", "info", STAMP], color=True)
+
+    assert result.exit_code == 0, result.output
+    assert _no_injected_sequences(result.output)
+    assert f"Batch ID:    {STAMP}" in result.output
