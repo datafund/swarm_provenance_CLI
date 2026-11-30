@@ -651,3 +651,29 @@ def test_chain_client_does_not_load_dotenv(tmp_path):
         "print('SWARM_PROV_DOTENV_SENTINEL' in os.environ)",
     ])
     assert _run(code, work, env) == ["False", "False"]
+
+
+# --- x402 protocol (#249) ----------------------------------------------------
+
+@pytest.mark.parametrize("raw, kept", [("v1", "v1"), (" v2 ", "v2"), ("bogus", "bogus"),
+                                       ("", "auto"), (None, "auto")])
+def test_x402_protocol_read_from_env(tmp_path, raw, kept):
+    """X402_PROTOCOL is kept as written (stripped); blank or unset is auto (#249)."""
+    tmp_path = tmp_path / "work"
+    tmp_path.mkdir()
+    env = _clean_env(PYTHONPATH=str(ROOT))
+    env.pop("X402_PROTOCOL", None)
+    if raw is not None:
+        env["X402_PROTOCOL"] = raw
+    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
+    assert out == [repr(kept)]
+
+
+def test_x402_protocol_read_from_dotenv_file(tmp_path):
+    tmp_path = tmp_path / "work"
+    tmp_path.mkdir()
+    (tmp_path / ".env").write_text("X402_PROTOCOL=v1\n")
+    env = _clean_env(PYTHONPATH=str(ROOT))
+    env.pop("X402_PROTOCOL", None)
+    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
+    assert out == ["'v1'"]
