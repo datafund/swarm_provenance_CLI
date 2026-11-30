@@ -8,6 +8,18 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _no_dotenv_notice(monkeypatch):
+    """Tests run as if no .env was found, so the "Loaded settings from" notice
+    on stderr does not mix into CliRunner output in a checkout that has a .env.
+    tests/test_settings_source_notice.py runs the CLI in a subprocess, where
+    config is loaded again and the real notice is checked."""
+    from swarm_provenance_uploader import config
+
+    monkeypatch.setattr(config, "DOTENV_PATH", None)
+    monkeypatch.setattr(config, "DOTENV_PAYMENT_SETTINGS", [])
+
+
+@pytest.fixture(autouse=True)
 def _clear_rpc_url_secrets():
     """ChainProvider registers RPC URL secrets in a module-level registry: start each test empty."""
     from swarm_provenance_uploader.chain.redact import clear_url_secrets
