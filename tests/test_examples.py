@@ -1988,6 +1988,16 @@ class TestStampLifecycleHelper:
         mod = self._load_module()
         assert mod.extract_stamp_id("No stamp here\n") == ""
 
+    def test_extend_uses_the_free_tier_not_a_payment(self, mocker):
+        """The stamp came from --free (shared), so the demo extends it for free, never with x402."""
+        mod = self._load_module()
+        run = mocker.patch.object(mod.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", ""))
+        assert mod.stamp_extend(FAKE_STAMP_ID) is True
+        cmd = run.call_args[0][0]
+        assert cmd[:4] == ["swarm-prov-upload", "--free", "stamps", "extend"]
+        assert "--x402" not in cmd
+
 
 class TestStampManagementPythonDemo:
     """Tests for 07-stamp-management/run_demo.py with mocked CLI."""
