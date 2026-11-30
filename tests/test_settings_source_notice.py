@@ -43,6 +43,37 @@ def test_payment_settings_from_parent_dotenv_are_announced(tmp_path):
         assert name in result.stderr
 
 
+def test_network_pay_to_pin_and_keys_from_dotenv_are_named_never_their_values(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    # Placeholder values, not keys: built here so no key-shaped literal is in the source
+    x402_key = "0x" + "c1" * 32
+    wallet_key = "0x" + "d2" * 32
+    legacy_key = "0x" + "e3" * 32
+    pay_to = "0x" + "f4" * 20
+    values = {
+        "X402_NETWORK": "base-sepolia",
+        "X402_EXPECTED_PAY_TO": pay_to,
+        "X402_PRIVATE_KEY": x402_key,
+        "PROVENANCE_WALLET_KEY": wallet_key,
+        "SWARM_X402_PRIVATE_KEY": legacy_key,
+    }
+    (work / ".env").write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+
+    result = _run_cli(["x402", "status"], work, _env(), tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    notice = [line for line in result.stderr.splitlines() if line.startswith("Payment settings taken")]
+    assert len(notice) == 1, result.stderr
+    for name in values:
+        assert name in notice[0]
+    for secret in (x402_key, wallet_key, legacy_key):
+        for text in (result.stdout, result.stderr):
+            assert secret[2:18] not in text
+    # The notice names settings only; the pin's value appears only where x402 status shows it
+    assert pay_to not in result.stderr
+
+
 def test_setting_already_in_environment_is_not_attributed_to_dotenv(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
