@@ -81,7 +81,9 @@ pytest --ignore=tests/test_integration.py -m "not integration"
 # Payment and chain tests need the real signing libraries, or they skip
 pip install -e .[x402,blockchain,testing]
 
-# Run only integration tests (requires real backends)
+# Run only integration tests (requires real backends). They use the staging
+# gateway unless INTEGRATION_GATEWAY_URL or PROVENANCE_GATEWAY_URL is set; a
+# production gateway URL also needs ALLOW_PRODUCTION_TESTS=1, or they skip.
 pytest tests/test_integration.py -v
 
 # Run by marker
@@ -385,7 +387,12 @@ The test suite has two layers:
 - `test_integration.py`: Tests against real services
 - Auto-skip when backends unavailable
 - Markers: `@pytest.mark.integration`, `@pytest.mark.local_bee`, `@pytest.mark.gateway`, `@pytest.mark.blockchain`
-- Require: Local Bee at `localhost:1633` and/or gateway at `provenance-gateway.datafund.io`
+- Require: Local Bee at `localhost:1633` and/or a gateway
+- Gateway selection (`tests/live_gateway.py`, used by `test_integration.py` and the live demos in `test_examples.py`): `INTEGRATION_GATEWAY_URL`, else `PROVENANCE_GATEWAY_URL` (the variable CI sets), else the staging gateway `https://provenance-gateway.dev.datafund.io`. Empty values count as unset. The live demos pass the selected URL to the CLI they run in `PROVENANCE_GATEWAY_URL`
+- While `test_integration.py` or `test_examples.py` runs, a module-scoped autouse fixture sets `PROVENANCE_GATEWAY_URL` in `os.environ`, `config.GATEWAY_URL` and the in-process CLI's `_backend_config["gateway_url"]` to the selected URL, or to the unroutable `http://127.0.0.1:9` when production is refused, and restores the old values afterwards. A `GatewayClient()` with the default URL, a subprocess that inherits the environment and a `CliRunner` call therefore never use the production default. `test_live_gateway.py` also checks that the two modules do not use `GatewayClient.DEFAULT_URL` or `GATEWAY_DEFAULT_URL`, and do not build a subprocess environment from scratch (`env={...}` or `env=dict(...)`)
+- A production gateway URL (host `provenance-gateway.datafund.io`) is refused unless `ALLOW_PRODUCTION_TESTS=1` is set: the gateway tests and live demos skip with a message that says so, and nothing is sent to that gateway. These tests buy stamps and upload data
+- `test_live_gateway.py` unit-tests this selection with HTTP stubbed; it runs in the normal unit test run
+- CI integration job (`.github/workflows/ci.yml`, manual run): it sets `PROVENANCE_GATEWAY_URL` from the `GATEWAY_URL` secret. The secret must hold a staging (non-production) URL, or be unset, which selects staging. If it holds the production URL, the job also needs `ALLOW_PRODUCTION_TESTS=1` in its environment, or the gateway tests and live demos skip. The job runs pytest with `-rs`, so the skip reasons, including the production refusal, appear in the job log
 - Blockchain: Local Hardhat at `localhost:8545` with DataProvenance deployed, or Base Sepolia with funded wallet
 
 ## Development guidelines
