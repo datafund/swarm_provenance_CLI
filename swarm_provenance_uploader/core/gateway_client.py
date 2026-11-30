@@ -645,7 +645,7 @@ class GatewayClient:
         amount_float = Decimal(f"{int(option.maxAmountRequired)}E-6")
 
         if verbose:
-            print(f"DEBUG: Selected payment option: {amount_usd} on {option.network}")
+            print(f"DEBUG: Selected payment option: {amount_usd} on {_sanitize_gateway_text(option.network)}")
 
         # Real USDC: auto-pay needs a limit set on purpose, not the built-in
         # one. Refused before anything is signed, also with a callback (#257).
@@ -1207,13 +1207,31 @@ class GatewayClient:
         it is an error: a ConnectionError here, which `_reading_paid_result`
         turns into PaymentResultUnreadableError when a payment was sent.
         """
+        from .file_utils import is_swarm_reference
         reference = data.get("reference") if isinstance(data, dict) else None
         if not isinstance(reference, str) or not reference.strip():
             raise ConnectionError(
                 f"Failed to {what}: the gateway answered HTTP {response.status_code} "
                 "but sent no Swarm reference."
             )
+        if not is_swarm_reference(reference.strip()):
+            # Never echoed: it is gateway-authored and may hold terminal controls
+            raise ConnectionError(
+                f"Failed to {what}: the gateway answered HTTP {response.status_code} "
+                "but its reference is not a Swarm reference (64 or 128 hex characters)."
+            )
         return reference.strip()
+
+    @staticmethod
+    def _require_batch_id(batch_id, response: requests.Response, what: str) -> str:
+        """A gateway-sent stamp batch ID, refused unless it is 64 hex characters."""
+        from .file_utils import is_stamp_id
+        if not is_stamp_id(batch_id):
+            raise ConnectionError(
+                f"Failed to {what}: the gateway answered HTTP {response.status_code} "
+                "but its batch ID is not a stamp ID (64 hex characters)."
+            )
+        return batch_id
 
     @staticmethod
     def _error_body(response: requests.Response) -> dict:
@@ -1604,6 +1622,7 @@ class GatewayClient:
             try:
                 with self._reading_paid_result(response):
                     result = StampPurchaseResponse.model_validate(response.json())
+                    self._require_batch_id(result.batchID, response, "purchase stamp")
             except PaymentResultUnreadableError as unreadable:
                 # swarm_connect names a paid batch "<label>-<random hex>", or
                 # "paid-<random hex>" without a label: enough to find it (#216)
@@ -1769,8 +1788,12 @@ class GatewayClient:
             self._raise_for_gateway_error(response)
             with self._reading_paid_result(response):
                 result = StampExtensionResponse.model_validate(response.json())
+                # The answer must be about the stamp that was extended. Its own
+                # batch ID is gateway-authored text and is never echoed.
+                if result.batchID.lower() != stamp_id.lower():
+                    raise ValueError("The gateway's reply names a different stamp than the one extended.")
             if verbose:
-                print(f"DEBUG: Extended stamp ID: {result.batchID}")
+                print(f"DEBUG: Extended stamp ID: {stamp_id}")
             return result
         except requests.exceptions.RequestException as e:
             if verbose:
@@ -2245,6 +2268,8 @@ class GatewayClient:
             self._raise_for_gateway_error(response)
             with self._reading_paid_result(response):
                 result = AcquireStampResponse.model_validate(response.json())
+                if result.success:
+                    self._require_batch_id(result.batch_id, response, "acquire stamp")
 
             if not result.success:
                 # Gateway-authored text, cleaned before it is shown (#209, as #151)
@@ -2271,7 +2296,8 @@ class GatewayClient:
                 )
 
             if verbose:
-                print(f"DEBUG: Acquired stamp: {result.batch_id} (size={result.size_name}, depth={result.depth})")
+                print(f"DEBUG: Acquired stamp: {result.batch_id} "
+                      f"(size={_sanitize_gateway_text(result.size_name)}, depth={result.depth})")
                 if result.fallback_used:
                     print(f"DEBUG: Note: A larger stamp was used as fallback")
 
