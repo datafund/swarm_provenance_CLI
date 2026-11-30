@@ -102,7 +102,7 @@ To upload a directory as a Swarm manifest, use `swarm-prov-upload --free --no-x4
 
 ## Step 3: pay with x402 within a limit
 
-Do this only after the user approves the amounts. Check the prices first: `GET https://provenance-gateway.datafund.io/api/v1/pricing` returns the network and a quote for each paid request (for example `stamp_purchase` and `data_upload`). Each quote is for fixed parameters, which its `description` names: for example a stamp of depth 17 for 25 hours, and an upload of 4096 bytes. A larger file, `--size` or `--duration` changes the amount. Tell the user how many payments the command sends and the expected total, and get their approval for both.
+Do this only after the user approves the amounts. Check the prices first: `GET https://provenance-gateway.datafund.io/api/v1/pricing` returns the network and a quote for each paid request (for example `stamp_purchase` and `data_upload`). With `--usePool`, the stamp payment is the `pool_acquire` quote, which is higher than `stamp_purchase`; set `--max-pay` from that quote. Each quote is for fixed parameters, which its `description` names: for example a stamp of depth 17 for 25 hours, and an upload of 4096 bytes. A larger file, `--size` or `--duration` changes the amount. Tell the user how many payments the command sends and the expected total, and get their approval for both.
 
 A payment above `--max-pay` is not paid automatically: the CLI prompts, and without input it pays nothing. Then ask the user again, with the amount that the CLI reports. Raise `--max-pay` only after the user approves that amount.
 
@@ -119,7 +119,7 @@ X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
 - One command can send more than one payment: without `--stamp-id`, `upload` pays for the stamp and then for the upload, each up to `--max-pay`. With `--stamp-id`, it sends one payment. The CLI prints the total as `Payments sent: <amount> USDC (<n> payment(s))`; compare it with what the user approved.
 - The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network (and, from the release after v0.12.0, where it came from); `x402 balance` shows the USDC balance.
 - `X402_EXPECTED_PAY_TO` makes the CLI sign only payments to that address.
-- If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again. The printed command does not include the key: run it with the same key source as the original command (the variable the user set, or the same `$(op read ...)` assignment).
+- If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again. The printed command does not include the key: run it with the same key source as the original command (the variable the user set, or the same `$(op read ...)` assignment). The printed command also replaces the values of `--gateway-url`, `--chain-rpc` and `--bee-url` with the text `<url>`. Put back the same URL that the original command used. Never drop the option: without `--gateway-url`, the rerun goes to the production gateway.
 
 To try the flow with test USDC, add `--gateway-url https://provenance-gateway.dev.datafund.io`. See [docs/x402-setup.md](../../docs/x402-setup.md) for wallet setup.
 
@@ -156,7 +156,7 @@ With `--json`, stdout carries one JSON document and progress text goes to stderr
 | Command | Fields on success |
 |---|---|
 | `chain anchor` | `tx_hash`, `block_number`, `gas_used`, `explorer_url`, `swarm_hash`, `data_type`, `owner`, `storage_ref` |
-| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, `parents` |
+| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (release after v0.12.0) |
 | `chain get --follow` | `chain` (a list of records), `depth`, `root` |
 | `chain balance` | `address`, `balance_wei`, `balance_eth`, `chain`, `contract_address` |
 | `chain wait` | `tx_hash`, `block_number`, `gas_used`, `status`, `explorer_url`, `event`, `emitted_count` |
