@@ -16,8 +16,10 @@ import warnings
 from . import config, __version__
 from ._requirements import INSTALL_ETH_ACCOUNT, INSTALL_SIGNING_DEPS
 from .core import file_utils, swarm_client, metadata_builder
-from .core.gateway_client import (GatewayClient, _sanitize_gateway_text, is_insecure_gateway_url,
-                                  is_valid_idempotency_key)
+from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
+from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
+from .core.gateway_client import _offers_mainnet
+from .core.gateway_client import _sanitize_gateway_text
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, ValidationError
 from . import exceptions
@@ -802,6 +804,39 @@ def _validated_stamp_id(stamp_id: Optional[str], name: str = "--stamp-id") -> Op
     return stamp_id
 
 
+def _allowance_refusal(e: Exception) -> Optional[dict]:
+    """{"code", "resets_at"} when e comes from a 429 spent pool allowance, else None (#254).
+
+    The gateway answers 429 instead of 402 when paying would not bypass the
+    allowance (x402 off, or a testnet). Its code is DAILY_STAMP_ALLOWANCE_*;
+    resets_at is read from the top level or from detail and cleaned.
+    """
+    cause = e.__cause__
+    if not isinstance(cause, exceptions.GatewayHTTPError) or cause.status_code != 429:
+        return None
+    if not (cause.code or "").startswith("DAILY_STAMP_ALLOWANCE_"):
+        return None
+    resets_at = None
+    try:
+        body = cause.response.json()
+    except (ValueError, AttributeError):
+        body = None
+    if isinstance(body, dict):
+        detail = body.get("detail") if isinstance(body.get("detail"), dict) else {}
+        resets_at = body.get("resets_at") or detail.get("resets_at")
+    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    return {"code": cause.code, **({"resets_at": resets_at} if resets_at else {})}
+
+
+def _print_allowance_alternatives(refusal: dict) -> None:
+    """The alternatives to a spent pool allowance, on stderr (#254)."""
+    typer.echo("Instead, you can:", err=True)
+    for way in free_tier_alternatives(refusal["code"], refusal.get("resets_at"),
+                                      _backend_config["gateway_url"],
+                                      free_tier_used=bool(_backend_config["free_tier"])):
+        typer.echo(f"  - {way}", err=True)
+
+
 def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     """
     Explain a 402 that does not offer the x402 version the protocol setting
@@ -827,14 +862,22 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
     # The text gives the advice once, below, so the library's own is left out
     typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
     helps = e.free_tier_helps and not _backend_config.get("free_tier")
-    free = ", or --free for the free tier" if helps else ""
-    wait = f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else ""
+    others = (["use --free for the free tier"] if helps else []) + (
+        [f"wait until the allowance resets at {e.resets_at}"] if e.resets_at else [])
     if offered in (1, 2):
         typer.echo(f"This gateway takes only x402 v{offered} payments for this request. "
                    f"Use --x402-protocol v{offered} or auto (or X402_PROTOCOL=v{offered} or "
-                   f"auto){free}{wait}.", err=True)
+                   "auto).", err=True)
     else:
-        typer.echo(f"Use --x402-protocol auto (or X402_PROTOCOL=auto){free}{wait}.", err=True)
+        typer.echo("Use --x402-protocol auto (or X402_PROTOCOL=auto).", err=True)
+    # Right after the protocol advice: the real-money warning names the x402
+    # version, not the setting, so it cannot read as the cost of --free or of
+    # waiting, which follow (#254)
+    typer.echo(paying_instead_warning(_offers_mainnet(e.payment_options),
+                                      x402_version=offered if offered in (1, 2) else None,
+                                      flag=None), err=True)
+    if others:
+        typer.echo(f"Or {', or '.join(others)}.", err=True)
     raise typer.Exit(code=1)
 
 
@@ -868,14 +911,23 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
                     + (f": {e.gateway_message}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
-            typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
+            typer.echo(USE_FREE_TIER, err=True)
+            typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False), x402_flag), err=True)
         else:
-            typer.echo(f"Use {x402_flag} to pay for this request"
-                       + (f", or wait until the allowance resets at {e.resets_at}" if e.resets_at else "")
-                       + ".", err=True)
+            # The free tier is no way forward (#254): never suggest --free
+            # again, and name --x402 only with the real-money warning.
+            ways = free_tier_alternatives(e.code, e.resets_at, _backend_config["gateway_url"],
+                                          free_tier_used=bool(getattr(e, "free_tier_used", False)))
+            if ways:
+                typer.echo("Instead, you can:", err=True)
+                for way in ways:
+                    typer.echo(f"  - {way}", err=True)
+            typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False), x402_flag), err=True)
     else:
         typer.secho("\nERROR: Payment required but not completed.", fg=typer.colors.RED, err=True)
-        typer.echo(f"Use {x402_flag} to enable x402 payments, or --free for the free tier.", err=True)
+        # --free first; --x402 only with the real-money warning (#254)
+        typer.echo(USE_FREE_TIER, err=True)
+        typer.echo(paying_instead_warning(getattr(e, "offers_mainnet", False), x402_flag), err=True)
     raise typer.Exit(code=1)
 
 
@@ -1208,6 +1260,9 @@ def upload(
             raise typer.Exit(code=1)
         except exceptions.PoolAcquisitionError as e:
             typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            refusal = _allowance_refusal(e)
+            if refusal:
+                _print_allowance_alternatives(refusal)
             if e.available_count > 0:
                 typer.echo(f"Pool shows {e.available_count} stamps available - this may be a race condition.")
                 typer.echo("Try again immediately, or use regular purchase (without --usePool).")
@@ -1530,8 +1585,10 @@ def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> 
     message = f"The gateway asked for a payment for the owner-proof upload. {e}"
     _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
+    # --x402 only with the real-money warning, on the same line (#254)
     typer.echo("No payment was signed or made. To pay for the upload from the wallet that owns the "
-               "stamp instead, run the command with --x402 and without --owner-proof.", err=True)
+               "stamp, run the command with --x402 and without --owner-proof. "
+               + paying_instead_warning(getattr(e, "offers_mainnet", False), None), err=True)
     raise typer.Exit(code=1)
 
 
@@ -2135,8 +2192,12 @@ def upload_collection(
         except typer.Exit:
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
-            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp")
+            refusal = _allowance_refusal(e)
+            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp",
+                        **(refusal or {}))
             typer.secho(f"ERROR: Failed acquiring stamp: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            if refusal:
+                _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
 
         if owner_proof:
@@ -2412,6 +2473,37 @@ def stamps_info(
         raise typer.Exit(code=1)
 
 
+def _extend_ownership_hint(gateway_message: Optional[str]) -> None:
+    """What to do about a 403 STAMP_OWNERSHIP_DENIED to stamps extend, on stderr (#254).
+
+    The reason is one of swarm_connect's check_access refusals, checked
+    before any payment: only "stamp owned by ..." can be solved by a paid
+    rerun from the owning wallet; a pool stamp or one registered to no
+    owner is refused the same way when paid. Other text gets no hint.
+    """
+    reason = (gateway_message or "").lower()
+    if "gateway pool" in reason:
+        typer.echo("This stamp is in the gateway's pool and belongs to no one yet, so it cannot be "
+                   "extended directly. Take a stamp from the pool with upload --usePool: it is then "
+                   "handed to you.", err=True)
+    elif "not registered" in reason:
+        typer.echo("No wallet owns this stamp on this gateway, for example because it was bought "
+                   "outside this gateway or the gateway's ownership records were reset, so this "
+                   "gateway cannot extend it.", err=True)
+    elif "stamp owned by" in reason and _backend_config["free_tier"]:
+        # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
+        typer.echo("A stamp you bought can be extended only with a paid request from the same "
+                   "wallet.", err=True)
+        if _x402_config["enabled"]:
+            # With --x402 already on, dropping --free is all it takes
+            typer.echo("Run it again without --free.", err=True)
+        else:
+            # Without --free alone, the gateway's 402 would point back to --free.
+            # --x402 only with the real-money warning; no offer to read here.
+            typer.echo("Run it again with --x402 instead of --free.", err=True)
+            typer.echo(paying_instead_warning(False), err=True)
+
+
 @stamps_app.command("extend")
 def stamps_extend(
     stamp_id: Annotated[str, typer.Argument(help="Stamp batch ID to extend.")],
@@ -2492,11 +2584,8 @@ def stamps_extend(
         # stamp <id>:"; print its cause so the prefix appears once.
         detail = cause if isinstance(e, ConnectionError) and cause is not None else e
         typer.secho(f"ERROR: Failed to extend stamp: {detail}", fg=typer.colors.RED, err=True)
-        if (isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED"
-                and _backend_config["free_tier"]):
-            # --free sends X-Payment-Mode: free, which the gateway serves as unpaid
-            typer.echo("A stamp you bought can be extended only with a paid request from the same "
-                       "wallet: use --x402 instead of --free.", err=True)
+        if isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED":
+            _extend_ownership_hint(cause.gateway_message)
         raise typer.Exit(code=1)
 
 

@@ -3541,7 +3541,10 @@ class TestDefaultMode402:
         assert "DAILY_STAMP_ALLOWANCE_EXHAUSTED" in text
         assert "The daily free allowance of 5 small stamps" in text
         assert "--x402" in text
-        assert "--free" not in text
+        # --free is named only for the direct purchase, not drawn from the allowance (#254)
+        assert "--free for the free tier" not in text
+        assert text.count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in text
         assert err.code == "DAILY_STAMP_ALLOWANCE_EXHAUSTED"
         assert err.resets_at == "2026-10-23T00:00:00Z"
         assert err.gateway_message.startswith("The daily free allowance")
@@ -3558,7 +3561,10 @@ class TestDefaultMode402:
             client.acquire_stamp_from_pool(size="small")
 
         assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in str(exc.value)
-        assert "--free" not in str(exc.value)
+        # --free is named only for the direct purchase, not drawn from the allowance (#254)
+        assert "--free for the free tier" not in str(exc.value)
+        assert str(exc.value).count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in str(exc.value)
 
     def test_gateway_text_is_sanitized(self, requests_mock):
         from swarm_provenance_uploader.exceptions import PaymentRequiredError
@@ -3589,9 +3595,11 @@ class TestDefaultMode402:
         with pytest.raises(PaymentRequiredError) as exc:
             client.purchase_stamp()
 
-        assert str(exc.value) == ("Payment required (amounts: ['50000']). "
-                                  "Enable x402 with --x402 flag or use --free for free tier")
+        assert str(exc.value) == ("Payment required (amounts: ['50000']). Use --free for the free "
+                                  "tier. Paying with --x402 instead spends USDC; on Base mainnet "
+                                  "that is real money.")
         assert exc.value.code is None
+        assert exc.value.offers_mainnet is False
 
 
 def _free_tier_disabled_402():
@@ -3632,9 +3640,10 @@ class TestFreeTier402:
         with pytest.raises(PaymentRequiredError) as exc:
             client.upload_data(b"x", DUMMY_STAMP)
 
-        assert str(exc.value) == ("Payment required (amounts: ['50000']). "
-                                  "Enable x402 with --x402 flag or use --free for free tier")
+        assert str(exc.value) == ("Payment required (amounts: ['50000']). Use --free for the free "
+                                  "tier. Paying with --x402 instead spends real USDC on Base mainnet.")
         assert exc.value.free_tier_helps is True
+        assert exc.value.offers_mainnet is True
 
 
 class TestGatewayMessageLimit:
@@ -4003,6 +4012,95 @@ class TestExtendStampExpiryTypes:
         assert client.extend_stamp_details(DUMMY_STAMP, duration_hours=48).expires_at is None
 
 
+class TestFreeAllowanceRefusal402:
+    """#254: the exception text for a free-tier allowance 402 (also the --json message)."""
+
+    @staticmethod
+    def _body(network="base"):
+        message = ("This client has used its 3 free small stamps for today. It resets at "
+                   "2026-11-30T00:00:00Z. To continue now, pay with x402.")
+        detail = {"x402Version": 1, "error": message,
+                  "accepts": [{"scheme": "exact", "network": network, "maxAmountRequired": "50000"}],
+                  "code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+                  "allowance": 3, "resets_at": "2026-11-30T00:00:00Z", "message": message}
+        return {**detail, "detail": detail}
+
+    def test_text_names_reset_and_real_money(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+
+        text = str(exc.value)
+        assert "wait until the allowance resets at 2026-11-30T00:00:00Z" in text
+        assert "without --usePool" in text
+        assert "staging gateway" in text
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in text
+        assert "--free" not in text
+        assert exc.value.offers_mainnet is True
+        assert exc.value.free_tier_used is True
+
+    def test_caip2_mainnet_offer_counts_as_mainnet(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
+                           json=self._body(network="eip155:8453"))
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        assert exc.value.offers_mainnet is True
+
+    def test_testnet_offer_is_not_mainnet(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
+                           json=self._body(network="base-sepolia"))
+        client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        assert exc.value.offers_mainnet is False
+        assert "on Base mainnet that is real money" in str(exc.value)
+
+    def test_without_free_the_direct_purchase_names_free(self, requests_mock):
+        """Not sent on the free tier: a direct purchase needs --free (x402 off), so it is named."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.acquire_stamp_from_pool(size="small")
+        text = str(exc.value)
+        assert "buy a stamp directly with --free, without --usePool" in text
+        assert "--free for the free tier" not in text
+
+    def test_coded_402_where_free_helps_puts_free_first(self, requests_mock):
+        """#254: --free first, --x402 only with the real-money warning."""
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        accepts = [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Pay for this.", "accepts": accepts,
+                  "code": "SOME_PAID_ONLY_OPTION", "message": "Pay for this."}
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={**detail, "detail": detail})
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+        assert str(exc.value) == ("Payment required (SOME_PAID_ONLY_OPTION): Pay for this. Use --free "
+                                  "for the free tier. Paying with --x402 instead spends real USDC on "
+                                  "Base mainnet.")
+
+    def test_402_without_body_keeps_free_first(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="")
+        client = GatewayClient(base_url=GW, x402_enabled=False)
+        with pytest.raises(PaymentRequiredError) as exc:
+            client.purchase_stamp()
+        assert str(exc.value) == ("Payment required. Use --free for the free tier. Paying with "
+                                  "--x402 instead spends USDC; on Base mainnet that is real money.")
+
+
 # --- The network follows the gateway; mainnet auto-pay needs a cap (#257) ---
 
 class TestNetworkFollowsGateway:
@@ -4187,8 +4285,10 @@ class TestPaymentRequiredV2:
     @pytest.mark.parametrize("shape", ["v1 body", "dual"])
     def test_x402_disabled_shows_the_same_amount(self, requests_mock, shape):
         error = self._disabled_error(requests_mock, shape)
+        # --free first, --x402 only with the real-money warning (#254)
         assert str(error) == ("Payment required (amounts: ['50000']). "
-                              "Enable x402 with --x402 flag or use --free for free tier")
+                              "Use --free for the free tier. Paying with --x402 instead spends USDC; on Base mainnet "
+                              "that is real money.")
         assert len(error.payment_options) == 1
 
     def test_x402_disabled_dual_keeps_the_raw_v1_offers(self, requests_mock):
@@ -4241,9 +4341,10 @@ class TestPaymentRequiredV2:
         error = self._disabled_error(requests_mock, shape, protocol=protocol)
         assert str(error).count(f"--x402-protocol {needed} (or auto)") == 1
         assert error.protocol_hint == f"--x402-protocol {needed} (or auto)"
-        # Review round 3: one "with", no stray "flag" (#249)
-        assert (f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
-                "or use --free for the free tier") in str(error)
+        # Review round 3: one "with", no stray "flag" (#249); the setting that pays
+        # it is named in the real-money line, after --free (#254)
+        assert (f"Use --free for the free tier. Paying with --x402 --x402-protocol {needed} "
+                "(or auto) instead spends USDC; on Base mainnet that is real money.") in str(error)
         assert "flag" not in str(error) and "with --x402 with" not in str(error)
         assert "amounts: ['50000']" in str(error)
 
@@ -4254,14 +4355,15 @@ class TestPaymentRequiredV2:
         with pytest.raises(PaymentRequiredError) as exc:
             GatewayClient(base_url=GW, x402_enabled=False, x402_protocol="v2").purchase_stamp()
         assert str(exc.value).count("--x402-protocol v1 (or auto)") == 1
-        assert ("Enable x402 with --x402 --x402-protocol v1 (or auto) to pay for this request"
-                in str(exc.value))
+        assert ("Paying with --x402 --x402-protocol v1 (or auto) instead spends USDC; "
+                "on Base mainnet that is real money." in str(exc.value))
+        assert "--free" not in str(exc.value).replace("with --free, without --usePool", "")
 
     @pytest.mark.parametrize("reason, shown", [
-        ("pool spent", "pool spent. Enable"),
-        ("Used up.", "Used up. Enable"),
-        ("Really?", "Really? Enable"),
-        ("Stop!", "Stop! Enable"),
+        ("pool spent", "pool spent. Instead:"),
+        ("Used up.", "Used up. Instead:"),
+        ("Really?", "Really? Instead:"),
+        ("Stop!", "Stop! Instead:"),
     ])
     def test_x402_disabled_coded_reason_ends_with_a_full_stop(self, requests_mock, reason, shown):
         """Review round 3: a full stop between the gateway's reason and the hint, never two."""
@@ -4300,7 +4402,8 @@ class TestPaymentRequiredV2:
         error = self._disabled_error(requests_mock, "v2 only")
         assert not isinstance(error, X402VersionUnsupportedError)
         assert str(error) == ("Payment required (amounts: ['50000']). "
-                              "Enable x402 with --x402 flag or use --free for free tier")
+                              "Use --free for the free tier. Paying with --x402 instead spends USDC; on Base mainnet "
+                              "that is real money.")
         assert len(error.payment_options) == 1
 
     def test_x402_disabled_header_only_with_a_non_json_body(self, requests_mock):
@@ -4766,11 +4869,11 @@ class TestPaymentRequiredV2PaidPath:
 
     RESETS_AT = "2026-11-30T00:00:00Z"
 
-    def _refused(self, requests_mock, body, free_tier=False):
+    def _refused(self, requests_mock, body, free_tier=False, header=V2_PAYMENT_REQUIRED):
         from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=body,
-                           headers={"PAYMENT-REQUIRED": _payment_required_header()})
+                           headers={"PAYMENT-REQUIRED": _payment_required_header(header)})
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True, free_tier=free_tier)
         x402 = _parsing_x402_client()
         x402.protocol = "v1"
@@ -4794,6 +4897,57 @@ class TestPaymentRequiredV2PaidPath:
         assert "--free" not in str(error)
         assert "Nothing was signed" in str(error)
         assert len(error.payment_options) == 1
+        # The refusal names the protocol setting once; the real-money warning
+        # follows without naming it again. A testnet offer: the general wording (#254)
+        assert str(error).count("--x402-protocol") == 1
+        warning = "Paying with x402 v2 spends USDC; on Base mainnet that is real money."
+        assert str(error).count(warning) == 1
+        # Right after the protocol advice, before the wait alternative (#254)
+        assert str(error).index(warning) < str(error).index("wait until the allowance resets")
+        assert "Paying with --x402" not in str(error)
+
+    def test_mainnet_v2_offer_gets_the_mainnet_wording(self, requests_mock):
+        """#254: an eip155:8453 offer in the refused 402 is Base mainnet, real USDC."""
+        offer = {**V2_PAYMENT_REQUIRED["accepts"][0], "network": "eip155:8453"}
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": []},
+                              header={**V2_PAYMENT_REQUIRED, "accepts": [offer]})
+        assert str(error).count("--x402-protocol") == 1
+        assert str(error).count("Paying with x402 v2 spends real USDC on Base mainnet.") == 1
+        assert "Paying that way" not in str(error)
+
+    @pytest.mark.parametrize("free_tier", [False, True])
+    def test_warning_never_follows_the_free_or_wait_alternative(self, requests_mock, free_tier):
+        """#254 final review: the warning names the x402 version and comes right after the
+        protocol advice, so it cannot read as the cost of --free or of waiting."""
+        offer = {**V2_PAYMENT_REQUIRED["accepts"][0], "network": "eip155:8453"}
+        error = self._refused(requests_mock, {"x402Version": 2, "accepts": [],
+                                              "resets_at": self.RESETS_AT},
+                              free_tier=free_tier, header={**V2_PAYMENT_REQUIRED, "accepts": [offer]})
+        text = str(error)
+        warning = "Paying with x402 v2 spends real USDC on Base mainnet."
+        assert text.count(warning) == 1
+        assert text.count("--x402-protocol") == 1
+        assert f"wait until the allowance resets at {self.RESETS_AT}" in text
+        assert ("use --free for the free tier" in text) is (not free_tier)
+        assert text.index(warning) < text.index(" Or ")
+        assert not text.endswith(warning)
+        assert "free tier. Paying" not in text and "Z. Paying" not in text
+
+    def test_mainnet_v1_offer_refused_by_protocol_v2_gets_the_mainnet_wording(self, requests_mock):
+        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+
+        offer = {**V1_402["accepts"][0], "network": "base"}
+        requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={**V1_402, "accepts": [offer]})
+        client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
+        x402 = _parsing_x402_client()
+        x402.protocol = "v2"
+        client._x402_client = x402
+        with pytest.raises(X402VersionUnsupportedError) as exc:
+            client.purchase_stamp()
+        x402.sign_payment.assert_not_called()
+        assert (exc.value.offered_version, exc.value.protocol) == (1, "v2")
+        assert str(exc.value).count("--x402-protocol") == 1
+        assert str(exc.value).count("Paying with x402 v1 spends real USDC on Base mainnet.") == 1
 
     def test_reset_time_under_detail_is_read_and_cleaned(self, requests_mock):
         detail = {"x402Version": 2, "accepts": [], "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED",

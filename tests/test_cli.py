@@ -6472,6 +6472,10 @@ class TestPaymentPromptReviewCases:
         assert result.exit_code == 1
         assert "--x402" in result.output
         assert "--free for the free tier" in result.output
+        # --free first; --x402 only with the real-money warning (#254)
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
 
     def test_allowance_402_shows_code_and_no_free_hint(self, requests_mock):
         """#139: the pool's allowance 402 (x402 on, paid bypass honoured) keeps its code and
@@ -6499,7 +6503,11 @@ class TestPaymentPromptReviewCases:
         assert "The daily free allowance of 5 small stamps" in result.output
         assert "--x402" in result.output
         assert "2026-10-23T00:00:00Z" in result.output
-        assert "--free" not in result.output
+        # --free does not get past the pool allowance; it is named only for the
+        # direct purchase, which is not drawn from it (#254)
+        assert "--free for the free tier" not in result.output
+        assert result.output.count("--free") == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
 
     def test_free_tier_402_shows_message_and_no_free_hint(self, requests_mock):
         """#139: with --free, a 402 means the free tier is no way forward (here: disabled)."""
@@ -8487,17 +8495,26 @@ class TestStampsExtendPaid:
         err = exceptions.PaymentRequiredError("Payment required")
         result, _, _ = self._extend(mocker, "--duration-hours", "48", effect=err)
         assert result.exit_code == 1
-        assert "Use --x402" in result.output
+        # --free first; --x402 only with the real-money warning (#254)
+        assert "Use --free for the free tier." in result.output
+        assert "Paying with --x402 instead spends USDC; on Base mainnet that is real money." in result.output
         assert "Failed to extend stamp" not in result.output
 
-    def _denied(self):
+    # swarm_connect check_access reasons, as extend_stamp sends them:
+    # "Cannot extend this stamp: <reason>" (#254)
+    OWNED = ("Cannot extend this stamp: stamp owned by 0x12345678..., not accessible to "
+             "unauthenticated user")
+    POOL = "Cannot extend this stamp: stamp belongs to the gateway pool; acquire it first"
+    UNREGISTERED = "Cannot extend this stamp: stamp is not registered to any owner"
+
+    def _denied(self, message=OWNED):
         import requests
         response = requests.Response()
         response.status_code = 403
         cause = exceptions.GatewayHTTPError(
-            "HTTP 403 STAMP_OWNERSHIP_DENIED: Cannot extend this stamp: owned by a payer.",
+            f"HTTP 403 STAMP_OWNERSHIP_DENIED: {message}",
             response=response, code="STAMP_OWNERSHIP_DENIED",
-            gateway_message="Cannot extend this stamp: owned by a payer.")
+            gateway_message=message)
         err = ConnectionError(f"Failed to extend stamp {DUMMY_STAMP}: {cause}")
         err.__cause__ = cause
         return err
@@ -8511,6 +8528,83 @@ class TestStampsExtendPaid:
         assert result.output.count("Failed to extend stamp") == 1
         assert "only with a paid request" in result.output
         assert "--x402" in result.output
+        # Says to add --x402 (without --free alone, the gateway's 402 would point back to
+        # --free), and names it only with the real-money warning; no offer here (#254)
+        assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
+                "Run it again with --x402 instead of --free.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") \
+            in result.output
+        assert result.output.count("--x402") == 2
+        assert "Run it again without --free." not in result.output
+        assert "use --x402 instead of --free" not in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"], [], ["--x402"]])
+    def test_ownership_denied_pool_stamp_gets_no_rerun_advice(self, mocker, global_args):
+        """A pool stamp is refused before payment, so a paid rerun would get the same 403 (#254)."""
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied(self.POOL))
+        assert result.exit_code == 1
+        assert "stamp belongs to the gateway pool" in result.output
+        assert ("This stamp is in the gateway's pool and belongs to no one yet, so it cannot be "
+                "extended directly. Take a stamp from the pool with upload --usePool: it is then "
+                "handed to you.") in result.output
+        assert "Run it again" not in result.output
+        assert "--x402" not in result.output
+        assert "only with a paid request" not in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"], [], ["--x402"]])
+    def test_ownership_denied_unregistered_stamp_gets_no_rerun_advice(self, mocker, global_args):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied(self.UNREGISTERED))
+        assert result.exit_code == 1
+        assert "stamp is not registered to any owner" in result.output
+        assert ("No wallet owns this stamp on this gateway, for example because it was bought "
+                "outside this gateway or the gateway's ownership records were reset, so this "
+                "gateway cannot extend it.") in result.output
+        assert "Run it again" not in result.output
+        assert "--x402" not in result.output
+
+    def test_ownership_denied_reason_is_matched_ignoring_case(self, mocker):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--free"],
+                                    effect=self._denied(self.POOL.upper()))
+        assert result.exit_code == 1
+        assert "cannot be extended directly" in result.output
+
+    @pytest.mark.parametrize("global_args", [["--free"], ["--x402", "--free"]])
+    def test_ownership_denied_unknown_reason_gets_only_the_gateway_message(self, mocker, global_args):
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=global_args,
+                                    effect=self._denied("Cannot extend this stamp: some new reason"))
+        assert result.exit_code == 1
+        assert ("ERROR: Failed to extend stamp: HTTP 403 STAMP_OWNERSHIP_DENIED: Cannot extend this "
+                "stamp: some new reason") in result.output
+        assert "Run it again" not in result.output
+        assert "only with a paid request" not in result.output
+        assert "--x402" not in result.output
+
+    def test_ownership_denied_hint_leads_to_a_paid_rerun(self, mocker):
+        """Following the hint (--x402, no --free) builds a paying client without the free header (#254)."""
+        first, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--free"],
+                                   effect=self._denied())
+        assert "Run it again with --x402 instead of --free." in first.output
+        _backend_config["free_tier"] = False  # a new process: --free is not given again
+        rerun, client, constructor = self._extend(mocker, "--duration-hours", "48",
+                                                  global_args=["--x402"])
+        assert rerun.exit_code == 0, rerun.output
+        kwargs = constructor.call_args.kwargs
+        assert kwargs["x402_enabled"] is True
+        assert kwargs["free_tier"] is False
+        assert "SUCCESS: Stamp extended" in rerun.output
+
+    def test_ownership_denied_with_x402_and_free_says_only_drop_free(self, mocker):
+        """--x402 is already on: --free makes the request unpaid, so only dropping --free helps (#254)."""
+        result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--x402", "--free"],
+                                    effect=self._denied())
+        assert result.exit_code == 1
+        assert result.output.count("Failed to extend stamp") == 1
+        assert ("A stamp you bought can be extended only with a paid request from the same wallet.\n"
+                "Run it again without --free.\n") in result.output
+        assert "Paying with --x402 instead" not in result.output
+        assert "--x402" not in result.output
 
     def test_ownership_denied_without_free_tier_has_no_hint(self, mocker):
         result, _, _ = self._extend(mocker, "--duration-hours", "48", global_args=["--x402"],
@@ -12019,6 +12113,378 @@ class TestJsonChainPathsAfterMerge:
         assert "secret" not in result.stdout
 
 
+# --- #254: a free-tier request refused by the gateway's daily free allowance ---
+
+ALLOWANCE_GW = "https://test.gateway.io"
+ALLOWANCE_RESETS_AT = "2026-11-30T00:00:00Z"
+_ALLOWANCE_POOL_STATUS = {
+    "enabled": True, "reserve_config": {"17": 5}, "current_levels": {"17": 1},
+    "available_stamps": {"17": [DUMMY_STAMP]}, "total_stamps": 1,
+    "low_reserve_warning": False, "errors": []}
+
+
+def _allowance_402(network="base"):
+    """swarm_connect pool.py _refuse_allowance, paid bypass honoured: 402 with an x402 offer.
+
+    _spec_shaped_402 puts the body at the top level, keeps the #381 envelope's code and
+    message there, and keeps a copy under detail. No Retry-After is sent.
+    """
+    message = (f"This client has used its 3 free small stamps for today. It resets at "
+               f"{ALLOWANCE_RESETS_AT}. To continue now, pay with x402: send an X-PAYMENT header "
+               "with this same request and you get a pooled stamp immediately, without drawing "
+               "on the allowance.")
+    detail = {"x402Version": 1, "error": message,
+              "accepts": [{"scheme": "exact", "network": network, "maxAmountRequired": "50000"}],
+              "code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+              "allowance": 3, "resets_at": ALLOWANCE_RESETS_AT, "message": message,
+              "alternative": {"endpoint": "POST /api/v1/pool/acquire", "payment": "x402"}}
+    return {**detail, "detail": detail}
+
+
+def _allowance_429():
+    """The same refusal where paying would not bypass it (x402 off, or a testnet): 429."""
+    message = (f"This client has used its 3 free small stamps for today. It resets at "
+               f"{ALLOWANCE_RESETS_AT}. To continue now, buy a stamp directly with POST "
+               "/api/v1/stamps/ — that is not drawn from the pool, so this limit does not apply.")
+    detail = {"code": "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED", "size": "small",
+              "allowance": 3, "resets_at": ALLOWANCE_RESETS_AT, "message": message,
+              "alternative": {"endpoint": "POST /api/v1/stamps/"}}
+    return {"detail": detail, "code": detail["code"], "message": message}
+
+
+class TestFreeAllowanceRefusal:
+    """#254: --free after the daily free allowance shows the gateway's reason, not --free or a bare --x402."""
+
+    @staticmethod
+    def _stub_pool(requests_mock, status_code, body):
+        requests_mock.get(f"{ALLOWANCE_GW}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/pool/acquire", status_code=status_code, json=body)
+
+    def test_free_upload_use_pool_402_shows_reason_and_reset(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in result.output
+        assert "This client has used its 3 free small stamps for today." in result.output
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.output
+        assert "without --usePool" in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
+        assert "Use --x402 to pay for this request" not in result.output
+        assert "--free" not in result.output
+
+    def test_free_upload_collection_use_pool_402_json_is_one_document(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["message"].startswith(
+            "Payment required (DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED): This client has used")
+        assert "This client has used its 3 free small stamps for today." in document["message"]
+        assert "real USDC on Base mainnet" in document["message"]
+        assert "--free" not in document["message"]
+        assert document["code"] == "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED"
+        assert document["resets_at"] == ALLOWANCE_RESETS_AT
+        assert "without --usePool" in result.stderr
+        assert "--free" not in result.stderr
+
+    def test_free_purchase_402_without_allowance_code(self, requests_mock):
+        """Free tier off: no reset time and no --usePool advice, but staging and the warning."""
+        detail = {"x402Version": 1, "error": "Free tier is not available. Payment required.",
+                  "accepts": [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "50000"}]}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402, json={
+            **detail, "code": "HTTP_402", "message": detail["error"], "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--usePool" not in result.output
+        assert "resets at" not in result.output
+        assert "--free" not in result.output
+
+    def test_testnet_offer_still_warns_about_real_money(self, requests_mock):
+        self._stub_pool(requests_mock, 402, _allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "Paying with --x402 instead spends USDC; on Base mainnet that is real money." in result.output
+        assert "spends real USDC on Base mainnet" not in result.output
+
+    def test_staging_not_suggested_on_the_staging_gateway(self, requests_mock):
+        staging = "https://provenance-gateway.dev.datafund.io"
+        requests_mock.get(f"{staging}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{staging}/api/v1/pool/acquire", status_code=402,
+                           json=_allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", staging, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "staging gateway" not in result.output
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.output
+
+    @staticmethod
+    def _free_tier_disabled_402():
+        detail = {"x402Version": 1, "error": "Free tier is not available. Payment required.",
+                  "accepts": [{"scheme": "exact", "network": "base", "maxAmountRequired": "50000"}]}
+        return {**detail, "code": "HTTP_402", "message": detail["error"], "detail": detail}
+
+    @staticmethod
+    def _stub_usable_stamp(requests_mock):
+        requests_mock.get(f"{ALLOWANCE_GW}/api/v1/stamps/{DUMMY_STAMP}", json={
+            "batchID": DUMMY_STAMP, "usable": True, "exists": True, "depth": 17, "amount": "1",
+            "bucketDepth": 16, "immutableFlag": False, "batchTTL": 3600})
+
+    def test_free_data_upload_402_with_stamp_id(self, requests_mock):
+        """The free data upload (POST /api/v1/data/) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/", status_code=402,
+                           json=self._free_tier_disabled_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--stamp-id", DUMMY_STAMP])
+        assert result.exit_code == 1
+        assert "Free tier is not available. Payment required." in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "--free" not in result.output
+
+    def test_free_manifest_upload_402_with_stamp_id_json(self, requests_mock):
+        """The free manifest upload (POST /api/v1/data/manifest) with --json: one document."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/manifest", status_code=402,
+                           json=self._free_tier_disabled_402())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--stamp-id", DUMMY_STAMP,
+                                              "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "payment_required"
+        assert document["message"].startswith(
+            "Payment required: Free tier is not available. Payment required.")
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.stderr
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.stderr
+        assert "--free" not in result.stdout + result.stderr
+
+    def test_free_stamps_extend_402(self, requests_mock):
+        """The free stamp extension (PATCH /api/v1/stamps/<id>/extend) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.patch(f"{ALLOWANCE_GW}/api/v1/stamps/{DUMMY_STAMP}/extend", status_code=402,
+                            json=self._free_tier_disabled_402())
+        result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "stamps", "extend",
+                                     DUMMY_STAMP, "--duration", "48"])
+        assert result.exit_code == 1, result.output
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--free" not in result.output
+
+    def test_free_signed_upload_402(self, requests_mock):
+        """The free notary-signed upload (POST /api/v1/data/?sign=notary) is a free-tier path too."""
+        self._stub_usable_stamp(requests_mock)
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/data/?sign=notary", status_code=402,
+                           json=self._free_tier_disabled_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--stamp-id", DUMMY_STAMP,
+                                         "--sign", "notary"])
+        assert result.exit_code == 1, result.output
+        assert requests_mock.last_request.qs.get("sign") == ["notary"]
+        assert "Free tier is not available. Payment required." in result.output
+        assert "--gateway-url https://provenance-gateway.dev.datafund.io" in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+        assert "--free" not in result.output
+
+    def test_ordinary_402_without_free_names_free_first_then_the_warning(self, requests_mock):
+        """Where --free can help, it comes first; --x402 only with the real-money warning."""
+        accepts = [{"scheme": "exact", "network": "base", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Payment required", "accepts": accepts}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402, json={
+            **detail, "code": "HTTP_402", "message": "Payment required", "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends real USDC on Base mainnet.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
+
+    def test_coded_402_where_free_helps_names_free_first_then_the_warning(self, requests_mock):
+        """A gateway code that --free can get past: the same two lines, testnet wording."""
+        accepts = [{"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000"}]
+        detail = {"x402Version": 1, "error": "Pay for this.", "accepts": accepts,
+                  "code": "SOME_PAID_ONLY_OPTION", "message": "Pay for this."}
+        requests_mock.post(f"{ALLOWANCE_GW}/api/v1/stamps/", status_code=402,
+                           json={**detail, "detail": detail})
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload", "--file", "d.txt"])
+        assert result.exit_code == 1
+        assert "Payment required (SOME_PAID_ONLY_OPTION): Pay for this." in result.output
+        assert ("Use --free for the free tier.\n"
+                "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") in result.output
+        assert "Use --x402 to enable x402 payments" not in result.output
+
+    def test_allowance_402_without_free_suggests_free_direct_purchase(self, requests_mock):
+        """Without --free, a direct purchase needs --free (x402 off), so naming it is right here."""
+        self._stub_pool(requests_mock, 402, _allowance_402())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
+        assert "--free for the free tier" not in result.output
+        assert "Paying with --x402 instead spends real USDC on Base mainnet." in result.output
+
+    def test_staging_hostname_matches_with_other_spelling(self, requests_mock):
+        """The staging check compares hostnames, so a different letter case or a trailing slash still matches."""
+        staging = "https://Provenance-Gateway.dev.datafund.io/"
+        base = "https://provenance-gateway.dev.datafund.io"
+        requests_mock.get(f"{base}/api/v1/pool/status", json=_ALLOWANCE_POOL_STATUS)
+        requests_mock.post(f"{base}/api/v1/pool/acquire", status_code=402,
+                           json=_allowance_402(network="base-sepolia"))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", staging, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1, result.output
+        assert "staging gateway" not in result.output
+
+    # The 429 form (staging, or x402 off): the gateway's error, then the same
+    # alternatives as the 402, and code and resets_at in the --json document (#254).
+    # It never suggests --free again or names --x402.
+
+    def test_free_upload_use_pool_429_keeps_reason(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "HTTP 429 DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in result.output
+        assert f"It resets at {ALLOWANCE_RESETS_AT}." in result.output
+        assert "buy a stamp directly" in result.output
+        assert ("Instead, you can:\n"
+                f"  - wait until the allowance resets at {ALLOWANCE_RESETS_AT}\n"
+                "  - buy a stamp directly without --usePool (a direct purchase is not drawn from the "
+                "pool allowance)\n"
+                "  - test on the staging gateway (--gateway-url https://provenance-gateway.dev.datafund.io)"
+                ) in result.output
+        assert "--free" not in result.output
+        assert "--x402" not in result.output
+
+    def test_free_upload_collection_use_pool_429_json_is_one_document(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "upload_failed"
+        assert "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED" in document["message"]
+        assert f"It resets at {ALLOWANCE_RESETS_AT}." in document["message"]
+        assert document["code"] == "DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED"
+        assert document["resets_at"] == ALLOWANCE_RESETS_AT
+        assert document["step"] == "stamp"
+        assert "Instead, you can:" in result.stderr
+        assert f"wait until the allowance resets at {ALLOWANCE_RESETS_AT}" in result.stderr
+        assert "without --usePool" in result.stderr
+        assert "--free" not in result.stdout + result.stderr
+        assert "--x402" not in result.stdout + result.stderr
+
+    def test_use_pool_429_without_free_names_free_for_the_direct_purchase(self, requests_mock):
+        self._stub_pool(requests_mock, 429, _allowance_429())
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--gateway-url", ALLOWANCE_GW, "upload",
+                                         "--file", "d.txt", "--usePool"])
+        assert result.exit_code == 1
+        assert "buy a stamp directly with --free, without --usePool" in result.output
+        assert "--x402" not in result.output
+
+    def test_use_pool_429_reads_and_cleans_a_top_level_resets_at(self, requests_mock):
+        body = _allowance_429()
+        del body["detail"]["resets_at"]
+        body["resets_at"] = "2026-11-30T00:00:00Z\x1b[2J\u202e"
+        self._stub_pool(requests_mock, 429, body)
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["resets_at"].startswith("2026-11-30T00:00:00Z")
+        assert "\x1b" not in document["resets_at"] and "\u202e" not in document["resets_at"]
+        assert "\x1b" not in result.stderr and "\u202e" not in result.stderr
+
+    def test_use_pool_rate_limit_429_gets_no_allowance_advice(self, requests_mock):
+        """A real rate limit is not a spent allowance: no alternatives, no code or resets_at fields."""
+        self._stub_pool(requests_mock, 429, {
+            "detail": {"code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."},
+            "code": "RATE_LIMIT_EXCEEDED", "message": "Too many requests."})
+        json_runner = _json_runner()
+        with json_runner.isolated_filesystem():
+            import os
+            os.mkdir("dir")
+            with open("dir/a.txt", "w") as f:
+                f.write("a")
+            result = json_runner.invoke(app, ["--free", "--gateway-url", ALLOWANCE_GW,
+                                              "upload-collection", "dir", "--usePool", "--json"])
+        assert result.exit_code == 1
+        document = _one_json_document(result)
+        assert document["error"] == "upload_failed"
+        assert "code" not in document and "resets_at" not in document
+        assert "Instead, you can:" not in result.stderr
+
+
 # --- The network follows the gateway; mainnet auto-pay needs a cap (#257) ---
 
 PROD_GATEWAY = "https://provenance-gateway.datafund.io"
@@ -12640,6 +13106,95 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "x402_version_unsupported"
         assert (document["offered_x402_version"], document["x402_protocol"]) == (1, "v2")
 
+    @staticmethod
+    def _header_on(network):
+        import base64
+        import json as json_
+
+        message = json_.loads(base64.b64decode(_v2_header()))
+        message["accepts"][0]["network"] = network
+        return base64.b64encode(json_.dumps(message, separators=(",", ":")).encode()).decode()
+
+    @pytest.mark.parametrize("network, warning", [
+        ("eip155:8453", "Paying with x402 v2 spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying with x402 v2 spends USDC; on Base mainnet that is real money."),
+    ])
+    def test_x402_on_refusal_names_the_setting_once_with_the_warning(self, requests_mock, mocker,
+                                                                      network, warning):
+        """#254: the advice names --x402-protocol once; the warning follows by network."""
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": self._header_on(network)})
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("--x402-protocol v2") == 1
+        assert stderr.count(warning) == 1
+        assert "Paying with --x402" not in stderr
+
+    @pytest.mark.parametrize("network, warning", [
+        ("eip155:8453", "Paying with x402 v2 spends real USDC on Base mainnet."),
+        ("eip155:84532", "Paying with x402 v2 spends USDC; on Base mainnet that is real money."),
+    ])
+    def test_x402_on_refusal_json_names_the_setting_once(self, requests_mock, mocker, network,
+                                                         warning):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required"},
+            headers={"PAYMENT-REQUIRED": self._header_on(network)})
+        self._parsing_x402_client(mocker, "v1")
+
+        result = self._upload("--x402", "--x402-protocol", "v1", ["--json"])
+
+        document = _one_json_document(result)
+        assert document["error"] == "x402_version_unsupported"
+        assert document["message"].count("--x402-protocol") == 1
+        assert document["message"].count(warning) == 1
+        # The warning comes right after the protocol advice, before "Or use --free" (#254)
+        assert document["message"].index(warning) < document["message"].index("Or use --free")
+
+    @pytest.mark.parametrize("flags, free_offered", [([], True), (["--free"], False)])
+    def test_x402_on_refusal_warning_never_follows_free_or_wait(self, requests_mock, mocker, flags,
+                                                               free_offered):
+        """#254 final review: text and --json. The warning states the x402 version and comes
+        right after the protocol advice, never right after --free or the reset time."""
+        resets_at = "2026-12-01T00:00:00Z"
+        warning = "Paying with x402 v2 spends real USDC on Base mainnet."
+        body = {"x402Version": 2, "accepts": [], "code": "HTTP_402", "message": "Payment required",
+                "resets_at": resets_at}
+        for output in ([], ["--json"]):
+            requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json=body,
+                               headers={"PAYMENT-REQUIRED": self._header_on("eip155:8453")})
+            self._parsing_x402_client(mocker, "v1")
+            result = self._upload("--x402", *flags, "--x402-protocol", "v1", output)
+            assert result.exit_code == 1
+            if output:
+                text = _one_json_document(result)["message"]
+            else:
+                text = " ".join(result.stderr.split())
+            assert text.count(warning) == 1
+            assert text.count("--x402-protocol v2") <= 1 and text.count("--x402-protocol") == 1
+            assert f"wait until the allowance resets at {resets_at}" in text
+            assert ("--free for the free tier" in text) is free_offered
+            assert text.index(warning) < text.index(f"wait until the allowance resets at {resets_at}")
+            assert "free tier. Paying" not in text and "free tier, Paying" not in text
+            assert f"{resets_at}. Paying" not in text and "Paying that way" not in text
+
+    def test_x402_on_v1_mainnet_refusal_gets_the_mainnet_wording(self, requests_mock, mocker):
+        requests_mock.post(f"{_V2_GW}/api/v1/stamps/", status_code=402, json={
+            "x402Version": 1, "error": "Payment required",
+            "accepts": [{**_V1_OFFER, "network": "base"}]})
+        self._parsing_x402_client(mocker, "v2")
+
+        result = self._upload("--x402", "--x402-protocol", "v2", [])
+
+        assert result.exit_code == 1
+        stderr = " ".join(result.stderr.split())
+        assert stderr.count("--x402-protocol v1") == 1
+        assert stderr.count("Paying with x402 v1 spends real USDC on Base mainnet.") == 1
+
     def test_hint_without_free_when_the_request_used_it(self, requests_mock, mocker):
         self._v1_only(requests_mock)
         self._parsing_x402_client(mocker, "v2")
@@ -12682,7 +13237,8 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "payment_required"
         assert document["x402_enabled"] is False
         assert "amounts: ['50000']" in document["message"]
-        assert "Enable x402 with --x402" in document["message"]
+        # --free first, --x402 only with the real-money warning (#254)
+        assert "Use --free for the free tier. Paying with --x402 instead spends" in document["message"]
 
     # A v2-only 402 with the gateway's own code, or to a --free request (#248,
     # review round 2). With x402 off, --x402 can pay it (#249): the ordinary
@@ -12718,7 +13274,9 @@ class TestX402VersionThroughTheCli:
         stderr = " ".join(result.stderr.split())
         assert self.CODE in stderr
         assert "The daily free allowance has been used up." in stderr
-        assert f"Use --x402 to pay for this request, or wait until the allowance resets at {self.RESETS_AT}" in stderr
+        # The #254 alternatives, and --x402 only with the real-money warning
+        assert f"wait until the allowance resets at {self.RESETS_AT}" in stderr
+        assert "Paying with --x402 instead spends" in stderr
         assert "--free for the free tier" not in stderr  # the code says it cannot help
         assert "needs x402 v2" not in stderr and "a version of swarm-prov-upload" not in stderr
 
@@ -12781,7 +13339,7 @@ class TestX402VersionThroughTheCli:
         assert result.exit_code == 1
         stderr = " ".join(result.stderr.split())
         assert "Free tier is not available. Payment required." in stderr
-        assert "Use --x402 to pay for this request" in stderr
+        assert "Paying with --x402 instead spends" in stderr  # with the real-money warning (#254)
         assert "--free for the free tier" not in stderr
         assert "needs x402 v2" not in stderr
 
@@ -12844,9 +13402,13 @@ class TestX402VersionThroughTheCli:
         if case.startswith("on"):
             assert stderr.count("--x402-protocol v2 or auto") == 1
             assert "--x402 to pay" not in stderr and "Enable x402" not in stderr
+            # The setting is named once; the real-money warning follows without
+            # repeating it (#254)
+            assert stderr.count("--x402-protocol v2") == 1
+            assert stderr.count("Paying with x402 v2 spends") == 1
         else:
             assert "--x402-protocol" not in stderr
-            assert stderr.count("Use --x402 to") == 1
+            assert stderr.count("Paying with --x402 instead") == 1  # with the warning (#254)
         # The v2-only fact is stated once, also with x402 on (#248 round 5)
         if case.startswith("on"):
             assert stderr.count("x402 v2 payments") == 1
@@ -12910,9 +13472,11 @@ class TestX402VersionThroughTheCli:
         assert stderr.count(f"--x402-protocol {needed} (or auto)") == 1
         assert stderr.count("--x402") == 2  # "--x402 --x402-protocol ..."
         assert stderr.count("--free for the free tier") == 1
-        # Review round 3: the exact advice line
-        assert (f"Use --x402 --x402-protocol {needed} (or auto) to enable x402 payments, "
-                "or --free for the free tier.") in stderr
+        # Review round 3: the exact advice; --free first, and the setting that pays
+        # it in the real-money line (#254)
+        assert ("Use --free for the free tier. "
+                f"Paying with --x402 --x402-protocol {needed} (or auto) instead spends USDC; "
+                "on Base mainnet that is real money.") in stderr
 
     @pytest.mark.parametrize("protocol, stub, needed", [
         ("v1", "_v2_only", "v2"),
@@ -12929,8 +13493,8 @@ class TestX402VersionThroughTheCli:
         assert document["error"] == "payment_required"
         assert document["message"].count(f"--x402-protocol {needed} (or auto)") == 1
         assert document["message"].endswith(
-            f"Enable x402 with --x402 --x402-protocol {needed} (or auto), "
-            "or use --free for the free tier")
+            f"Use --free for the free tier. Paying with --x402 --x402-protocol {needed} (or auto) "
+            "instead spends USDC; on Base mainnet that is real money.")
         assert "flag" not in document["message"]
         assert "amounts: ['50000']" in document["message"]
 

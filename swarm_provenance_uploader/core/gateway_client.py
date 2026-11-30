@@ -164,6 +164,72 @@ def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str
     return text or None
 
 
+def _same_host(url_a: Optional[str], url_b: Optional[str]) -> bool:
+    """Whether two URLs name the same host (letter case, port and path ignored)."""
+    host_a = urlparse(url_a or "").hostname
+    return bool(host_a) and host_a == urlparse(url_b or "").hostname
+
+
+def free_tier_alternatives(code: Optional[str], resets_at: Optional[str],
+                           gateway_url: Optional[str], free_tier_used: bool = True) -> List[str]:
+    """What to do instead when the free tier cannot get past a 402 (#254).
+
+    Waiting, when the allowance resets; a direct purchase, for a spent pool
+    allowance (DAILY_STAMP_ALLOWANCE_*), because that is not drawn from it
+    (with --free when the request did not use the free tier yet: with x402
+    off, an unpaid direct purchase needs it); and the staging gateway,
+    unless gateway_url is already on that host. resets_at must already be
+    cleaned. Paying is not one of these: see paying_instead_warning().
+    """
+    from .x402_client import STAGING_GATEWAY_URL
+
+    allowance = bool(code) and code.startswith("DAILY_STAMP_ALLOWANCE_")
+    ways = []
+    if resets_at:
+        ways.append(f"wait until the allowance resets at {resets_at}")
+    elif allowance:
+        ways.append("wait until the daily allowance resets")
+    if allowance:
+        how = "without --usePool" if free_tier_used else "with --free, without --usePool"
+        ways.append(f"buy a stamp directly {how} (a direct purchase is not "
+                    "drawn from the pool allowance)")
+    if not _same_host(gateway_url, STAGING_GATEWAY_URL):
+        ways.append(f"test on the staging gateway (--gateway-url {STAGING_GATEWAY_URL})")
+    return ways
+
+
+# The first suggestion for a 402 that the free tier can get past (#254)
+USE_FREE_TIER = "Use --free for the free tier."
+
+
+def paying_instead_warning(offers_mainnet: bool, flag: Optional[str] = "--x402",
+                           x402_version: Optional[int] = None) -> str:
+    """The real-money warning that goes with paying through --x402 instead (#254).
+
+    flag is how paying is named: "--x402", or with the protocol setting that
+    pays the offered x402 version, such as "--x402 --x402-protocol v2 (or auto)".
+    None when the text right before it already names the way to pay: the
+    warning then says "Paying that way" and does not repeat the flag.
+    x402_version names what costs money without a flag ("Paying with x402
+    v2"), for a warning that may not directly follow the way to pay.
+    """
+    if x402_version is not None:
+        how = f"Paying with x402 v{x402_version}"
+    else:
+        how = "Paying that way" if flag is None else f"Paying with {flag} instead"
+    if offers_mainnet:
+        return f"{how} spends real USDC on Base mainnet."
+    return f"{how} spends USDC; on Base mainnet that is real money."
+
+
+def _offers_mainnet(accepts) -> bool:
+    """Whether a payment option in accepts is on Base mainnet (v1 'base' or CAIP-2 eip155:8453)."""
+    from .x402_client import normalize_network
+
+    return any(isinstance(opt, dict) and normalize_network(opt.get("network")) == "base"
+               for opt in accepts or [])
+
+
 def _gateway_identifier(value) -> Optional[str]:
     """A gateway-sent identifier (transaction, nonce) cleaned for the payment report.
 
@@ -220,14 +286,6 @@ def _offered_versions(body, headers) -> set:
     return versions
 
 
-def _enable_x402_hint(x402_flag: str, protocol_hint: Optional[str]) -> str:
-    """The x402-off "enable x402 or use --free" hint (#249). Unchanged without a
-    protocol hint; with one, '--x402 --x402-protocol vN (or auto)' and no "flag"."""
-    if protocol_hint:
-        return f"Enable x402 with {x402_flag}, or use --free for the free tier"
-    return f"Enable x402 with {x402_flag} flag or use --free for free tier"
-
-
 def _generic_reason(message) -> bool:
     """Whether a gateway reason is only the generic "Payment required", which
     would repeat the "Payment required" the message starts with (#248, #249)."""
@@ -266,6 +324,10 @@ def _x402_v2_only_error(amounts, accepts, code, message, resets_at,
     if resets_at:
         others.append(f"wait until the allowance resets at {resets_at}")
     way = f" Or {', or '.join(others)}." if others else ""
+    # The refusal names --x402-protocol: the real-money warning names the x402
+    # version, not the setting, and comes before the other alternatives (#254)
+    if offered_version in (1, 2):
+        way = " " + paying_instead_warning(_offers_mainnet(accepts), x402_version=offered_version) + way
     # summary: the message without the advice, for a caller that gives its own
     # (the CLI, whose advice line states which x402 version the gateway takes).
     # That leaves only the fact that payable_requirements() signed nothing.
@@ -516,6 +578,9 @@ class GatewayClient:
             if protocol in ("v1", "v2") and len(offered) == 1 and int(protocol[1]) not in offered:
                 protocol_hint = f"--x402-protocol v{offered.pop()} (or auto)"
             x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
+            offers_mainnet = _offers_mainnet(accepts)
+            # --free first where it can help; --x402 only with the real-money warning (#254)
+            free_first = f"{USE_FREE_TIER} {paying_instead_warning(offers_mainnet, x402_flag)}"
             # A 402 with the gateway's own code (#139), for example a spent
             # pool allowance: say what it is, and offer --free only if the
             # free tier can get past it. An ordinary payment request has the
@@ -529,31 +594,32 @@ class GatewayClient:
                 resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
                 error = PaymentRequiredError("", payment_options=accepts, code=code,
                                              gateway_message=message, resets_at=resets_at,
-                                             free_tier_used=bool(self.free_tier))
+                                             free_tier_used=bool(self.free_tier),
+                                             offers_mainnet=offers_mainnet)
                 error.protocol_hint = protocol_hint
                 if error.free_tier_helps:
-                    hint = _enable_x402_hint(x402_flag, protocol_hint)
+                    hint = free_first
                 else:
-                    hint = f"Enable x402 with {x402_flag} to pay for this request"
-                    if resets_at:
-                        hint += f", or wait until the allowance resets at {resets_at}"
+                    # The free tier is no way forward (#254): what is, and
+                    # paying only with the real-money warning.
+                    ways = free_tier_alternatives(code, resets_at, self.base_url,
+                                                  free_tier_used=bool(self.free_tier))
+                    hint = ((f"Instead: {'; or '.join(ways)}. " if ways else "")
+                            + paying_instead_warning(offers_mainnet, x402_flag))
                 # A full stop between the gateway's reason and the hint, never two
                 reason = (f": {message}" + ("" if message.rstrip()[-1:] in ".!?" else ".")
                           if message else ".")
                 error.args = ("Payment required" + (f" ({code})" if code else "")
-                              + reason + f" {hint}.",)
+                              + reason + f" {hint}",)
                 raise error
             if accepts:
                 error = PaymentRequiredError(
-                    f"Payment required (amounts: {amounts}). "
-                    + _enable_x402_hint(x402_flag, protocol_hint),
-                    payment_options=accepts,
+                    f"Payment required (amounts: {amounts}). {free_first}",
+                    payment_options=accepts, offers_mainnet=offers_mainnet,
                 )
                 error.protocol_hint = protocol_hint
                 raise error
-            raise PaymentRequiredError(
-                "Payment required. Enable x402 with --x402 flag or use --free for free tier"
-            )
+            raise PaymentRequiredError(f"Payment required. {free_first}")
 
         x402_client = self._get_x402_client()
 
@@ -1852,10 +1918,23 @@ class GatewayClient:
                 response=response)
         if response.status_code == 402:
             code, message = self._gateway_error(response)
+            # Whether paying instead would spend real USDC, for the warning (#254)
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and not isinstance(body.get("accepts"), list) \
+                    and isinstance(body.get("detail"), dict):
+                body = body["detail"]
+            accepts = body.get("accepts") if isinstance(body, dict) else None
+            accepts = accepts if isinstance(accepts, list) else []
+            # Also the v2 PAYMENT-REQUIRED header's offers, read as when paying
+            _, offered = _offered_amounts(body, response.headers, accepts)
             raise PaymentRequiredError(
                 "Payment required" + (f" ({code})" if code else "") + (f": {message}" if message else ".")
                 + " An upload with an owner proof uses the free tier and is never paid.",
-                code=code, gateway_message=message, free_tier_used=True)
+                code=code, gateway_message=message, free_tier_used=True,
+                offers_mainnet=_offers_mainnet(accepts) or _offers_mainnet(offered))
         return response
 
     def upload_data(
