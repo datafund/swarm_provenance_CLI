@@ -562,6 +562,20 @@ class TestCliSuccess:
         assert "--owner-proof" in _out(result)
         assert "No payment was signed or made." in _out(result)
         assert "Nothing was signed" not in _out(result)  # the owner proof was signed and sent
+        # The hint names --x402: the real-money line follows, once (#254)
+        assert _out(result).count(
+            "Paying with --x402 instead spends USDC; on Base mainnet that is real money.") == 1
+
+    def test_402_with_a_mainnet_offer_names_real_usdc(self, requests_mock, with_key):
+        _mock_stamp(requests_mock)
+        accepts = [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "1000"}]
+        detail = {"x402Version": 1, "error": "Free tier is not available. Payment required.",
+                  "accepts": accepts}
+        requests_mock.post(f"{GW}/api/v1/data/", status_code=402, json={**detail, "detail": detail})
+        result = _upload("--owner-proof")
+        assert result.exit_code == 1
+        assert "--x402 and without --owner-proof" in _out(result)
+        assert _out(result).count("Paying with --x402 instead spends real USDC on Base mainnet.") == 1
 
 
 class TestCliValidation:
