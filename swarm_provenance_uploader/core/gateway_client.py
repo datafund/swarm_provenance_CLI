@@ -423,7 +423,7 @@ class GatewayClient:
         amount_float = Decimal(f"{int(option.maxAmountRequired)}E-6")
 
         if verbose:
-            print(f"DEBUG: Selected payment option: {amount_usd} on {option.network}")
+            print(f"DEBUG: Selected payment option: {amount_usd} on {_sanitize_gateway_text(option.network)}")
 
         # Check if we should auto-pay or need confirmation
         if not self._should_auto_pay(amount_float):
@@ -654,7 +654,7 @@ class GatewayClient:
                     f"says the payment failed ({reason}). The two contradict each other."
                 )
             if payment_result and verbose:
-                tx_hash = payment_result.transaction or "pending"
+                tx_hash = _gateway_identifier(payment_result.transaction) or "pending"
                 print(f"DEBUG: Payment successful, tx: {tx_hash}")
 
             payment["transaction"] = self._payment_transaction(response, payment_result)
@@ -1821,7 +1821,8 @@ class GatewayClient:
                 )
 
             if verbose:
-                print(f"DEBUG: Acquired stamp: {result.batch_id} (size={result.size_name}, depth={result.depth})")
+                print(f"DEBUG: Acquired stamp: {result.batch_id} "
+                      f"(size={_sanitize_gateway_text(result.size_name)}, depth={result.depth})")
                 if result.fallback_used:
                     print(f"DEBUG: Note: A larger stamp was used as fallback")
 

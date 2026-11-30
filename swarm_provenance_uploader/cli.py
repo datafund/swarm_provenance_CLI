@@ -479,7 +479,8 @@ def _wait_for_stamp_usable(stamp_id: str, get_stamp_info, stamp_source: str,
 
                 if verbose:
                     ttl_str = f"{batch_ttl_seconds // 60}m {batch_ttl_seconds % 60}s" if batch_ttl_seconds is not None else "N/A"
-                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={usable}, TTL={ttl_str}")
+                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={_sanitize_gateway_text(str(usable)) or ''}, "
+                               f"TTL={ttl_str}")
 
                 # Only the usable flag decides; the gateway may send it as null
                 if usable:
@@ -1084,7 +1085,8 @@ def upload(
 
             if verbose:
                 typer.echo(f"    Stamp ID Received: {stamp_id} (Length: {len(stamp_id)})")
-                typer.echo(f"    Depth: {acquire_result.depth}, Size: {acquire_result.size_name}")
+                typer.echo(f"    Depth: {acquire_result.depth}, "
+                           f"Size: {_sanitize_gateway_text(acquire_result.size_name) or 'N/A'}")
                 if acquire_result.fallback_used:
                     typer.secho(f"    Note: Larger stamp substituted (fallback used)", fg=typer.colors.YELLOW)
             else:
@@ -2034,7 +2036,7 @@ def stamps_info(
             typer.echo(f"  Local:       {'Unknown' if stamp.local is None else 'Yes' if stamp.local else 'No'}")
             typer.echo(f"  TTL:         {_format_ttl(stamp.batchTTL)}")
             typer.echo(f"  Depth:       {stamp.depth}")
-            typer.echo(f"  Amount:      {stamp.amount}")
+            typer.echo(f"  Amount:      {_sanitize_gateway_text(stamp.amount) or 'N/A'}")
             typer.echo(f"  Utilization: {_format_utilization(stamp.utilizationPercent)}")
             if stamp.label:
                 typer.echo(f"  Label:       {_sanitize_label(stamp.label)}")
@@ -2050,8 +2052,9 @@ def stamps_info(
             typer.echo(f"  Exists:      {'Yes' if stamp_info.get('exists') else 'No'}")
             ttl = stamp_info.get('batchTTL')
             typer.echo(f"  TTL:         {_format_ttl(ttl) if ttl else 'N/A'}")
-            typer.echo(f"  Depth:       {stamp_info.get('depth', 'N/A')}")
-            typer.echo(f"  Amount:      {stamp_info.get('amount', 'N/A')}")
+            # Bee-sent values: cleaned of control characters before printing
+            typer.echo(f"  Depth:       {_sanitize_gateway_text(str(stamp_info.get('depth', 'N/A'))) or 'N/A'}")
+            typer.echo(f"  Amount:      {_sanitize_gateway_text(str(stamp_info.get('amount', 'N/A'))) or 'N/A'}")
 
     except typer.Exit:
         raise
