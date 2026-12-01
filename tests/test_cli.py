@@ -13649,3 +13649,237 @@ class TestPaidRedirectCli:
         output = " ".join(result.output.split())
         assert "HTTP 307" in output and "not followed" in output
         assert "may have been taken" not in output
+
+
+# --- Raw JSON records (#171) ---------------------------------------------------
+#
+# A raw record holds `data` as a JSON value; its content_hash is SHA-256 of the
+# canonical JSON of `data`. The fixtures are built with a port of the gateway's
+# own canonicalisation (app/services/provenance.py in swarm_connect), not with
+# the CLI code under test.
+
+def _gateway_canonical(value) -> bytes:
+    """The gateway's canonical JSON: json.dumps(value, sort_keys=True, separators=(',', ':'))."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _sha256(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+# Nested object with non-ASCII text, and its canonical form written out by hand:
+# sorted keys at every level, no spaces, \uXXXX escapes (astral characters as a
+# surrogate pair), and the hash of that form, fixed here.
+RAW_NESTED = {"z": {"name": "Čebelica 日本 \U0001F600", "n": [1, 2.5]}, "a": True}
+RAW_NESTED_CANONICAL = (
+    b'{"a":true,"z":{"n":[1,2.5],"name":"\\u010cebelica \\u65e5\\u672c \\ud83d\\ude00"}}'
+)
+RAW_NESTED_SHA256 = "fb9c23c8f59d1845a4933f6320929a215af8cde9ab2e167fa88e5ac329851678"
+
+
+def _raw_record(data, **extra):
+    record = {"data": data, "content_hash": _sha256(_gateway_canonical(data)), "stamp_id": DUMMY_STAMP}
+    record.update(extra)
+    return record
+
+
+def _gateway_sign(data, account, timestamp="2026-12-01T10:00:00+00:00"):
+    """A notary signature made as the gateway makes it (signing.py, provenance.py)."""
+    from eth_account.messages import encode_defunct
+
+    data_hash = _sha256(_gateway_canonical(data))
+    signed = account.sign_message(encode_defunct(text=f"{data_hash}|{timestamp}"))
+    return {
+        "type": "notary",
+        "signer": account.address,
+        "timestamp": timestamp,
+        "data_hash": data_hash,
+        "signature": signed.signature.hex(),
+        "hashed_fields": ["data"],
+        "signed_message_format": "{data_hash}|{timestamp}",
+    }
+
+
+class TestDownloadRawRecord:
+    """download reads raw records as well as base64 records (#171)."""
+
+    def _download(self, mocker, tmp_path, record, *args):
+        mock_client = mocker.MagicMock()
+        # Sent as UTF-8 text, as the gateway serves the stored bytes
+        mock_client.download_data.return_value = json.dumps(record, ensure_ascii=False).encode("utf-8")
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
+
+    def test_fixture_matches_the_hand_written_canonical_form(self):
+        """The ported gateway algorithm gives the hand-written form and the fixed hash."""
+        assert _gateway_canonical(RAW_NESTED) == RAW_NESTED_CANONICAL
+        assert _sha256(RAW_NESTED_CANONICAL) == RAW_NESTED_SHA256
+
+    def test_raw_record_with_non_ascii_nested_object_verifies(self, mocker, tmp_path):
+        """A raw record is checked against the canonical JSON hash and its canonical bytes are saved."""
+        record = {"data": RAW_NESTED, "content_hash": RAW_NESTED_SHA256, "stamp_id": DUMMY_STAMP}
+
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 0, result.output
+        assert "Content hash matches" in result.output
+        saved = (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes()
+        assert saved == RAW_NESTED_CANONICAL
+        assert _sha256(saved) == RAW_NESTED_SHA256
+        meta = json.loads((tmp_path / f"{DUMMY_SWARM_REF}.meta.json").read_text())
+        assert meta["data"] == RAW_NESTED
+
+    @pytest.mark.parametrize("data", [
+        [1, "two", {"b": 2, "a": 1}],
+        42,
+        1.0,
+        1e16,
+        -0.5,
+        True,
+        None,
+        {},
+    ])
+    def test_raw_record_json_values_verify(self, mocker, tmp_path, data):
+        """Every JSON value that is not a string is a raw record and verifies."""
+        result = self._download(mocker, tmp_path, _raw_record(data))
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == _gateway_canonical(data)
+
+    def test_raw_json_string_record_verifies_as_raw(self, mocker, tmp_path):
+        """String data whose hash is that of the string as JSON is a raw record holding a string."""
+        data = "Črt says hello"
+        record = _raw_record(data)
+
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == b'"\\u010crt says hello"'
+
+    def test_base64_record_of_json_text_stays_base64(self, mocker, tmp_path):
+        """A base64 record whose decoded bytes are JSON is still read as base64."""
+        import base64
+
+        original = b'{"looks": "like json"}'
+        record = {
+            "data": base64.b64encode(original).decode(),
+            "content_hash": _sha256(original),
+            "stamp_id": DUMMY_STAMP,
+        }
+
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == original
+
+    def test_string_record_matching_neither_hash_fails(self, mocker, tmp_path):
+        """String data that matches neither the base64 nor the JSON-string hash is a mismatch."""
+        record = {"data": "YWJjZA==", "content_hash": "0" * 64, "stamp_id": DUMMY_STAMP}
+
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 1
+        assert "Content hash mismatch" in result.output
+        assert "as a JSON string" in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_tampered_raw_record_fails(self, mocker, tmp_path):
+        """A raw record changed after hashing fails the content hash check."""
+        record = _raw_record({"outer": {"value": "été", "n": 1}})
+        record["data"]["outer"]["n"] = 2
+
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 1
+        assert "Content hash mismatch" in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+        unverified = (tmp_path / f"{DUMMY_SWARM_REF}.UNVERIFIED.data").read_bytes()
+        assert unverified == _gateway_canonical(record["data"])
+
+    @pytest.mark.parametrize("record", [
+        {"data": {"a": 1}, "stamp_id": DUMMY_STAMP},
+        {"data": {"a": 1}, "content_hash": 5, "stamp_id": DUMMY_STAMP},
+        {"data": [1], "content_hash": "00"},
+        {"content_hash": "00", "stamp_id": DUMMY_STAMP},
+        [{"data": {"a": 1}}],
+    ])
+    def test_malformed_raw_record_is_invalid_metadata(self, mocker, tmp_path, record):
+        """A record without the fields a record needs keeps the invalid-metadata error."""
+        result = self._download(mocker, tmp_path, record)
+
+        assert result.exit_code == 1
+        assert "not valid Provenance Metadata JSON" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.invalid_metadata.txt").exists()
+
+
+@pytest.mark.skipif(not _has_eth_account(), reason="eth-account not installed")
+class TestDownloadRawRecordSignature:
+    """The notary signature of a raw record is checked as for a base64 record (#171)."""
+
+    def _download(self, mocker, tmp_path, record, *args):
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
+
+    @pytest.mark.parametrize("data", [RAW_NESTED, None, [1, "ü"], "a JSON string"])
+    def test_gateway_signed_raw_record_verifies(self, mocker, tmp_path, data):
+        """A raw record signed with the gateway's algorithm verifies against the pinned notary."""
+        from eth_account import Account
+
+        notary = Account.create()
+        record = _raw_record(data, signatures=[_gateway_sign(data, notary)])
+
+        result = self._download(mocker, tmp_path, record, "--require-signature",
+                                "--notary-address", notary.address)
+
+        assert result.exit_code == 0, result.output
+        assert "Verified" in result.output
+        assert "signed by the pinned notary" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == _gateway_canonical(data)
+
+    def test_raw_record_signature_from_the_gateway_notary_verifies(self, mocker, tmp_path):
+        """Without a pin, the expected signer is the notary of the gateway that served it."""
+        from eth_account import Account
+        from swarm_provenance_uploader.models import NotaryInfoResponse
+
+        notary = Account.create()
+        record = _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, notary)])
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=notary.address, message=None)
+        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+
+        result = runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path)])
+
+        assert result.exit_code == 0, result.output
+        assert "Verified" in result.output
+
+    def test_raw_record_signed_by_another_key_fails(self, mocker, tmp_path):
+        """A raw record signed by a key other than the expected notary fails."""
+        from eth_account import Account
+
+        record = _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, Account.create())])
+
+        result = self._download(mocker, tmp_path, record, "--notary-address", Account.create().address)
+
+        assert result.exit_code == 1
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_raw_record_with_data_changed_after_signing_fails(self, mocker, tmp_path):
+        """The signature covers the data: a changed raw value fails the signature check."""
+        from eth_account import Account
+
+        notary = Account.create()
+        data = {"a": {"b": "é"}}
+        signature = _gateway_sign(data, notary)
+        changed = {"a": {"b": "e"}}
+        record = _raw_record(changed, signatures=[signature])
+
+        result = self._download(mocker, tmp_path, record, "--notary-address", notary.address)
+
+        assert result.exit_code == 1
+        assert "FAILED" in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
