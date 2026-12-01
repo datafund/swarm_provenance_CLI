@@ -44,13 +44,13 @@ def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"
     path = dist / f"swarm_provenance_cli-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
         wheel.writestr("swarm_provenance_uploader/__init__.py", "")
-        for name in REQUIRED:
-            if name not in omit:
-                wheel.writestr(name, "")
+        for required in REQUIRED:
+            if required not in omit:
+                wheel.writestr(required, "")
         wheel.writestr(f"{info}/METADATA", _metadata(version, extras, name))
         wheel.writestr(f"{info}/entry_points.txt", f"[console_scripts]\n{entry_point}\n")
-        for name in extra_files:
-            wheel.writestr(name, "")
+        for extra in extra_files:
+            wheel.writestr(extra, "")
     return path
 
 
