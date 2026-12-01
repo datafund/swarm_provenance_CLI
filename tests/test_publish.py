@@ -291,3 +291,12 @@ def test_changelog_lists_pypi_publishing_under_0_13_0():
     assert "published on PyPI" not in sections["Unreleased"]
     added = re.search(r"(?ms)^### Added\n(.*?)(?=^### |\Z)", sections["0.13.0"]).group(1)
     assert "published on PyPI as `swarm-provenance-uploader` from 0.13.0" in added
+
+
+@pytest.mark.parametrize("name", ["github-action.yml", "gitlab-ci.yml"])
+def test_ci_examples_do_not_overstate_a_pypi_version_pin(name):
+    """A release can gain files later, so an exact version pin is not a content pin."""
+    text = (ROOT / "examples" / "08-ci-cd-integration" / name).read_text()
+    assert "never replaces" not in text
+    assert "can still pick up files added to that release later" in text
+    assert "--require-hashes" in text
