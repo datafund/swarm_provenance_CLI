@@ -110,6 +110,31 @@ def test_install_by_name_is_the_published_project():
 OLD_PACKAGE = "swarm_provenance_" + "uploader"
 
 
+def _has_python_sources(directory):
+    """True when the directory holds a .py file at any depth.
+
+    git does not delete the ignored __pycache__ directories of the old package
+    in an existing clone, so a directory with only bytecode does not count.
+    """
+    return Path(directory).is_dir() and any(Path(directory).rglob("*.py"))
+
+
+def _old_package_absent(locations):
+    """True when the old package cannot be imported from source in these directories.
+
+    A namespace spec (origin None) whose locations hold no .py file is the
+    leftover bytecode directory, not a package.
+    """
+    import importlib.machinery
+
+    spec = importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(p) for p in locations])
+    if spec is None:
+        return True
+    if spec.origin is not None:
+        return False
+    return not any(_has_python_sources(loc) for loc in spec.submodule_search_locations or ())
+
+
 def test_the_import_package_is_swarm_provenance_cli():
     """The import package was renamed without an alias; the command keeps its name (#112)."""
     _, pyproject = _project_table()
@@ -117,7 +142,7 @@ def test_the_import_package_is_swarm_provenance_cli():
     assert re.search(r'(?m)^include\s*=\s*\["swarm_provenance_cli\*"\]\s*$', pyproject)
     assert re.search(r'(?m)^"swarm_provenance_cli\.chain"\s*=\s*\["abi/\*\.json"\]\s*$', pyproject)
     assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
-    assert not (ROOT / OLD_PACKAGE).exists()
+    assert not _has_python_sources(ROOT / OLD_PACKAGE)
     assert OLD_PACKAGE not in pyproject
 
 
@@ -125,15 +150,80 @@ def test_the_checkout_provides_no_old_import_package():
     """No compatibility alias: nothing in the checkout answers the old import (#112).
 
     Looked up only in the checkout, so a different install of the old package
-    in the same environment does not count.
+    in the same environment does not count, and neither does leftover bytecode.
     """
     import importlib.machinery
 
-    assert importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(ROOT)]) is None
+    assert _old_package_absent([ROOT])
     package = importlib.machinery.PathFinder.find_spec("swarm_provenance_cli", [str(ROOT)])
     assert package is not None
-    assert importlib.machinery.PathFinder.find_spec(
-        OLD_PACKAGE, list(package.submodule_search_locations)) is None
+    assert _old_package_absent(package.submodule_search_locations)
+
+
+def test_leftover_bytecode_of_the_old_package_counts_as_absent(tmp_path):
+    """git leaves the ignored __pycache__ of the old package in an existing clone (#112)."""
+    import importlib.machinery
+
+    leftover = tmp_path / OLD_PACKAGE
+    for sub in ("__pycache__", "chain/__pycache__", "core/__pycache__"):
+        (leftover / sub).mkdir(parents=True)
+        (leftover / sub / "__init__.cpython-313.pyc").write_bytes(b"")
+    assert not _has_python_sources(leftover)
+    spec = importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(tmp_path)])
+    assert spec is not None and spec.origin is None  # a namespace spec for the leftover directory
+    assert _old_package_absent([str(tmp_path)])
+
+    (leftover / "chain" / "alias.py").write_text("")
+    assert _has_python_sources(leftover)
+    assert not _old_package_absent([str(tmp_path)])
+
+
+def test_an_old_package_module_counts_as_present(tmp_path):
+    (tmp_path / f"{OLD_PACKAGE}.py").write_text("")
+    assert not _old_package_absent([str(tmp_path)])
+
+
+def test_importing_the_package_registers_no_old_name():
+    """No sys.modules alias or import hook for the old name, however it is spelled (#112).
+
+    The environment may hold a separate install of the old package (for example
+    an editable install of an older checkout), so the old name is looked up
+    before and after importing swarm_provenance_cli: the import must not change
+    the answer, and the answer must never come from this checkout, except as a
+    namespace spec for leftover bytecode directories without .py files.
+    """
+    import os
+
+    code = (
+        "import importlib.util, os, sys\n"
+        f"old = {OLD_PACKAGE!r}\n"
+        f"root = {str(ROOT)!r}\n"
+        "def where(spec):\n"
+        "    if spec is None:\n"
+        "        return None\n"
+        "    return (spec.origin, tuple(spec.submodule_search_locations or ()))\n"
+        "before = where(importlib.util.find_spec(old))\n"
+        "import swarm_provenance_cli, swarm_provenance_cli.cli\n"
+        "assert old not in sys.modules, 'alias in sys.modules'\n"
+        "assert not [m for m in sys.modules if m.startswith(old + '.')], 'submodule alias'\n"
+        "importlib.invalidate_caches()\n"
+        "spec = importlib.util.find_spec(old)\n"
+        "after = where(spec)\n"
+        "assert after == before, (before, after)\n"
+        "if spec is not None:\n"
+        "    leftover = spec.origin is None and not any(\n"
+        "        f.endswith('.py') for loc in spec.submodule_search_locations\n"
+        "        for _, _, files in os.walk(loc) for f in files)\n"
+        "    in_checkout = any(p and os.path.realpath(p).startswith(os.path.realpath(root) + os.sep)\n"
+        "                      for p in (spec.origin,) + tuple(spec.submodule_search_locations or ()))\n"
+        "    assert leftover or not in_checkout, spec\n"
+        "print('ok', swarm_provenance_cli.__file__)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["PYTHONPATH"] = str(ROOT)
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("ok " + str(ROOT / "swarm_provenance_cli"))
 
 
 def _readme_rename_note():
@@ -156,11 +246,29 @@ def test_readme_notes_the_old_import_package():
     assert "from the next release it is `swarm_provenance_cli`" in note
     assert f"`import {OLD_PACKAGE}` no longer works" in note
     assert "(`swarm-prov-upload`) is unchanged" in note
+    # Exactly these two mentions: the note is exempt from the old-name check below
+    assert note.count(OLD_PACKAGE) == 2
+
+
+def _claude_md_cleanup_note():
+    text = (ROOT / "CLAUDE.md").read_text()
+    notes = [line for line in text.splitlines() if f"rm -rf {OLD_PACKAGE}" in line]
+    assert len(notes) == 1
+    return notes[0]
+
+
+def test_claude_md_says_how_to_clean_up_after_the_rename():
+    """Leftover bytecode and an editable install from before the rename keep the old package (#112)."""
+    note = _claude_md_cleanup_note()
+    assert note.count(OLD_PACKAGE) == 1
+    assert 'pip install -e ".[x402,blockchain,testing]"' in note
+    assert "pip uninstall swarm-provenance-" + "uploader" in note
+    assert "swarm-prov-upload" in note
 
 
 def test_no_tracked_file_names_the_old_import_package():
-    """Only the changelog (history) and the README rename note keep the old import name (#112)."""
-    note = _readme_rename_note()
+    """Only the changelog (history), the README rename note and the CLAUDE.md clean-up note keep the old import name (#112)."""
+    exempt = {ROOT / "README.md": _readme_rename_note(), ROOT / "CLAUDE.md": _claude_md_cleanup_note()}
     offenders = []
     for path in _all_tracked_files():
         if path.name == "CHANGELOG.md" and path.parent == ROOT:
@@ -173,7 +281,7 @@ def test_no_tracked_file_names_the_old_import_package():
         except (UnicodeDecodeError, OSError):
             text = path.read_bytes().decode("latin-1")
         for number, line in enumerate(text.splitlines(), 1):
-            if OLD_PACKAGE in line and not (path == ROOT / "README.md" and line == note):
+            if OLD_PACKAGE in line and exempt.get(path) != line:
                 offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()[:120]}")
     assert offenders == []
 
