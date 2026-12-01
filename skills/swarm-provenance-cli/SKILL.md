@@ -184,7 +184,7 @@ swarm-prov-upload --chain base-sepolia chain get <new> --follow --depth 10 --jso
 - `chain transform`, `chain merge`, `chain protect` and `chain get --follow` are all in v0.12.0.
 - Record reads (`chain get`, `chain get --follow`, `chain verify`) decode with the bundled ABI of the current contract, which the `base-sepolia` preset is. If `CHAIN_CONTRACT` points at an older contract (v1 or v2), these reads fail with a decode error; use the preset contract.
 
-See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-lineage) for the full workflows, merges and status changes. Some of its examples do not work on the current contract, because they register the new hash twice: the third step of the transformation lineage example (it anchors a hash that the earlier `chain transform` already registered, so `chain anchor` exits 1 with "Already registered", or `already_registered` with `--json`), and the data protection diagram, the first `chain protect` example (whose comment assumes the new hash is already anchored), the `--anchor-new` examples and the equivalent manual steps, which anchor the new hash before the transformation. Follow the rules above.
+See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-lineage) for the full workflows, merges and status changes. Some of its examples do not work on the current contract: any example that registers the new hash before or after a transform or merge, or that leaves out `--description`. Follow the rules above instead.
 
 ## JSON output
 
