@@ -100,17 +100,41 @@ jobs:
             echo "::error::gitleaks scanned 0 of $expected commits"; exit 1
           fi
 
+  # Builds the sdist and wheel and runs the checks that publish.yml runs
+  # before a release (without the tag check), so a packaging problem shows up
+  # in the pull request rather than at release time. Read-only; no OIDC token.
+  package:
+    runs-on: ubuntu-24.04
+    name: Package check
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the build tools
+        run: python -m pip install "build==1.6.1" "twine==7.0.0"
+
+      - name: Build and check the sdist and the wheel
+        run: python -m build && twine check --strict dist/* && python scripts/check_dist.py dist
+
   # One stable check name to require on protected branches, whatever the matrix.
   ci-passed:
     if: always()
-    needs: [test, secret-scan]
+    needs: [test, secret-scan, package]
     runs-on: ubuntu-latest
     name: CI passed
     steps:
-      - name: All test jobs and the secret scan succeeded
+      - name: All test jobs, the secret scan and the package check succeeded
         run: |
           test "${{ needs.test.result }}" = "success"
           test "${{ needs.secret-scan.result }}" = "success"
+          test "${{ needs.package.result }}" = "success"
 
   integration:
     runs-on: ubuntu-latest

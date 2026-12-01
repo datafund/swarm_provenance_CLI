@@ -319,3 +319,35 @@ class TestHasNotarySignature:
         }
 
         assert has_notary_signature(document) is False
+
+
+class TestRawRecordSignatures:
+    """Raw records (`data` as any JSON value) signed as the gateway signs them (#171)."""
+
+    @pytest.mark.parametrize("data", [
+        None,
+        [1, "two", {"three": 3}],
+        {"outer": {"name": "Čebelica 日本 \U0001F600", "n": [1, 2.5]}},
+        0,
+        False,
+    ])
+    def test_gateway_signed_raw_value_verifies(self, data):
+        """The gateway signs any `data` value, null included; each one verifies."""
+        document = create_signed_document(data, TEST_PRIVATE_KEY)
+        account = Account.from_key(TEST_PRIVATE_KEY)
+
+        is_valid, error = verify_notary_signature(document, account.address)
+
+        assert is_valid is True, error
+        assert error is None
+
+    def test_document_without_data_key_still_fails(self):
+        """Only a missing `data` key is 'missing'; `data: null` is a value."""
+        document = create_signed_document(None, TEST_PRIVATE_KEY)
+        del document["data"]
+        account = Account.from_key(TEST_PRIVATE_KEY)
+
+        is_valid, error = verify_notary_signature(document, account.address)
+
+        assert is_valid is False
+        assert "missing 'data' field" in error
