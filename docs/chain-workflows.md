@@ -38,7 +38,7 @@ How the chain subsystem is structured internally:
 │  Web3 conn mgmt │ │  Private key │ │  ABI wrapper               │
 │  Chain presets  │ │  TX signing  │ │  build_*_tx() methods      │
 │  Explorer URLs  │ │  Balance     │ │  get_data_record()         │
-│  Health checks  │ │              │ │  V2 state traversal        │
+│  Health checks  │ │              │ │  State traversal (v2+)     │
 │  RPC failover   │ │              │ │  Hash normalization        │
 │  Chain ID auto- │ │              │ │  Chunked event queries     │
 │  detection      │ │              │ │  ABI: abi/DataProvenance   │
@@ -133,6 +133,8 @@ swarm-prov-upload chain get abc123... --json
 
 Track how data evolves through transformations. Each transformation links an original hash to a derived hash with a description.
 
+On contract v2 and later, the CLI reads the links from the contract state. Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). See [Contract versions](chain-setup.md#contract-versions).
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                        Transformation Lineage Flow                          │
@@ -182,7 +184,7 @@ swarm-prov-upload chain transform aaa... bbb... --description "Removed PII"
 swarm-prov-upload chain anchor bbb... --type dataset
 swarm-prov-upload chain transform bbb... ccc... --description "Aggregated by region"
 
-# 4. View the full lineage
+# 4. View the record of the original
 swarm-prov-upload chain get aaa...
 # Shows: transformations -> bbb... "Removed PII"
 
@@ -203,6 +205,8 @@ client = ChainClient()
 chain = client.get_provenance_chain("aaa...")  # max_depth: 0 to 50, default 10
 # Returns [record_aaa, record_bbb, record_ccc]
 # Raises ChainConnectionError or ChainError if a read fails during the walk
+# (the max_depth range, the default of 10 and the fail-closed walk are
+#  new in v0.13.0)
 
 for record in chain:
     print(f"{record.data_hash[:12]}... ({record.data_type})")
@@ -444,7 +448,7 @@ alice_client.set_delegate("0xBob...", authorized=False)
 | `set_status` | Write | ~45,000 | Status change |
 | `transfer_ownership` | Write | ~50,000 | Owner change |
 | `set_delegate` | Write | ~45,000 | Authorize/revoke |
-| `merge_transform` | Write | ~120k + ~30k/source | N-to-1 merge (2-50 sources, v2+) |
+| `merge_transform` | Write | ~120k + ~30k/source | N-to-1 merge (2-50 sources, contract v2 and later) |
 | `batch_anchor` | Write | ~95k + ~60k/item | Up to 50 per batch |
 | `batch_access` | Write | ~65k + ~45k/item | Up to 100 per batch |
 | `verify` | Read | Free | No gas |
@@ -512,7 +516,7 @@ swarm-prov-upload chain transform aaa... bbb... --restrict-original -d "Removed 
 
 ## Merge transformation (N-to-1)
 
-Combine multiple data sources into one. Unlike `transform` (1-to-1), `merge` links 2-50 source hashes to a single new hash.
+Combine multiple data sources into one. Unlike `transform` (1-to-1), `merge` links 2-50 source hashes to a single new hash. Merge needs contract v2 or later, because contract v1 has no `recordMergeTransformation` (see [Contract versions](chain-setup.md#contract-versions)).
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -592,19 +596,19 @@ The `--follow` flag on `chain get` walks the full transformation chain using bre
 
   Chain: A ──> B ──> C ──> D
 
-  --follow              Returns: [A, B, C, D]     (up to 10 levels)
+  --follow              Returns: [A, B, C, D]     (up to 10 levels; new in v0.13.0)
   --follow --depth 2    Returns: [A, B, C]         (stops at depth 2)
   --follow --depth 1    Returns: [A, B]            (stops at depth 1)
   (no --follow)         Returns: A                 (single record, no chain)
 ```
 
 **Default behavior:**
-- `--depth` accepts 1 to 50. Other values are rejected with a usage error (exit code 2).
-- Without `--depth`: traverses up to 10 levels
+- `--depth` accepts 1 to 50. Other values are rejected with a usage error (exit code 2). New in v0.13.0.
+- Without `--depth`: traverses up to 10 levels. New in v0.13.0.
 - `--depth` without `--follow`: warns and is ignored
 - Cycles are detected and skipped (visited set prevents infinite loops)
-- The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain.
-- Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`.
+- The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain. New in v0.13.0.
+- Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`. New in v0.13.0.
 
 **CLI commands:**
 ```bash
@@ -614,7 +618,7 @@ swarm-prov-upload chain get aaa... --follow
 # Limit to 2 levels
 swarm-prov-upload chain get aaa... --follow --depth 2
 
-# JSON output includes chain array, depth count, and root hash
+# JSON output includes the chain array, "depth" (the number of records in the chain) and "root" (the hash you passed)
 swarm-prov-upload chain get aaa... --follow --json
 # Output: {"chain": [...], "depth": 4, "root": "aaa..."}
 # Each record in "chain" has "parents": [...], or null at the depth limit
@@ -633,7 +637,7 @@ The `chain protect` command runs multiple operations sequentially. If a later st
 | Step 3 (transform) | New hash may be anchored | Record transform manually |
 | Step 4 (restrict) | Transform recorded, original still ACTIVE (or the restrict transaction may still be mined, exit 3) | Restrict manually; after exit 3, run the printed `chain wait` command first |
 
-If a step fails, the command lists the steps that were recorded before it, with their transaction hashes, and prints the error of the failed step. It exits 1, or 3 when the failed step's transaction may still be mined (see [Exit codes](#exit-codes)).
+If a step fails, the command lists the steps that were recorded before it, with their transaction hashes, and prints the error of the failed step. It exits 1, or 3 when the failed step's transaction may still be mined (see [Exit codes](#exit-codes)). Exit code 3, the `chain wait` command, and the `receipt_timeout` error with its `wait_command` field are new in v0.13.0.
 
 **If restrict fails after transform (exit 1):**
 ```bash

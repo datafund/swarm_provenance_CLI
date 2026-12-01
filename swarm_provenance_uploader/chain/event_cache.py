@@ -10,6 +10,8 @@ This module provides a singleton cache per (chain, contract_address) that
 does a full scan on first call and incremental scans on subsequent calls,
 reducing repeat queries to <1s.  Also scans DataMerged events (v2+) and
 adds forward/reverse entries for each merge source.
+
+On contract v1 and v2 the walk currently fails (#281).
 """
 
 from __future__ import annotations

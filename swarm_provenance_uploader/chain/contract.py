@@ -676,8 +676,14 @@ class DataProvenanceContract:
         Get the full on-chain record for a data hash.
 
         The bundled ABI uses the v4 schema which includes ``storageRef``
-        and ``TransformationLink[]``.  On older contracts the ABI decoder
-        may fail; we fall back to ``dataRecords()`` (scalar fields only).
+        and ``TransformationLink[]``.  The record decodes on contract v3
+        and v4.  On contract v1 and v2 the decode fails (#281):
+        - On a contract with transformation links (v2), the error is
+          raised.
+        - On a contract without them (v1), the code tries a fallback to
+          ``dataRecords()`` (scalar fields only).  It currently fails too,
+          because the bundled ABI declares 6 outputs for ``dataRecords``
+          and v1 returns 5.
 
         Args:
             data_hash: 64-char hex hash.
@@ -689,30 +695,36 @@ class DataProvenanceContract:
             On v4 contracts, storageRef is ``bytes32`` and
             transformationLinks is ``TransformationLink[]``
             (list of tuples ``(bytes32, string)``).
-            On older contracts the fallback returns bytes32(0) for
-            storageRef and empty lists for arrays.
+            The v1 fallback is meant to return bytes32(0) for storageRef
+            and empty lists for arrays; it currently fails (#281).
         """
         hash_bytes = _normalize_hash(data_hash)
         try:
             return self._contract.functions.getDataRecord(hash_bytes).call()
         except (OverflowError, Exception) as e:
-            # Older contracts may not match the v4 ABI layout.
-            # Reconstruct the record from the scalar mapping.
+            # Contract v1 and v2 records do not match the v4 ABI layout (#281).
+            # On v1, try to rebuild the record from the scalar mapping.
             if self.supports_transformation_links():
-                raise  # genuine error on v2+ — re-raise
-            logger.debug("getDataRecord decode failed on older contract, using fallback: %s", redact_urls(str(e)))
+                raise  # v2 and later: re-raise (on v2 this is the #281 decode error)
+            logger.debug("getDataRecord decode failed on contract v1, using fallback: %s", redact_urls(str(e)))
             return self._get_data_record_v1_fallback(hash_bytes)
 
     def _get_data_record_v1_fallback(self, hash_bytes: bytes) -> Tuple:
-        """Reconstruct getDataRecord result for older contracts.
+        """Try to reconstruct the getDataRecord result for contract v1.
 
-        The v4 ABI expects 8 fields but older contracts return fewer.
-        Falls back to ``dataRecords()`` (scalar fields only — no arrays).
-        Accessors and transformations are returned as empty lists; storageRef
-        as zero bytes.
+        The v4 ABI expects 8 fields. Unlike v4, contract v1 has no
+        ``storageRef`` and stores transformations as ``string[]``.
+        This reads ``dataRecords()`` (scalar fields only — no arrays) and
+        is meant to return accessors and transformations as empty lists,
+        and storageRef as zero bytes.
+
+        It currently fails on v1 (#281): the bundled ABI declares 6 outputs
+        for ``dataRecords``, v1 returns 5, and the call raises a decode
+        error before the length check below runs.
         """
         # dataRecords on v4 returns: (dataHash, owner, timestamp, dataType, storageRef, status)
-        # On older contracts it returns: (dataHash, owner, timestamp, dataType, status)
+        # On v1 it returns: (dataHash, owner, timestamp, dataType, status),
+        # which the bundled ABI cannot decode (#281)
         basic = self._contract.functions.dataRecords(hash_bytes).call()
         if len(basic) == 6:
             data_hash, owner, timestamp, data_type, storage_ref, status = basic
@@ -807,12 +819,12 @@ class DataProvenanceContract:
             self._web3.to_checksum_address(delegate),
         ).call()
 
-    # --- V2 view methods (available on upgraded contracts only) ---
+    # --- Lineage view methods (contract v2 and later; v1 lacks them) ---
 
     _supports_v2: Optional[bool] = None
 
     def supports_transformation_links(self) -> bool:
-        """Check if the deployed contract supports v2 TransformationLink functions.
+        """Check if the deployed contract has getTransformationLinks (contract v2 and later).
 
         Performs a trial call on first invocation and caches the result.
         Returns False, and caches it, only when the contract answers that

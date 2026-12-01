@@ -356,14 +356,14 @@ swarm-prov-upload chain access <swarm_hash>
 swarm-prov-upload chain transform <original_hash> <new_hash> --description "Anonymized PII"
 swarm-prov-upload chain transform <orig> <new> --restrict-original  # restrict original after transform
 
-# Record an N-to-1 merge transformation (all sources must be anchored, v2 contract)
+# Record an N-to-1 merge transformation (all sources must be anchored; needs contract v2 or later)
 swarm-prov-upload chain merge <hash1> <hash2> [<hash3>...] <new_hash> --description "Merged datasets"
 
 # Get full provenance record
 swarm-prov-upload chain get <swarm_hash>
 swarm-prov-upload chain get <swarm_hash> --json
 swarm-prov-upload chain get <swarm_hash> --follow           # walk transformation chain
-swarm-prov-upload chain get <swarm_hash> --follow --depth 3 # limit traversal depth (1-50, default 10)
+swarm-prov-upload chain get <swarm_hash> --follow --depth 3 # limit traversal depth (1-50, default 10; new in v0.13.0)
 
 # Verify a hash is registered on-chain (exit code 0=yes, 1=no); prints its status and owner
 swarm-prov-upload chain verify <swarm_hash>
@@ -402,13 +402,15 @@ swarm-prov-upload chain get <hash> --follow --depth 2     # limit depth
 swarm-prov-upload chain get <hash> --follow --json        # JSON output
 ```
 
+For a step-by-step walkthrough of `chain transform` and `chain get --follow`, see [Transformation lineage](docs/chain-workflows.md#transformation-lineage) in docs/chain-workflows.md. The same file also covers `chain merge` and `chain protect`. Which lineage functions a contract has depends on its version, v1 to v4; see [Contract versions](docs/chain-setup.md#contract-versions). Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)).
+
 > **`--json`**: stdout carries exactly one JSON document, for a success or an error (`{"error": "<code>", "message": ...}`), so the output can be piped to `jq`. Progress, warnings, hints and `-v` debug lines go to stderr, and the exit codes do not change. See [docs/chain-setup.md](docs/chain-setup.md#json-output-for-scripting) for the error codes.
 
 > **Exit code 3: may still be mined**: when a write sent its transaction but no receipt arrived within 120 seconds, the command exits 3 and prints the transaction hash. It also exits 3 with "Outcome unknown" when the connection to the RPC fails while or after the transaction is sent; when the RPC answers the send with "already known", "Known transaction" or "nonce too low", which a node gives when it already has the transaction or a transaction with its nonce is mined; or when, after the send, the RPC answers the receipt lookup with a JSON-RPC error, such as a rate limit (-32005). Do not run the write again: wait with the printed `chain wait` command, or check the transaction in the explorer. A transaction that another one with the same nonce replaced is reported as "Replaced" (exit 1). See [docs/chain-workflows.md](docs/chain-workflows.md#exit-codes) for all exit codes.
 
-> **`chain get --follow` fails closed**: if any read fails during the walk, the command prints an error and exits with code 1 instead of printing a partial chain. This includes a chain that may be incomplete: on a v1 contract (no transformation links) whose deploy block is unknown, only the last 50,000 blocks can be scanned, so on a longer chain the command asks you to set `CHAIN_DEPLOY_BLOCK`. In `--json` output, each record has a `parents` list (`null` for records at the depth limit).
+> **`chain get --follow` fails closed**: if any read fails during the walk, the command prints an error and exits with code 1 instead of printing a partial chain. In `--json` output, each record has a `parents` list (`null` for records at the depth limit). The fail-closed walk and the `parents` list are new in v0.13.0.
 
-> **`chain protect` vs separate commands**: `chain protect` combines verify + anchor + transform + restrict into one command. If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined. The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
+> **`chain protect` vs separate commands**: `chain protect` combines verify + anchor + transform + restrict into one command. If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined (exit code 3 is new in v0.13.0). The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
 
 ### Global flags
 
@@ -425,7 +427,7 @@ swarm-prov-upload chain get <hash> --follow --json        # JSON output
 | `PROVENANCE_WALLET_KEY` | Wallet private key (keep secret!) | - |
 | `CHAIN_RPC_URL` | Custom RPC URL (optional). With `base` or `base-sepolia`, it must report the preset chain ID | Uses preset |
 | `CHAIN_CONTRACT` | Custom contract address (optional) | Uses preset |
-| `CHAIN_DEPLOY_BLOCK` | Block the contract was deployed in, where event scans start (optional, a non-negative integer). Needed for `chain get --follow` on a v1 contract with a custom `CHAIN_CONTRACT`: a custom contract does not use the preset's deploy block. It also turns on the duplicate check of `chain transform` and `chain protect` on a v1 contract when the chain has more than 50,000 blocks (on a shorter chain the check runs without it). The value must not be later than the block the contract was deployed in: events before it are not read. A value above the chain head is an error | Preset's, for the preset contract only |
+| `CHAIN_DEPLOY_BLOCK` | Block the contract was deployed in, where event scans start (optional, a non-negative integer). A custom `CHAIN_CONTRACT` does not use the preset's deploy block. The value must not be later than the block the contract was deployed in: events before it are not read. A value above the chain head is an error. New in v0.13.0 | Preset's, for the preset contract only |
 | `CHAIN_EXPLORER_URL` | Custom block explorer URL (optional) | Uses preset |
 | `CHAIN_GAS_LIMIT` | Explicit gas limit (optional, skips RPC estimation, so a transaction that would revert is still sent and costs gas). A whole number of at least 21000, like `--gas`; a chain write exits 1 with an error for another value | Auto-estimated |
 | `CHAIN_RPC_URLS` | Comma-separated fallback RPC URLs, tried in order after the main RPC (optional, replaces the preset fallbacks). Like `CHAIN_RPC_URL`, applies whatever chain is selected | Uses preset fallbacks |
@@ -455,7 +457,7 @@ print(f"TX: {result.explorer_url}")
 - `anchor_for(swarm_hash, owner, data_type)` - Register on behalf of another owner
 - `batch_anchor(swarm_hashes, data_types)` - Batch register multiple hashes
 - `transform(original_hash, new_hash, description)` - Record data transformation
-- `merge_transform(source_hashes, new_hash, description)` - Record N-to-1 merge (v2 contract)
+- `merge_transform(source_hashes, new_hash, description)` - Record N-to-1 merge (contract v2 and later)
 - `access(swarm_hash)` - Record data access
 - `batch_access(swarm_hashes)` - Batch record access
 - `set_status(swarm_hash, status)` - Change data status (ACTIVE/RESTRICTED/DELETED)

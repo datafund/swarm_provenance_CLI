@@ -138,8 +138,7 @@ CHAIN_NAME=base-sepolia
 
 # Optional: Block the contract was deployed in, where event scans start.
 # A custom CHAIN_CONTRACT does not use the preset's deploy block.
-# It also turns on the duplicate check of `chain transform` on a v1 contract
-# when the chain has more than 50,000 blocks.
+# New in v0.13.0.
 # It must not be later than the contract's real deploy block: events before
 # it are not read.
 # CHAIN_DEPLOY_BLOCK=12345678
@@ -160,7 +159,7 @@ swarm-prov-upload chain balance
 #   Address:  0x742d...fE00
 #   Balance:  0.01 ETH
 #   Chain:    base-sepolia
-#   Contract: 0xD4a7...f80a
+#   Contract: 0x3945...0322
 #
 # Get testnet ETH: https://www.alchemy.com/faucets/base-sepolia
 ```
@@ -258,14 +257,14 @@ swarm-prov-upload chain get <hash>
 # Walk the full transformation chain (follows links to root)
 swarm-prov-upload chain get <hash> --follow
 
-# Limit traversal depth (1-50, default 10)
+# Limit traversal depth (1-50, default 10; new in v0.13.0)
 swarm-prov-upload chain get <hash> --follow --depth 2
 
 # JSON output for scripting
 swarm-prov-upload chain get <hash> --follow --json
 ```
 
-On a v2 contract, the walk reads the transformation links from the contract state. On a v1 contract, it scans the contract's events from its deploy block. The preset's deploy block is used only for the preset's own contract. With a custom `CHAIN_CONTRACT`, set `CHAIN_DEPLOY_BLOCK` to the block the contract was deployed in. The value must not be later than that block, because events before it are not read. A value above the latest block of the chain, for example one left over after a change of `CHAIN_NAME`, stops the command with an error. Without a deploy block, only the last 50,000 blocks can be scanned. If the chain is longer, the lineage may be incomplete, so the command stops with an error that asks you to set `CHAIN_DEPLOY_BLOCK`, and exits with code 1. `CHAIN_DEPLOY_BLOCK` also turns on the duplicate transformation check of `chain transform` and `chain protect` on a v1 contract. Without it, the check reads the events of the original hash when the chain has at most 50,000 blocks, and is skipped with a warning on a longer chain.
+On contract v2 and later, the walk reads the transformation links from the contract state. It works on contract v3 and v4. On v1 and v2, the walk fails ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281); see [Contract versions](#contract-versions)).
 
 ### Record data access
 
@@ -396,7 +395,7 @@ Like `CHAIN_RPC_URL`, `CHAIN_RPC_URLS` applies whatever chain is selected (`CHAI
 The CLI moves to the next fallback RPC when the RPC in use cannot be reached, times out, or answers with something that is not JSON-RPC (for example an HTML error page). Before a fallback is used, the CLI checks that it reports the chain ID in use. A fallback on another chain is skipped. Each RPC is tried at most once per chain client call: one read, or one write with all its steps. A command that makes several calls, such as `chain protect`, can try an RPC again in a later call. If no RPC is left, the command prints "Cannot connect to chain".
 
 - **Reads** use the fallbacks: `chain get` (also with `--follow`), `chain verify`, `chain lookup`, `chain status` without `--set`, `chain balance`, and the "already registered" check before an anchor.
-- **Writes** use the fallbacks only for the steps before the transaction is sent: the chain ID and contract code checks, the "already registered" and duplicate transformation checks, the gas estimate, the nonce, the gas price and the balance check. These steps send nothing, so running them again on another RPC is safe. The duplicate transformation check of `chain transform` reads the contract state on a v2 contract, or scans the transformation events (`eth_getLogs`) on a v1 contract; both reads use the fallbacks. If the check cannot reach any RPC, the command stops with "Cannot connect to chain" before anything is sent. If the RPC answers the check with a JSON-RPC error, or the check fails for another reason, the command stops before anything is sent too, and exits with code 1.
+- **Writes** use the fallbacks only for the steps before the transaction is sent: the chain ID and contract code checks, the "already registered" and duplicate transformation checks, the gas estimate, the nonce, the gas price and the balance check. These steps send nothing, so running them again on another RPC is safe. The duplicate transformation check of `chain transform` reads the contract state on contract v2 and later; the read uses the fallbacks. If the check cannot reach any RPC, the command stops with "Cannot connect to chain" before anything is sent. If the RPC answers the check with a JSON-RPC error, or the check fails for another reason, the command stops before anything is sent too, and exits with code 1.
 - **Sending the transaction** never moves to a fallback, and the CLI never repeats the request that sends it (web3's own retry is turned off for `eth_sendRawTransaction`). If the connection fails while the transaction is sent, the CLI prints "Outcome unknown" (see below) and does not send it again.
 - **Waiting for the receipt** can move to a fallback, for the same transaction hash. Nothing is sent again. If the wait moved to a fallback and that RPC does not return the receipt in time, the CLI prints "Outcome unknown", because the transaction may still be mined.
 
@@ -483,11 +482,26 @@ export CHAIN_CONTRACT=0x...your_contract_address...
 | RPC URL | https://sepolia.base.org |
 | Fallback RPCs | base-sepolia-rpc.publicnode.com, base-sepolia.drpc.org |
 | Block Explorer | https://base-sepolia.blockscout.com |
-| DataProvenance Contract | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` |
+| DataProvenance Contract | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` (v4) |
 | Contract creation block | 39,898,628 |
 | Preset deploy block (event scans start) | 39,905,249 |
 
 The preset's deploy block is the block of the contract's first data event, not the block it was created in. This is safe: the creation block holds only the constructor's `RoleGranted` log, and the contract emits no other events before block 39,905,249, so a scan that starts there reads every data event. A `CHAIN_DEPLOY_BLOCK` you set yourself must still not be later than the first event the contract emits; the contract's creation block is always a safe choice.
+
+### Contract versions
+
+The DataProvenance contract has four deployments on Base Sepolia. They are named v1 to v4, in deployment order, as in the [contract repository](https://github.com/datafund/ConsentsBasedDataProvenance). The `base-sepolia` preset uses v4.
+
+| Version | Address | Lineage support |
+|---------|---------|-----------------|
+| v1 | `0x9a3c6F47B69211F05891CCb7aD33596290b9fE64` | `recordTransformation` only. It stores the description and links no records in contract state. The link is only in the `DataTransformed(originalDataHash, newDataHash, transformation)` event |
+| v2 | `0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a` | All five lineage functions |
+| v3 | `0xb309dDe00819668ac74075813108659d4332D2cC` | All five lineage functions |
+| v4 (current) | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` | All five lineage functions |
+
+The five lineage functions are `recordTransformation`, `recordMergeTransformation`, `getTransformationParents`, `getChildHashes` and `getTransformationLinks`.
+
+Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). The causes differ by command and are listed in #281.
 
 ### Base (mainnet)
 

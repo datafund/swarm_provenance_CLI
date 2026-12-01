@@ -1812,7 +1812,7 @@ class ChainClient:
         self._check_contract_code()
 
         # Pre-check: avoid wasting gas on duplicate transformations.
-        # Prefer state read on v2 contracts, fall back to event cache.
+        # Prefer state read on contract v2 and later, fall back to event cache.
         # Transport failures go through the fallbacks (#168). If the check
         # cannot run (no endpoint left, a JSON-RPC error answer, any other
         # error), the write stops before anything is signed or sent
@@ -2420,14 +2420,15 @@ class ChainClient:
         """
         Get the provenance chain for a data hash.
 
-        On v2 contracts, uses state reads (``getTransformationLinks`` /
+        On contract v2 and later, uses state reads (``getTransformationLinks`` /
         ``getTransformationParents``) for traversal — no event scanning.
-        On v1 contracts, falls back to the cached event scan path, which
+        On contract v1, falls back to the cached event scan path, which
         scans from the deploy block (the preset's for the preset contract,
         or CHAIN_DEPLOY_BLOCK / ``deploy_block``). When the deploy block is
         unknown, per-node event queries scan the last 50,000 blocks; if
         the chain is longer, the lineage may be incomplete and the call
-        raises ChainConfigurationError instead (#231).
+        raises ChainConfigurationError instead (#231). On contract v1 and v2
+        the walk currently fails (#281).
 
         The walk fails closed: if any read fails, including the event scan
         and the contract version check, the call raises instead of
@@ -2592,7 +2593,7 @@ class ChainClient:
             parents = None
             try:
                 if use_state_reads:
-                    # V2 contract: state-based traversal
+                    # Contract v2 and later: state-based traversal
                     links = self._contract.get_transformation_links(current_hash)
                     if links:
                         record.transformations = [
