@@ -409,7 +409,7 @@ class OwnerProofError(ProvenanceError):
 # Canonical definitions live in chain/exceptions.py; re-exported here
 # for backward compatibility. The re-export is lazy: chain/exceptions.py
 # imports ProvenanceError from this module, so importing it eagerly here
-# made `import swarm_provenance_uploader.chain.provider` (or anything that
+# made `import swarm_provenance_cli.chain.provider` (or anything that
 # reaches chain/exceptions.py first) fail with a circular ImportError.
 
 _CHAIN_EXCEPTIONS = frozenset({

@@ -9,13 +9,13 @@ from contextlib import contextmanager
 import pytest
 from unittest.mock import MagicMock, patch
 
-from swarm_provenance_uploader.exceptions import (
+from swarm_provenance_cli.exceptions import (
     InsufficientBalanceError,
     PaymentRequiredError,
     X402ConfigurationError,
     X402NetworkError,
 )
-from swarm_provenance_uploader.models import (
+from swarm_provenance_cli.models import (
     X402PaymentOption,
     X402PaymentRequirements,
 )
@@ -52,7 +52,7 @@ def _fresh_x402_deps_cache():
     imported outside a sys.modules patch, the cache would otherwise keep
     whatever mock an earlier test installed.
     """
-    module = sys.modules.get("swarm_provenance_uploader.core.x402_client")
+    module = sys.modules.get("swarm_provenance_cli.core.x402_client")
     if module is None:
         yield
         return
@@ -112,7 +112,7 @@ class TestX402ClientInit:
         """Tests that missing private key raises configuration error."""
         # Clear env vars and re-test
         with patch.dict(os.environ, {}, clear=True):
-            from swarm_provenance_uploader.core.x402_client import X402Client
+            from swarm_provenance_cli.core.x402_client import X402Client
 
             with pytest.raises(X402ConfigurationError) as exc_info:
                 X402Client()
@@ -121,7 +121,7 @@ class TestX402ClientInit:
 
     def test_unsupported_network_raises_error(self, mock_eth_deps):
         """Tests that unsupported network raises error."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         with pytest.raises(X402NetworkError) as exc_info:
             X402Client(network="ethereum-mainnet")
@@ -130,7 +130,7 @@ class TestX402ClientInit:
 
     def test_valid_init_with_env_key(self, mock_eth_deps):
         """Tests successful initialization with env var key."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
 
@@ -139,7 +139,7 @@ class TestX402ClientInit:
 
     def test_valid_init_with_provided_key(self, mock_eth_deps):
         """Tests successful initialization with provided key."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(private_key=DUMMY_PRIVATE_KEY)
 
@@ -147,7 +147,7 @@ class TestX402ClientInit:
 
     def test_network_selection(self, mock_eth_deps):
         """Tests network can be specified."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base")
 
@@ -159,7 +159,7 @@ class TestX402ClientParse402:
 
     def test_parse_valid_402_response(self, mock_eth_deps):
         """Tests parsing a valid 402 response."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         requirements = client.parse_402_response(SAMPLE_402_RESPONSE)
@@ -171,7 +171,7 @@ class TestX402ClientParse402:
 
     def test_parse_invalid_402_response(self, mock_eth_deps):
         """Tests parsing an invalid 402 response raises error."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
 
@@ -180,7 +180,7 @@ class TestX402ClientParse402:
 
     def test_parse_402_response_detail_wrapped(self, mock_eth_deps):
         """Tests parsing a 402 response wrapped in a detail object."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         wrapped_body = {"detail": SAMPLE_402_RESPONSE}
         client = X402Client(skip_domain_validation=True)
@@ -193,7 +193,7 @@ class TestX402ClientParse402:
 
     def test_parse_402_response_flat_still_works(self, mock_eth_deps):
         """Tests that flat (non-wrapped) 402 format still works."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         requirements = client.parse_402_response(SAMPLE_402_RESPONSE)
@@ -208,7 +208,7 @@ class TestX402ClientSelectPaymentOption:
 
     def test_select_matching_network_option(self, mock_eth_deps):
         """Tests selecting an option matching configured network."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         requirements = X402PaymentRequirements(
@@ -237,7 +237,7 @@ class TestX402ClientSelectPaymentOption:
 
     def test_no_matching_network_raises_error(self, mock_eth_deps):
         """Tests that no matching network raises error."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         requirements = X402PaymentRequirements(
@@ -259,7 +259,7 @@ class TestX402ClientSelectPaymentOption:
 
     @staticmethod
     def _mismatch_message(client_network, gateway_network):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network=client_network)
         requirements = X402PaymentRequirements(accepts=[X402PaymentOption(
@@ -305,7 +305,7 @@ class TestX402ClientSelectPaymentOption:
     ])
     def test_hint_normalizes_the_configured_network(self, configured, available, expected):
         """Called directly with a CAIP-2 id, the hint still matches (#250 review)."""
-        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import _network_mismatch_hint
 
         assert expected in _network_mismatch_hint(configured, available)
 
@@ -318,7 +318,7 @@ class TestX402ClientSelectPaymentOption:
 
     def test_prefers_exact_scheme(self, mock_eth_deps):
         """Tests that 'exact' scheme is preferred."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         requirements = X402PaymentRequirements(
@@ -350,7 +350,7 @@ class TestX402ClientBalance:
 
     def test_get_balance_success(self, mock_eth_deps):
         """Tests getting USDC balance."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         raw, usdc = client.get_usdc_balance()
@@ -360,7 +360,7 @@ class TestX402ClientBalance:
 
     def test_balance_sufficient(self, mock_eth_deps):
         """Tests balance check when sufficient."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         result = client.check_balance_sufficient("50000")  # $0.05
@@ -397,12 +397,12 @@ class TestX402ClientBalance:
             ), _fresh_x402_deps_cache():
                 # Force reimport to get new mocks
                 import importlib
-                import swarm_provenance_uploader.core.x402_client as x402_module
+                import swarm_provenance_cli.core.x402_client as x402_module
                 # Reset the lazy import globals
                 x402_module._eth_account = None
                 x402_module._web3 = None
 
-                from swarm_provenance_uploader.core.x402_client import X402Client
+                from swarm_provenance_cli.core.x402_client import X402Client
 
                 client = X402Client(skip_domain_validation=True)
 
@@ -418,7 +418,7 @@ class TestX402ClientSignPayment:
 
     def test_sign_payment_success(self, mock_eth_deps):
         """Tests signing a payment."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         option = X402PaymentOption(
@@ -447,7 +447,7 @@ class TestX402ClientCreatePaymentHeader:
 
     def test_create_payment_header_success(self, mock_eth_deps):
         """Tests creating a complete payment header."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         header = client.create_payment_header(SAMPLE_402_RESPONSE)
@@ -461,7 +461,7 @@ class TestX402ClientCreatePaymentHeader:
 
     def test_create_payment_header_with_balance_check(self, mock_eth_deps):
         """Tests payment header creation with balance check enabled."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         header = client.create_payment_header(
@@ -500,11 +500,11 @@ class TestX402ClientCreatePaymentHeader:
                 },
             ), _fresh_x402_deps_cache():
                 # Force reimport to get new mocks
-                import swarm_provenance_uploader.core.x402_client as x402_module
+                import swarm_provenance_cli.core.x402_client as x402_module
                 x402_module._eth_account = None
                 x402_module._web3 = None
 
-                from swarm_provenance_uploader.core.x402_client import X402Client
+                from swarm_provenance_cli.core.x402_client import X402Client
 
                 client = X402Client(skip_domain_validation=True)
 
@@ -520,7 +520,7 @@ class TestX402ClientFormatting:
 
     def test_format_amount_usd(self, mock_eth_deps):
         """Tests formatting amount as USD."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
 
@@ -530,14 +530,14 @@ class TestX402ClientFormatting:
 
     def test_format_amount_usd_zero(self, mock_eth_deps):
         """Tests formatting zero amount."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         assert client.format_amount_usd("0") == "$0.000000"
 
     def test_format_amount_usd_small(self, mock_eth_deps):
         """Tests formatting very small amounts."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         # Every smallest unit is shown: rounding to cents would hide the price (#128)
@@ -552,7 +552,7 @@ class TestX402ClientCustomRPC:
 
     def test_custom_rpc_url(self, mock_eth_deps):
         """Tests that custom RPC URL is used."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         custom_rpc = "https://custom.rpc.example.com"
         client = X402Client(rpc_url=custom_rpc)
@@ -561,14 +561,14 @@ class TestX402ClientCustomRPC:
 
     def test_default_rpc_for_base_sepolia(self, mock_eth_deps):
         """Tests default RPC for base-sepolia network."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         assert client._rpc_url == "https://sepolia.base.org"
 
     def test_default_rpc_for_base_mainnet(self, mock_eth_deps):
         """Tests default RPC for base mainnet."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base")
         assert client._rpc_url == "https://mainnet.base.org"
@@ -579,7 +579,7 @@ class TestX402ClientNonce:
 
     def test_nonce_generation(self, mock_eth_deps):
         """Tests that nonces are generated as 32-byte values."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         nonce = client._generate_nonce()
@@ -591,7 +591,7 @@ class TestX402ClientNonce:
 
     def test_nonces_are_unique(self, mock_eth_deps):
         """Tests that each nonce is unique."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         nonces = [client._generate_nonce() for _ in range(10)]
@@ -626,11 +626,11 @@ class TestX402ClientPrivateKeyFormat:
                     "web3": MagicMock(Web3=mock_web3_class),
                 },
             ), _fresh_x402_deps_cache():
-                import swarm_provenance_uploader.core.x402_client as x402_module
+                import swarm_provenance_cli.core.x402_client as x402_module
                 x402_module._eth_account = None
                 x402_module._web3 = None
 
-                from swarm_provenance_uploader.core.x402_client import X402Client
+                from swarm_provenance_cli.core.x402_client import X402Client
 
                 client = X402Client(skip_domain_validation=True)
                 # Should have added 0x prefix internally
@@ -669,11 +669,11 @@ class TestX402ClientErrorHandling:
                     "web3": MagicMock(Web3=mock_web3_class),
                 },
             ), _fresh_x402_deps_cache():
-                import swarm_provenance_uploader.core.x402_client as x402_module
+                import swarm_provenance_cli.core.x402_client as x402_module
                 x402_module._eth_account = None
                 x402_module._web3 = None
 
-                from swarm_provenance_uploader.core.x402_client import X402Client
+                from swarm_provenance_cli.core.x402_client import X402Client
 
                 client = X402Client(skip_domain_validation=True)
 
@@ -684,7 +684,7 @@ class TestX402ClientErrorHandling:
 
     def test_create_payment_header_without_balance_check(self, mock_eth_deps):
         """Tests creating payment header with balance check disabled."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         # Should not raise even if balance would be insufficient
@@ -701,7 +701,7 @@ class TestX402ClientMultiplePaymentOptions:
 
     def test_multiple_networks_same_scheme(self, mock_eth_deps):
         """Tests selecting from multiple networks with same scheme."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base")
         requirements = X402PaymentRequirements(
@@ -738,7 +738,7 @@ class TestX402ClientMultiplePaymentOptions:
 
     def test_empty_accepts_array(self, mock_eth_deps):
         """Tests handling empty accepts array."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         requirements = X402PaymentRequirements(accepts=[])
@@ -765,17 +765,17 @@ class TestCaip2NetworkNames:
         ("eip155:1", "eip155:1"),
     ])
     def test_normalize_network(self, name, expected):
-        from swarm_provenance_uploader.core.x402_client import normalize_network
+        from swarm_provenance_cli.core.x402_client import normalize_network
 
         assert normalize_network(name) == expected
 
     def test_client_accepts_caip2_name(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         assert X402Client(network="eip155:84532", skip_domain_validation=True).network == "base-sepolia"
 
     def test_caip2_option_matches_v1_configured_network(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia", skip_domain_validation=True)
         requirements = X402PaymentRequirements(
@@ -785,7 +785,7 @@ class TestCaip2NetworkNames:
         assert client.refusal_reason(option) is None
 
     def test_unknown_caip2_network_is_refused(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia", skip_domain_validation=True)
         with pytest.raises(X402NetworkError):
@@ -793,7 +793,7 @@ class TestCaip2NetworkNames:
 
     def test_payload_repeats_the_option_network(self, mock_eth_deps):
         """The gateway matches the payload's network against the name it advertised."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia", skip_domain_validation=True)
         header = client.sign_payment(self._option("eip155:84532"))
@@ -815,7 +815,7 @@ def real_eth_deps(monkeypatch):
     """Use the real web3/eth-account, not a cached mock from another test."""
     pytest.importorskip("web3")
     pytest.importorskip("eth_account")
-    from swarm_provenance_uploader.core import x402_client
+    from swarm_provenance_cli.core import x402_client
 
     monkeypatch.setattr(x402_client, "_eth_account", None)
     monkeypatch.setattr(x402_client, "_web3", None)
@@ -836,7 +836,7 @@ class TestUSDCDomainSeparators:
     """The configured EIP-712 domains must produce the on-chain DOMAIN_SEPARATOR."""
 
     def test_base_mainnet_domain_uses_usd_coin(self):
-        from swarm_provenance_uploader.core.x402_client import USDC_PERMIT_DOMAIN
+        from swarm_provenance_cli.core.x402_client import USDC_PERMIT_DOMAIN
 
         assert USDC_PERMIT_DOMAIN["base"]["name"] == "USD Coin"
         assert USDC_PERMIT_DOMAIN["base"]["version"] == "2"
@@ -883,7 +883,7 @@ class TestAdvertisedDomainCheck:
         )
 
     def test_mismatched_extra_name_refused(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base", skip_domain_validation=True)
         with pytest.raises(X402ConfigurationError, match="'USDC'.*'USD Coin'"):
@@ -891,14 +891,14 @@ class TestAdvertisedDomainCheck:
         mock_eth_deps["account"].sign_typed_data.assert_not_called()
 
     def test_mismatched_extra_version_refused(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         with pytest.raises(X402ConfigurationError, match="version"):
             client.sign_payment(self._option("base-sepolia", {"name": "USDC", "version": "1"}))
 
     def test_matching_or_absent_extra_signs(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base", skip_domain_validation=True)
         assert client.sign_payment(self._option("base", {"name": "USD Coin", "version": "2"}))
@@ -907,7 +907,7 @@ class TestAdvertisedDomainCheck:
     @pytest.mark.parametrize("field", ["name", "version"])
     def test_advertised_value_is_escaped(self, mock_eth_deps, field):
         """The advertised value is gateway text: show it escaped, not raw (#151)."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base", skip_domain_validation=True)
         extra = {"name": "USD Coin", "version": "2"}
@@ -919,7 +919,7 @@ class TestAdvertisedDomainCheck:
         assert "\\x1b[2K" in text
 
     def test_long_advertised_value_is_truncated(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base", skip_domain_validation=True)
         with pytest.raises(X402ConfigurationError) as exc_info:
@@ -929,14 +929,14 @@ class TestAdvertisedDomainCheck:
         assert len(text) < 400
 
     def test_numeric_extra_version_accepted(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base", skip_domain_validation=True)
         assert client.sign_payment(self._option("base", {"name": "USD Coin", "version": 2}))
 
     def test_advertised_mismatch_reported_before_rpc_validation(self, mock_eth_deps):
         """A mismatch must not be masked by the on-chain check (or its RPC failure)."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base")  # domain validation not skipped
         with patch.object(client, "validate_domain") as validate:
@@ -961,12 +961,12 @@ def _opt(**overrides):
 
 class TestPaymentRequirementValidation:
     def _client(self, **kwargs):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         return X402Client(skip_domain_validation=True, **kwargs)
 
     def _refused(self, client, *options):
-        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+        from swarm_provenance_cli.exceptions import PaymentRequirementsError
 
         with pytest.raises(PaymentRequirementsError) as exc_info:
             client.select_payment_option(X402PaymentRequirements(accepts=list(options)))
@@ -1027,7 +1027,7 @@ class TestPaymentRequirementValidation:
             self._client(expected_pay_to="operator.eth")
 
     def test_sign_payment_refuses_invalid_option_directly(self, mock_eth_deps):
-        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+        from swarm_provenance_cli.exceptions import PaymentRequirementsError
 
         client = self._client()
         with pytest.raises(PaymentRequirementsError):
@@ -1043,7 +1043,7 @@ class TestPaymentRequirementReviewCases:
     """Cases from the #129 review."""
 
     def _client(self, **kwargs):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         return X402Client(skip_domain_validation=True, **kwargs)
 
@@ -1084,7 +1084,7 @@ class TestX402ClientSettingsSources:
         return monkeypatch
 
     def test_signs_with_key_named_by_x402_private_key_env(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY_ENV", "MY_X402_KEY")
         env.setenv("MY_X402_KEY", "0x" + "c" * 64)
@@ -1095,7 +1095,7 @@ class TestX402ClientSettingsSources:
         mock_eth_deps["account_class"].from_key.assert_called_once_with("0x" + "c" * 64)
 
     def test_custom_key_env_does_not_fall_back(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY_ENV", "MY_X402_KEY")
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
@@ -1108,7 +1108,7 @@ class TestX402ClientSettingsSources:
         mock_eth_deps["account_class"].from_key.assert_not_called()
 
     def test_legacy_key_still_signs(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("SWARM_X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
 
@@ -1117,7 +1117,7 @@ class TestX402ClientSettingsSources:
         mock_eth_deps["account_class"].from_key.assert_called_once_with(DUMMY_PRIVATE_KEY)
 
     def test_x402_rpc_url_env_used(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
         env.setenv("X402_RPC_URL", "https://rpc.example/x402")
@@ -1128,7 +1128,7 @@ class TestX402ClientSettingsSources:
         mock_eth_deps["web3_class"].HTTPProvider.assert_called_with("https://rpc.example/x402")
 
     def test_rpc_url_argument_overrides_env(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
         env.setenv("X402_RPC_URL", "https://rpc.example/x402")
@@ -1138,7 +1138,7 @@ class TestX402ClientSettingsSources:
         assert client._rpc_url == "https://arg.example/rpc"
 
     def test_preset_rpc_when_unset(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client, RPC_ENDPOINTS
+        from swarm_provenance_cli.core.x402_client import X402Client, RPC_ENDPOINTS
 
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
         env.setenv("X402_RPC_URL", "  ")
@@ -1148,7 +1148,7 @@ class TestX402ClientSettingsSources:
         assert client._rpc_url == RPC_ENDPOINTS["base"]
 
     def test_balance_error_redacts_rpc_url(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
         env.setenv("X402_RPC_URL", self.SECRET_URL)
@@ -1162,7 +1162,7 @@ class TestX402ClientSettingsSources:
         assert "Sup3rSecretApiKey42" not in str(exc_info.value)
 
     def test_domain_validation_error_redacts_rpc_url(self, env, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
         env.setenv("X402_RPC_URL", self.SECRET_URL)
@@ -1170,7 +1170,7 @@ class TestX402ClientSettingsSources:
             f"401 Client Error: Unauthorized for url: {self.SECRET_URL}")
 
         client = X402Client()
-        with patch("swarm_provenance_uploader.core.x402_client.compute_domain_separator",
+        with patch("swarm_provenance_cli.core.x402_client.compute_domain_separator",
                    return_value=b"\x01" * 32), \
                 pytest.raises(X402ConfigurationError) as exc_info:
             client.validate_domain()
@@ -1180,7 +1180,7 @@ class TestX402ClientSettingsSources:
 
     def test_invalid_key_env_name_not_echoed_in_error(self, env, mock_eth_deps):
         """A key pasted into X402_PRIVATE_KEY_ENV is not repeated in the error."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         env.setenv("X402_PRIVATE_KEY_ENV", "0x" + "d" * 64)
         env.setenv("X402_PRIVATE_KEY", DUMMY_PRIVATE_KEY)
@@ -1207,7 +1207,7 @@ class TestGatewayDefaultNetwork:
         "https://provenance-gateway.datafund.io:443",
     ])
     def test_production_gateway_pays_on_base(self, url):
-        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+        from swarm_provenance_cli.core.x402_client import gateway_default_network
 
         assert gateway_default_network(url) == "base"
 
@@ -1217,7 +1217,7 @@ class TestGatewayDefaultNetwork:
         "https://Provenance-Gateway.dev.datafund.io",
     ])
     def test_staging_gateway_pays_on_base_sepolia(self, url):
-        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+        from swarm_provenance_cli.core.x402_client import gateway_default_network
 
         assert gateway_default_network(url) == "base-sepolia"
 
@@ -1233,14 +1233,14 @@ class TestGatewayDefaultNetwork:
         "http://[::1",  # urlparse raises ValueError
     ])
     def test_other_gateways_fall_back_to_base_sepolia(self, url):
-        from swarm_provenance_uploader.core.x402_client import gateway_default_network
+        from swarm_provenance_cli.core.x402_client import gateway_default_network
 
         assert gateway_default_network(url) == "base-sepolia"
 
     def test_production_url_matches_the_default_gateway(self):
-        from swarm_provenance_uploader import config
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
-        from swarm_provenance_uploader.core.x402_client import PRODUCTION_GATEWAY_URL
+        from swarm_provenance_cli import config
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.x402_client import PRODUCTION_GATEWAY_URL
 
         assert PRODUCTION_GATEWAY_URL == config.GATEWAY_DEFAULT_URL == GatewayClient.DEFAULT_URL
 
@@ -1265,7 +1265,7 @@ class TestMismatchHintNamesTheOption:
 
     @pytest.mark.parametrize("available", [["polygon"], ["eip155:1"], []])
     def test_unsupported_offer_is_not_a_bare_error(self, available):
-        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import _network_mismatch_hint
 
         assert _network_mismatch_hint("base-sepolia", available) == \
             "This client pays only on base-sepolia or base."
@@ -1279,14 +1279,14 @@ class TestMismatchCommandKeepsTheGateway:
         ("base", ["base-sepolia"], "base-sepolia"),
     ])
     def test_custom_gateway_is_in_the_command(self, configured, available, network):
-        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import _network_mismatch_hint
 
         hint = _network_mismatch_hint(configured, available, gateway_url="https://my-gw.example.com")
         assert (f"swarm-prov-upload --x402 --gateway-url https://my-gw.example.com "
                 f"--x402-network {network} <command>.") in hint
 
     def test_staging_gateway_is_in_the_command(self):
-        from swarm_provenance_uploader.core.x402_client import STAGING_GATEWAY_URL, _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import STAGING_GATEWAY_URL, _network_mismatch_hint
 
         hint = _network_mismatch_hint("base", ["base-sepolia"], gateway_url=STAGING_GATEWAY_URL + "/")
         assert (f"swarm-prov-upload --x402 --gateway-url {STAGING_GATEWAY_URL} "
@@ -1295,14 +1295,14 @@ class TestMismatchCommandKeepsTheGateway:
     @pytest.mark.parametrize("gateway_url", [None, "https://provenance-gateway.datafund.io",
                                              "https://provenance-gateway.datafund.io/"])
     def test_default_gateway_gives_no_gateway_url(self, gateway_url):
-        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import _network_mismatch_hint
 
         hint = _network_mismatch_hint("base-sepolia", ["base"], gateway_url=gateway_url)
         assert "run the command again with: swarm-prov-upload --x402 --x402-network base <command>." in hint
         assert "--x402 --gateway-url" not in hint
 
     def test_credentials_are_redacted(self):
-        from swarm_provenance_uploader.core.x402_client import _network_mismatch_hint
+        from swarm_provenance_cli.core.x402_client import _network_mismatch_hint
 
         hint = _network_mismatch_hint("base-sepolia", ["base"],
                                       gateway_url="https://user:hunter2@gw.example.com/v1?api_key=s3cr3t")
@@ -1310,7 +1310,7 @@ class TestMismatchCommandKeepsTheGateway:
         assert "swarm-prov-upload --x402 --gateway-url https://gw.example.com/" in hint
 
     def test_select_payment_option_passes_the_gateway(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         requirements = X402PaymentRequirements(accepts=[X402PaymentOption(
@@ -1380,7 +1380,7 @@ class TestPaymentRequiredHeader:
     """parse_payment_required reads PAYMENT-REQUIRED first, then the body (#248)."""
 
     def test_v1_body_parses_as_before(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         requirements = parse_payment_required(SAMPLE_402_RESPONSE)
 
@@ -1390,7 +1390,7 @@ class TestPaymentRequiredHeader:
             "base-sepolia", "50000", "/api/v1/stamps/")
 
     def test_v2_header_gives_the_same_offer_as_the_v1_body(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         v1 = parse_payment_required(SAMPLE_402_RESPONSE).accepts[0]
         requirements = parse_payment_required(
@@ -1409,7 +1409,7 @@ class TestPaymentRequiredHeader:
         assert requirements.resource.url == "/api/v1/stamps/"
 
     def test_header_wins_over_the_body(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         header = _encode_header(_with_offer(amount="70000"))
         requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": header})
@@ -1419,28 +1419,28 @@ class TestPaymentRequiredHeader:
 
     @pytest.mark.parametrize("name", ["payment-required", "Payment-Required", "PAYMENT-REQUIRED"])
     def test_header_name_ignores_case(self, name):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         requirements = parse_payment_required(None, {name: _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
         assert requirements.x402Version == 2
 
     def test_requests_headers_work(self):
         import requests
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         headers = requests.structures.CaseInsensitiveDict(
             {"payment-required": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)})
         assert parse_payment_required({}, headers).x402Version == 2
 
     def test_no_header_uses_the_body(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         requirements = parse_payment_required({"detail": SAMPLE_402_RESPONSE}, {"Content-Type": "x"})
         assert requirements.x402Version == 1
 
     def test_v2_body_copy_parses(self):
         """With X402_PROTOCOL_VERSIONS=2 the gateway's body is a JSON copy of the header (D10)."""
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         body = {**SAMPLE_V2_PAYMENT_REQUIRED, "code": "HTTP_402", "message": "Payment required"}
         requirements = parse_payment_required(body)
@@ -1450,14 +1450,14 @@ class TestPaymentRequiredHeader:
         assert requirements.accepts[0].resource == "/api/v1/stamps/"
 
     def test_v1_offer_keeps_its_own_resource(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         body = {**SAMPLE_402_RESPONSE, "resource": {"url": "/elsewhere", "description": "other"}}
         option = parse_payment_required(body).accepts[0]
         assert (option.resource, option.description) == ("/api/v1/stamps/", "Stamp purchase")
 
     def test_equal_amount_and_max_amount_required_are_accepted(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         header = _encode_header(_with_offer(maxAmountRequired="50000"))
         option = parse_payment_required(None, {"PAYMENT-REQUIRED": header}).accepts[0]
@@ -1465,21 +1465,21 @@ class TestPaymentRequiredHeader:
 
     def test_different_amount_and_max_amount_required_are_refused(self):
         """One offer must not name two prices: the prompt and the signer could read different ones."""
-        from swarm_provenance_uploader.models import X402PaymentOption
+        from swarm_provenance_cli.models import X402PaymentOption
 
         with pytest.raises(ValueError):
             X402PaymentOption.model_validate(
                 {**SAMPLE_402_RESPONSE["accepts"][0], "amount": "1"})
 
     def test_unusable_header_falls_back_to_the_body(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": "%%%"})
         assert requirements.x402Version == 1
         assert requirements.accepts[0].maxAmountRequired == "50000"
 
     def test_unusable_header_and_body_raise(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         with pytest.raises(PaymentRequiredError) as exc_info:
             parse_payment_required({"invalid": "data"}, {"PAYMENT-REQUIRED": "%%%"})
@@ -1487,7 +1487,7 @@ class TestPaymentRequiredHeader:
         assert "%%%" not in str(exc_info.value)
 
     def test_parse_402_response_takes_headers(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True)
         header = _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)
@@ -1497,7 +1497,7 @@ class TestPaymentRequiredHeader:
         assert client.parse_402_response(SAMPLE_402_RESPONSE).x402Version == 1
 
     def test_v2_offer_selected_and_checked_like_a_v1_offer(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client, parse_payment_required
+        from swarm_provenance_cli.core.x402_client import X402Client, parse_payment_required
 
         client = X402Client(network="base-sepolia", skip_domain_validation=True)
         requirements = parse_payment_required(
@@ -1587,7 +1587,7 @@ class TestHostilePaymentRequiredHeader:
 
     @pytest.mark.parametrize("value", list(HOSTILE_HEADERS.values()), ids=list(HOSTILE_HEADERS))
     def test_decoder_refuses_without_echoing(self, value):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         with pytest.raises(PaymentRequiredError) as exc_info:
             parse_payment_required(None, {"PAYMENT-REQUIRED": value})
@@ -1607,14 +1607,14 @@ class TestHostilePaymentRequiredHeader:
 
     @pytest.mark.parametrize("value", list(HOSTILE_HEADERS.values()), ids=list(HOSTILE_HEADERS))
     def test_body_still_used_after_a_refused_header(self, value):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         requirements = parse_payment_required(SAMPLE_402_RESPONSE, {"PAYMENT-REQUIRED": value})
         assert requirements.x402Version == 1
         assert requirements.accepts[0].maxAmountRequired == "50000"
 
     def test_largest_allowed_header_is_read(self):
-        from swarm_provenance_uploader.core.x402_client import (
+        from swarm_provenance_cli.core.x402_client import (
             MAX_PAYMENT_REQUIRED_CHARS, parse_payment_required)
 
         assert MAX_PAYMENT_REQUIRED_CHARS == 8192
@@ -1625,7 +1625,7 @@ class TestHostilePaymentRequiredHeader:
         assert parse_payment_required(None, {"PAYMENT-REQUIRED": value}).x402Version == 2
 
     def test_nesting_at_the_limit_is_read(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         value = _encode_header(_with(extensions=_nested(31)))
         assert parse_payment_required(None, {"PAYMENT-REQUIRED": value}).x402Version == 2
@@ -1635,14 +1635,14 @@ class TestPayableRequirements:
     """With the protocol set to v1, only x402 v1 is paid, as before #249; the choice is made in one place."""
 
     def test_v1_requirements_are_paid_as_they_are(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client, parse_payment_required
+        from swarm_provenance_cli.core.x402_client import X402Client, parse_payment_required
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         requirements = parse_payment_required(SAMPLE_402_RESPONSE)
         assert client.payable_requirements(requirements, SAMPLE_402_RESPONSE) is requirements
 
     def test_dual_402_pays_from_the_v1_body(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
@@ -1656,13 +1656,13 @@ class TestPayableRequirements:
 
     @pytest.mark.parametrize("body", [None, {}, {"detail": "x"}, SAMPLE_V2_PAYMENT_REQUIRED])
     def test_v2_only_402_is_refused_before_signing(self, mock_eth_deps, body):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
         parsed = client.parse_402_response(body, headers=headers)
 
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         with pytest.raises(X402VersionUnsupportedError) as exc_info:
             client.payable_requirements(parsed, body)
@@ -1672,8 +1672,8 @@ class TestPayableRequirements:
         assert "set to v1" in str(exc_info.value)
 
     def test_v1_body_without_offers_is_not_paid(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.core.x402_client import X402Client
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         body = {"x402Version": 1, "accepts": []}
@@ -1682,7 +1682,7 @@ class TestPayableRequirements:
             client.payable_requirements(parsed, body)
 
     def test_create_payment_header_signs_v1_for_a_dual_402(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
@@ -1692,7 +1692,7 @@ class TestPayableRequirements:
         assert sign.call_args.args[0].network == "base-sepolia"
 
     def test_create_payment_header_refuses_a_v2_only_402(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(skip_domain_validation=True, protocol="v1")
         headers = {"PAYMENT-REQUIRED": _encode_header(SAMPLE_V2_PAYMENT_REQUIRED)}
@@ -1730,7 +1730,7 @@ def _parsed(client, payment_required=SAMPLE_V2_PAYMENT_REQUIRED, body=SAMPLE_402
 
 @contextmanager
 def _fixed_time_and_nonce(client):
-    from swarm_provenance_uploader.core import x402_client
+    from swarm_provenance_cli.core import x402_client
 
     with patch.object(x402_client.time, "time", return_value=GOLDEN_TIME), \
             patch.object(client, "_generate_nonce", return_value=GOLDEN_NONCE):
@@ -1741,27 +1741,27 @@ class TestX402ProtocolSetting:
     """x402.protocol = auto | v1 | v2 (#249)."""
 
     def test_default_is_auto(self, mock_eth_deps, monkeypatch):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         monkeypatch.delenv("X402_PROTOCOL", raising=False)
         assert X402Client(skip_domain_validation=True).protocol == "auto"
 
     @pytest.mark.parametrize("raw, parsed", [("v1", "v1"), ("V2", "v2"), (" auto ", "auto"), ("", "auto")])
     def test_env_var_is_read(self, mock_eth_deps, monkeypatch, raw, parsed):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         monkeypatch.setenv("X402_PROTOCOL", raw)
         assert X402Client(skip_domain_validation=True).protocol == parsed
 
     def test_argument_wins_over_env(self, mock_eth_deps, monkeypatch):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         monkeypatch.setenv("X402_PROTOCOL", "v1")
         assert X402Client(skip_domain_validation=True, protocol="v2").protocol == "v2"
 
     @pytest.mark.parametrize("raw", ["v3", "two", "both", "x" * 500])
     def test_invalid_value_is_refused_without_echoing_it(self, mock_eth_deps, monkeypatch, raw):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         monkeypatch.setenv("X402_PROTOCOL", raw)
         with pytest.raises(X402ConfigurationError) as exc_info:
@@ -1771,7 +1771,7 @@ class TestX402ProtocolSetting:
         assert raw not in str(exc_info.value)
 
     def test_invalid_argument_names_the_argument(self, mock_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         with pytest.raises(X402ConfigurationError, match=r"\(protocol\)"):
             X402Client(skip_domain_validation=True, protocol="v9")
@@ -1779,7 +1779,7 @@ class TestX402ProtocolSetting:
     @pytest.mark.parametrize("value, parsed", [(None, "auto"), ("  ", "auto"), ("AUTO", "auto"),
                                                ("v1", "v1"), ("v2", "v2"), ("1", None), ("v12", None)])
     def test_parse_protocol(self, value, parsed):
-        from swarm_provenance_uploader.core.x402_client import parse_protocol
+        from swarm_provenance_cli.core.x402_client import parse_protocol
 
         assert parse_protocol(value) == parsed
 
@@ -1790,7 +1790,7 @@ class TestPayableRequirementsByProtocol:
     V2_ONLY_BODY = {**SAMPLE_V2_PAYMENT_REQUIRED, "code": "HTTP_402"}
 
     def _client(self, protocol):
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         return X402Client(private_key=DUMMY_PRIVATE_KEY, skip_domain_validation=True, protocol=protocol)
 
@@ -2052,7 +2052,7 @@ class TestV2PaymentSignature:
         ({"payTo": "0x" + "0" * 40}, "zero address"),
     ])
     def test_offer_checks_run_before_signing(self, real_eth_deps, changes, reason):
-        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+        from swarm_provenance_cli.exceptions import PaymentRequirementsError
 
         client = self._client(real_eth_deps)
         requirements = _parsed(client, _with_offer(**changes), None)
@@ -2068,7 +2068,7 @@ class TestV2PaymentSignature:
     ])
     def test_v2_offer_without_asset_or_timeout_is_refused(self, real_eth_deps, changes, reason):
         """The header refuses such an offer (#248); a v2 body copy is checked again before signing."""
-        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+        from swarm_provenance_cli.exceptions import PaymentRequirementsError
 
         offer = _with_offer(**changes)
         offer["accepts"][0] = {k: v for k, v in offer["accepts"][0].items() if v is not None}
@@ -2089,14 +2089,14 @@ class TestV2PaymentSignature:
         sign.assert_not_called()
 
     def test_expected_pay_to_still_applies(self, real_eth_deps):
-        from swarm_provenance_uploader.exceptions import PaymentRequirementsError
+        from swarm_provenance_cli.exceptions import PaymentRequirementsError
 
         client = self._client(real_eth_deps, expected_pay_to="0x" + "1" * 40)
         with pytest.raises(PaymentRequirementsError, match="X402_EXPECTED_PAY_TO"):
             self._option(client)
 
     def test_oversized_payment_is_not_sent(self, real_eth_deps):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         client = self._client(real_eth_deps)
         option = self._option(client)
@@ -2105,7 +2105,7 @@ class TestV2PaymentSignature:
             client.sign_payment(option)
 
     def test_payment_header_name(self, real_eth_deps):
-        from swarm_provenance_uploader.core.x402_client import payment_header_name
+        from swarm_provenance_cli.core.x402_client import payment_header_name
 
         client = self._client(real_eth_deps)
         assert payment_header_name(self._option(client)) == "PAYMENT-SIGNATURE"
@@ -2117,7 +2117,7 @@ class TestDecodePaymentResponse:
     """The v2 PAYMENT-RESPONSE receipt is decoded strictly (#249)."""
 
     def test_success_receipt(self):
-        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+        from swarm_provenance_cli.core.x402_client import decode_payment_response
 
         receipt = decode_payment_response(_encode_header({
             "success": True, "transaction": "0x" + "ab" * 32, "network": "eip155:84532",
@@ -2127,7 +2127,7 @@ class TestDecodePaymentResponse:
         assert receipt.network == "eip155:84532"
 
     def test_refusal_receipt(self):
-        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+        from swarm_provenance_cli.core.x402_client import decode_payment_response
 
         receipt = decode_payment_response(_encode_header({
             "success": False, "errorReason": "invalid_signature", "transaction": "",
@@ -2147,7 +2147,7 @@ class TestDecodePaymentResponse:
         12,
     ])
     def test_unusable_value_is_none(self, value):
-        from swarm_provenance_uploader.core.x402_client import decode_payment_response
+        from swarm_provenance_cli.core.x402_client import decode_payment_response
 
         assert decode_payment_response(value) is None
 
@@ -2170,7 +2170,7 @@ class TestV2OfferKeysTheGatewayDrops:
 
     @pytest.mark.parametrize("source", ["header", "body copy"])
     def test_offer_level_resource_does_not_override_the_top_level(self, source):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         offer = dict(resource="/offer-own", description="offer-own text", mimeType="text/evil")
         obj = self._body_copy(**offer)
@@ -2183,14 +2183,14 @@ class TestV2OfferKeysTheGatewayDrops:
 
     def test_v2_offer_without_amount_is_not_read_from_max_amount_required(self):
         """The gateway's price is `amount`; a v2 offer naming only maxAmountRequired has none."""
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         obj = self._body_copy(amount=None, maxAmountRequired="1")
         with pytest.raises(PaymentRequiredError):
             parse_payment_required(obj)
 
     def test_v1_offer_keeps_its_own_fields(self):
-        from swarm_provenance_uploader.core.x402_client import parse_payment_required
+        from swarm_provenance_cli.core.x402_client import parse_payment_required
 
         option = parse_payment_required(SAMPLE_402_RESPONSE).accepts[0]
         assert (option.resource, option.maxAmountRequired) == ("/api/v1/stamps/", "50000")

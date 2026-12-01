@@ -3,8 +3,8 @@
 import pytest
 from typer.testing import CliRunner
 
-from swarm_provenance_uploader.cli import app
-from swarm_provenance_uploader.core.gateway_client import GatewayClient
+from swarm_provenance_cli.cli import app
+from swarm_provenance_cli.core.gateway_client import GatewayClient
 
 GW = "https://test.gateway.io"
 STAMP = "a" * 64
@@ -17,7 +17,7 @@ STAMP_BODY = {"batchID": STAMP, "usable": True, "exists": True, "depth": 17, "am
 @pytest.fixture(autouse=True)
 def _restore_backend_config():
     """--backend and --gateway-url change the CLI's module-level settings: restore them."""
-    from swarm_provenance_uploader.cli import _backend_config
+    from swarm_provenance_cli.cli import _backend_config
 
     saved = dict(_backend_config)
     yield
@@ -81,7 +81,7 @@ def test_pool_batch_id_must_be_a_stamp_id(requests_mock):
 def test_signed_upload_prints_notary_fields_without_control_characters(mocker, tmp_path, verbose, hashed_fields):
     """The read-back report after a signed upload (#256) cleans the stored record's fields."""
     import json
-    from swarm_provenance_uploader.models import NotaryInfoResponse, SignedDocumentResponse, StampDetails
+    from swarm_provenance_cli.models import NotaryInfoResponse, SignedDocumentResponse, StampDetails
 
     data_file = tmp_path / "d.txt"
     data_file.write_text("x")
@@ -108,10 +108,10 @@ def test_signed_upload_prints_notary_fields_without_control_characters(mocker, t
         enabled=True, available=True, address="0x" + "1" * 40, message=None)
     client.upload_data_with_signing.side_effect = upload_with_signing
     client.download_data.side_effect = stored_record
-    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
-    mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
     # The fields are injected after signing: only the printing is under test here
-    mocker.patch("swarm_provenance_uploader.core.notary_utils.verify_notary_signature", return_value=(True, None))
+    mocker.patch("swarm_provenance_cli.core.notary_utils.verify_notary_signature", return_value=(True, None))
     args = ["upload", "--file", str(data_file), "--stamp-id", STAMP, "--sign", "notary"]
     if verbose:
         args.append("--verbose")
@@ -148,11 +148,11 @@ def test_extension_reply_naming_the_requested_stamp_in_another_case_is_accepted(
 
 
 def test_stamps_extend_prints_the_stamp_id_that_was_requested(mocker):
-    from swarm_provenance_uploader.models import StampExtensionResponse
+    from swarm_provenance_cli.models import StampExtensionResponse
 
     client = mocker.MagicMock()
     client.extend_stamp_details.return_value = StampExtensionResponse(batchID=INJECTED)
-    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
 
     result = CliRunner().invoke(app, ["stamps", "extend", STAMP, "--amount", "1000000"])
 
@@ -181,7 +181,7 @@ def _paid_extension_answer(mocker, batch_id):
 
 @pytest.mark.parametrize("answered", [OTHER_STAMP, INJECTED])
 def test_paid_extension_reply_naming_another_stamp_is_unreadable_paid_result(mocker, answered):
-    from swarm_provenance_uploader.exceptions import PaymentResultUnreadableError
+    from swarm_provenance_cli.exceptions import PaymentResultUnreadableError
 
     _paid_extension_answer(mocker, answered)
 
@@ -244,7 +244,7 @@ def test_stamps_info_prints_the_stamp_id_that_was_requested(requests_mock):
 
 
 def test_stamps_info_local_backend_prints_the_stamp_id_that_was_requested(mocker):
-    mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+    mocker.patch("swarm_provenance_cli.cli.swarm_client.get_stamp_info",
                  return_value=dict(STAMP_BODY, batchID=SPOOFED_ID))
 
     result = CliRunner().invoke(app, ["--backend", "local", "stamps", "info", STAMP], color=True)
@@ -349,7 +349,7 @@ def test_stamps_info_amount_is_cleaned(requests_mock):
 
 
 def test_stamps_info_local_backend_depth_and_amount_are_cleaned(mocker):
-    mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+    mocker.patch("swarm_provenance_cli.cli.swarm_client.get_stamp_info",
                  return_value=dict(STAMP_BODY, depth="17" + SPOOF, amount="1000" + SPOOF))
 
     result = CliRunner().invoke(app, ["--backend", "local", "stamps", "info", STAMP], color=True)
@@ -361,7 +361,7 @@ def test_stamps_info_local_backend_depth_and_amount_are_cleaned(mocker):
 
 
 def test_upload_verbose_pool_size_name_is_cleaned(mocker, tmp_path):
-    from swarm_provenance_uploader.models import AcquireStampResponse, StampDetails
+    from swarm_provenance_cli.models import AcquireStampResponse, StampDetails
 
     data_file = tmp_path / "d.txt"
     data_file.write_text("x")
@@ -371,8 +371,8 @@ def test_upload_verbose_pool_size_name_is_cleaned(mocker, tmp_path):
         success=True, batch_id=STAMP, depth=17, size_name="small" + SPOOF, message="ok", fallback_used=False)
     client.get_stamp.return_value = StampDetails(**STAMP_BODY)
     client.upload_data.return_value = "b" * 64
-    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
-    mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
 
     result = CliRunner().invoke(app, ["upload", "--file", str(data_file), "--usePool", "-v"], color=True)
 

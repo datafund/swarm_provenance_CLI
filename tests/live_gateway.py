@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 import pytest
 import requests
 
-from swarm_provenance_uploader.config import GATEWAY_DEFAULT_URL, GATEWAY_STAGING_URL
+from swarm_provenance_cli.config import GATEWAY_DEFAULT_URL, GATEWAY_STAGING_URL
 
 STAGING_TEST_GATEWAY_URL = GATEWAY_STAGING_URL
 PRODUCTION_GATEWAY_URL = GATEWAY_DEFAULT_URL
@@ -113,7 +113,7 @@ def gateway_env_value(environ: Optional[Mapping[str, str]] = None) -> str:
         return REFUSED_GATEWAY_SENTINEL
 
 
-_CLI_MODULE = "swarm_provenance_uploader.cli"
+_CLI_MODULE = "swarm_provenance_cli.cli"
 
 
 @contextmanager
@@ -122,12 +122,12 @@ def pinned_gateway_env() -> Iterator[str]:
 
     Sets os.environ["PROVENANCE_GATEWAY_URL"] (read by GatewayClient() and
     by CLI subprocesses) and the values the in-process CLI read at import:
-    swarm_provenance_uploader.config.GATEWAY_URL and, when the CLI module is
+    swarm_provenance_cli.config.GATEWAY_URL and, when the CLI module is
     loaded, cli._backend_config["gateway_url"]. All are restored on exit. A
     CLI module first imported inside the pin read the pinned value, so on
     exit it gets the config value restored.
     """
-    from swarm_provenance_uploader import config
+    from swarm_provenance_cli import config
 
     name = "PROVENANCE_GATEWAY_URL"
     value = gateway_env_value(os.environ)

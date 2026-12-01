@@ -14,8 +14,8 @@ from email.utils import formatdate
 import pytest
 from typer.testing import CliRunner
 
-from swarm_provenance_uploader import exceptions
-from swarm_provenance_uploader.cli import app, _backend_config, _x402_config
+from swarm_provenance_cli import exceptions
+from swarm_provenance_cli.cli import app, _backend_config, _x402_config
 
 GW = "https://test.gateway.io"
 STAMP = "AB" * 32  # mixed case is not needed: upper case shows the lowercasing
@@ -87,20 +87,20 @@ def _recover(message, signature):
 
 class TestMessage:
     def test_message_format(self):
-        from swarm_provenance_uploader.core.owner_proof import owner_proof_message
+        from swarm_provenance_cli.core.owner_proof import owner_proof_message
 
         assert owner_proof_message(STAMP, GOLDEN_TS) == GOLDEN_MESSAGE
 
     @pytest.mark.parametrize("stamp", ["0x" + "ab" * 32, "ab" * 31, "zz" * 32, "", None])
     def test_invalid_stamp_id_is_refused(self, stamp):
-        from swarm_provenance_uploader.core.owner_proof import owner_proof_message
+        from swarm_provenance_cli.core.owner_proof import owner_proof_message
 
         with pytest.raises(ValueError):
             owner_proof_message(stamp, GOLDEN_TS)
 
     @pytest.mark.parametrize("ts", [-1, 1.5, "1700000000", True, None])
     def test_invalid_timestamp_is_refused(self, ts):
-        from swarm_provenance_uploader.core.owner_proof import owner_proof_message
+        from swarm_provenance_cli.core.owner_proof import owner_proof_message
 
         with pytest.raises(ValueError):
             owner_proof_message(STAMP, ts)
@@ -109,7 +109,7 @@ class TestMessage:
 class TestSigning:
     def test_golden_signature(self, eth):
         """The signature matches a fixed value, and the gateway's check recovers the signer."""
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         proof = sign_owner_proof(TEST_KEY, STAMP, timestamp=GOLDEN_TS)
         assert proof.signature == GOLDEN_SIGNATURE
@@ -123,13 +123,13 @@ class TestSigning:
         assert _recover(message, headers["X-Owner-Signature"]) == TEST_ADDRESS
 
     def test_key_with_0x_prefix_gives_the_same_signature(self, eth):
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         assert sign_owner_proof("0x" + TEST_KEY, STAMP, timestamp=GOLDEN_TS).signature == GOLDEN_SIGNATURE
 
     def test_fresh_key_recovers(self, eth):
         from eth_account import Account
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         account = Account.create()
         before = int(time.time())
@@ -139,14 +139,14 @@ class TestSigning:
         assert _recover(message, proof.signature) == account.address
 
     def test_repr_hides_the_signature(self, eth):
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         proof = sign_owner_proof(TEST_KEY, STAMP, timestamp=GOLDEN_TS)
         assert GOLDEN_SIGNATURE not in repr(proof)
         assert GOLDEN_SIGNATURE[2:] not in repr(proof)
 
     def test_invalid_key_does_not_show_the_key(self, eth):
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         bad = "12" * 31  # too short to be a key
         with pytest.raises(exceptions.OwnerProofError) as info:
@@ -157,7 +157,7 @@ class TestSigning:
 
     def test_missing_eth_account_gives_install_hint(self, monkeypatch):
         import builtins
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         real_import = builtins.__import__
 
@@ -176,12 +176,12 @@ class TestWindow:
     """The gateway accepts abs(now - ts) <= 300; the client keeps a margin for reuse."""
 
     def _proof(self, ts):
-        from swarm_provenance_uploader.core.owner_proof import OwnerProof
+        from swarm_provenance_cli.core.owner_proof import OwnerProof
 
         return OwnerProof(stamp_id=STAMP_LOWER, timestamp=ts, signer=TEST_ADDRESS, signature="0x00")
 
     def test_constants_match_the_gateway(self):
-        from swarm_provenance_uploader.core import owner_proof
+        from swarm_provenance_cli.core import owner_proof
 
         assert owner_proof.OWNER_PROOF_WINDOW_SECONDS == 300
         assert owner_proof.OWNER_PROOF_PREFIX == "swarm-connect-owner-upload:"
@@ -206,13 +206,13 @@ class TestWindow:
 # --- GatewayClient ------------------------------------------------------------
 
 def _client(**kwargs):
-    from swarm_provenance_uploader.core.gateway_client import GatewayClient
+    from swarm_provenance_cli.core.gateway_client import GatewayClient
 
     return GatewayClient(base_url=kwargs.pop("base_url", GW), **kwargs)
 
 
 def _signed(timestamp=None):
-    from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+    from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
     return sign_owner_proof(TEST_KEY, STAMP, timestamp=timestamp)
 
@@ -238,7 +238,7 @@ class TestGatewayClientSigning:
         assert _client().sign_owner_proof(STAMP).signer == TEST_ADDRESS
 
     def test_signer_checks_the_key_without_signing(self, with_key, mocker):
-        from swarm_provenance_uploader.core import owner_proof
+        from swarm_provenance_cli.core import owner_proof
 
         sign = mocker.spy(owner_proof, "sign_owner_proof")
         assert _client().owner_proof_signer() == TEST_ADDRESS
@@ -320,7 +320,7 @@ class TestOwnerProofUploads:
             "x402Version": 1, "error": "Free tier is not available. Payment required.",
             "accepts": [{"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "1000"}]})
         client = _client(x402_enabled=True, x402_private_key=TEST_KEY, x402_auto_pay=True)
-        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        sign = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client.sign_payment")
         with pytest.raises(exceptions.PaymentRequiredError) as info:
             _call(name, client, _signed(), tmp_path)
         assert info.value.free_tier_used
@@ -348,7 +348,7 @@ class TestOwnerProofUploads:
         assert requests_mock.call_count == 0
 
     def test_proof_for_another_stamp_is_refused(self, name, requests_mock, tmp_path, eth):
-        from swarm_provenance_uploader.core.owner_proof import sign_owner_proof
+        from swarm_provenance_cli.core.owner_proof import sign_owner_proof
 
         path, answer, _ = UPLOADS[name]
         requests_mock.post(f"{GW}{path}", **answer)
@@ -535,7 +535,7 @@ class TestCliSuccess:
         _mock_stamp(requests_mock)
         requests_mock.post(f"{GW}/api/v1/data/", json={"reference": REF})
         requests_mock.post(f"{GW}/api/v1/data/manifest", json={"reference": REF, "file_count": 1})
-        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        sign = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client.sign_payment")
         global_args = ["--x402", "--auto-pay", "--max-pay", "1"]
         if command == "upload":
             result = _upload("--owner-proof", global_args=global_args)
@@ -553,7 +553,7 @@ class TestCliSuccess:
         requests_mock.post(f"{GW}/api/v1/data/", status_code=402, json={
             "x402Version": 1, "error": "Free tier is not available. Payment required.",
             "accepts": [{"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "1000"}]})
-        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        sign = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client.sign_payment")
         result = _upload("--owner-proof", global_args=["--x402", "--auto-pay", "--max-pay", "1"])
         assert result.exit_code == 1
         sign.assert_not_called()
@@ -661,7 +661,7 @@ class TestCliValidation:
     @pytest.mark.parametrize("command", ["upload", "collection"])
     def test_key_checked_before_stamp_check_signed_after(self, requests_mock, with_key, mocker, command):
         """The key is read before the stamp check; the proof is still signed just before the upload."""
-        from swarm_provenance_uploader.core import owner_proof
+        from swarm_provenance_cli.core import owner_proof
 
         events = []
         real_sign = owner_proof.sign_owner_proof
@@ -849,7 +849,7 @@ class TestCliErrors:
         """A paid upload already identifies the payer: --owner-proof would not help, so it is not suggested."""
         path = "/api/v1/data/manifest" if as_json else "/api/v1/data/"
         self._refuse(requests_mock, 403, "STAMP_OWNERSHIP_DENIED", self.OWNED, path=path)
-        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        sign = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client.sign_payment")
         global_args = ["--x402", "--auto-pay", "--max-pay", "1"]
         if as_json:
             result = _collection("--json", global_args=global_args)
@@ -946,7 +946,7 @@ class TestOwnerProofSignedUploadConfirmation:
         requests_mock.get(f"{GW}/api/v1/data/{REF}", content=json.dumps(stored).encode())
         requests_mock.get(f"{GW}/api/v1/notary/info", json={
             "enabled": True, "available": True, "address": helper._address(helper.NOTARY_KEY), "message": None})
-        sign = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client.sign_payment")
+        sign = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client.sign_payment")
         runner = _runner()
         with runner.isolated_filesystem():
             with open("data.txt", "w") as f:

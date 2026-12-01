@@ -75,7 +75,7 @@ def test_old_name_regex_catches_index_and_git_installs():
                  f'pip install "{old} @ git+https://github.com/datafund/swarm_provenance_CLI@v1"']:
         assert INSTALL_OLD_NAME.search(line), line
     assert not INSTALL_OLD_NAME.search("pip install swarm-provenance-cli")
-    assert not INSTALL_OLD_NAME.search("import swarm_provenance_uploader")
+    assert not INSTALL_OLD_NAME.search("import swarm_provenance_cli")
 
 
 def test_no_install_command_names_the_old_distribution():
@@ -103,8 +103,8 @@ def test_install_by_name_is_the_published_project():
 def test_import_package_and_command_keep_their_names():
     """Only the distribution name changed (#112)."""
     _, pyproject = _project_table()
-    assert re.search(r'(?m)^swarm-prov-upload\s*=\s*"swarm_provenance_uploader\.cli:app"', pyproject)
-    assert (ROOT / "swarm_provenance_uploader" / "__init__.py").is_file()
+    assert re.search(r'(?m)^swarm-prov-upload\s*=\s*"swarm_provenance_cli\.cli:app"', pyproject)
+    assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
 
 
 def test_readme_notes_the_old_distribution_name():
@@ -131,7 +131,7 @@ def test_single_version_source():
     project, pyproject = _project_table()
     assert re.search(r"(?m)^version\s*=", project) is None
     assert re.search(r"(?m)^dynamic\s*=\s*\[[^\]]*[\"']version[\"']", project)
-    assert re.search(r"version\s*=\s*\{\s*attr\s*=\s*[\"']swarm_provenance_uploader\.__version_base__[\"']", pyproject)
+    assert re.search(r"version\s*=\s*\{\s*attr\s*=\s*[\"']swarm_provenance_cli\.__version_base__[\"']", pyproject)
 
 
 def test_unused_x402_sdk_not_a_dependency():
@@ -141,7 +141,7 @@ def test_unused_x402_sdk_not_a_dependency():
 
 def test_install_hints_match_the_extras():
     """The floors printed in install hints are the ones pyproject declares."""
-    from swarm_provenance_uploader._requirements import ETH_ACCOUNT_REQUIREMENT, WEB3_REQUIREMENT
+    from swarm_provenance_cli._requirements import ETH_ACCOUNT_REQUIREMENT, WEB3_REQUIREMENT
 
     pyproject = (ROOT / "pyproject.toml").read_text()
     for extra in ("x402", "blockchain"):
@@ -158,10 +158,10 @@ def test_license_is_an_spdx_expression():
 
 
 @pytest.mark.parametrize("module", [
-    "swarm_provenance_uploader.chain.provider",
-    "swarm_provenance_uploader.chain.exceptions",
-    "swarm_provenance_uploader.core.chain_client",
-    "swarm_provenance_uploader.exceptions",
+    "swarm_provenance_cli.chain.provider",
+    "swarm_provenance_cli.chain.exceptions",
+    "swarm_provenance_cli.core.chain_client",
+    "swarm_provenance_cli.exceptions",
 ])
 def test_module_imports_on_its_own(module):
     """Each module imports in a fresh interpreter, with nothing imported before it.
@@ -171,8 +171,8 @@ def test_module_imports_on_its_own(module):
     """
     code = (
         f"import {module}\n"
-        "from swarm_provenance_uploader.exceptions import ChainError, ProvenanceError\n"
-        "from swarm_provenance_uploader.chain.exceptions import ChainError as Canonical\n"
+        "from swarm_provenance_cli.exceptions import ChainError, ProvenanceError\n"
+        "from swarm_provenance_cli.chain.exceptions import ChainError as Canonical\n"
         "assert ChainError is Canonical and issubclass(ChainError, ProvenanceError)\n"
     )
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)

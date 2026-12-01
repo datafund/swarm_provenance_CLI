@@ -51,9 +51,9 @@ from urllib.parse import urlparse
 # Run from a checkout without installing the package.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
-from swarm_provenance_uploader import config  # noqa: E402
-from swarm_provenance_uploader.core.gateway_client import GatewayClient  # noqa: E402
-from swarm_provenance_uploader.core.x402_client import (  # noqa: E402
+from swarm_provenance_cli import config  # noqa: E402
+from swarm_provenance_cli.core.gateway_client import GatewayClient  # noqa: E402
+from swarm_provenance_cli.core.x402_client import (  # noqa: E402
     STAGING_GATEWAY_URL,
     normalize_network,
 )

@@ -20,7 +20,7 @@ import click
 import pytest
 import typer
 
-from swarm_provenance_uploader.cli import app
+from swarm_provenance_cli.cli import app
 
 ROOT = Path(__file__).parent.parent
 EXAMPLES_DIR = ROOT / "examples"

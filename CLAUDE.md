@@ -34,7 +34,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **IMPORTANT**: Increment the version number with each change that modifies functionality.
 
 ### Version location
-- Single source: `__version_base__` in `swarm_provenance_uploader/__init__.py`
+- Single source: `__version_base__` in `swarm_provenance_cli/__init__.py`
 - `pyproject.toml` reads it (`dynamic = ["version"]`, `[tool.setuptools.dynamic]`); do not add a `version` field there
 
 ### Version format
@@ -42,7 +42,7 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 
 - **Release versions**: `0.1.0`, `1.0.0` (clean semver, tagged `vX.Y.Z`; published on PyPI from 0.13.0, see "Releasing" below)
 - **Development versions**: `0.1.1+git.abc1234` (includes git hash for traceability)
-- The hash is added by `_get_git_hash()` in `swarm_provenance_uploader/__init__.py` only when the directory that holds the package is the top of a git checkout (`git rev-parse --show-toplevel`) and its `pyproject.toml` names `swarm-provenance-cli` (the old name does not count), that is, in this repository's own checkout. An installed package, including a wheel in a `.venv` inside another git repository, reports the plain version, for example `0.13.0`. Without git, or when git fails, the version is also plain.
+- The hash is added by `_get_git_hash()` in `swarm_provenance_cli/__init__.py` only when the directory that holds the package is the top of a git checkout (`git rev-parse --show-toplevel`) and its `pyproject.toml` names `swarm-provenance-cli` (the old name does not count), that is, in this repository's own checkout. An installed package, including a wheel in a `.venv` inside another git repository, reports the plain version, for example `0.13.0`. Without git, or when git fails, the version is also plain.
 
 ### When to increment
 - **PATCH** (0.0.X): Bug fixes, documentation updates, minor improvements
@@ -50,7 +50,7 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 - **MAJOR** (X.0.0): Breaking changes, incompatible API changes
 
 ### How to update version
-1. Update `__version_base__` in `swarm_provenance_uploader/__init__.py`
+1. Update `__version_base__` in `swarm_provenance_cli/__init__.py`
 2. Add the release to `CHANGELOG.md`
 3. The git hash suffix is added automatically at runtime, in a checkout only (see "Version format" above)
 

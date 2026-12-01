@@ -34,16 +34,16 @@ def _metadata(version, extras, name="swarm-provenance-cli"):
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
-REQUIRED = ("swarm_provenance_uploader/cli.py", "swarm_provenance_uploader/chain/abi/DataProvenance.json")
+REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json")
 
 
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
-                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=(), omit=(),
+                 entry_point="swarm-prov-upload = swarm_provenance_cli.cli:app", extra_files=(), omit=(),
                  name="swarm-provenance-cli"):
     info = f"swarm_provenance_cli-{version}.dist-info"
     path = dist / f"swarm_provenance_cli-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
-        wheel.writestr("swarm_provenance_uploader/__init__.py", "")
+        wheel.writestr("swarm_provenance_cli/__init__.py", "")
         for required in REQUIRED:
             if required not in omit:
                 wheel.writestr(required, "")
@@ -58,7 +58,7 @@ def _write_sdist(dist, version="0.13.0", extra_files=(), omit=(), name="swarm-pr
     prefix = f"swarm_provenance_cli-{version}"
     path = dist / f"{prefix}.tar.gz"
     files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",), name),
-             f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
+             f"{prefix}/swarm_provenance_cli/__init__.py": ""}
     files.update({f"{prefix}/{name}": "" for name in REQUIRED if name not in omit})
     files.update({f"{prefix}/{name}": "" for name in extra_files})
     with tarfile.open(path, "w:gz") as sdist:
@@ -95,7 +95,7 @@ def test_wheel_and_sdist_versions_must_agree(check_dist, tmp_path):
 
 @pytest.mark.parametrize("name", [
     ".env", ".env.local", ".env.production", "config/.env.test",
-    "wallet.key", "swarm_provenance_uploader/signer.key",
+    "wallet.key", "swarm_provenance_cli/signer.key",
     ".claude/settings.json", ".claude/settings.local.json",
     "tests/test_integration.py", "tests/conftest.py",
 ])
@@ -110,7 +110,7 @@ def test_forbidden_files_fail_in_either_archive(check_dist, tmp_path, name):
         assert all("must not ship" in p for p in problems), problems
 
 
-@pytest.mark.parametrize("name", [".env.example", "swarm_provenance_uploader/keys.py", "docs/testing.md"])
+@pytest.mark.parametrize("name", [".env.example", "swarm_provenance_cli/keys.py", "docs/testing.md"])
 def test_allowed_files_pass(check_dist, tmp_path, name):
     _write_wheel(tmp_path)
     _write_sdist(tmp_path, extra_files=(name,))
@@ -142,15 +142,15 @@ def test_required_files_must_be_in_the_sdist(check_dist, tmp_path, missing):
 
 def test_required_file_outside_the_sdist_prefix_does_not_count(check_dist, tmp_path):
     _write_wheel(tmp_path)
-    _write_sdist(tmp_path, omit=("swarm_provenance_uploader/cli.py",))
+    _write_sdist(tmp_path, omit=("swarm_provenance_cli/cli.py",))
     with tarfile.open(next(tmp_path.glob("*.tar.gz")), "r:gz") as sdist:
         members = [(m, sdist.extractfile(m).read() if m.isfile() else None) for m in sdist.getmembers()]
     with tarfile.open(next(tmp_path.glob("*.tar.gz")), "w:gz") as sdist:
         for member, data in members:
             sdist.addfile(member, io.BytesIO(data) if data is not None else None)
-        stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_uploader/cli.py")
+        stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_cli/cli.py")
         sdist.addfile(stray, io.BytesIO(b""))
-    assert any("swarm_provenance_cli-0.13.0/swarm_provenance_uploader/cli.py is missing" in p
+    assert any("swarm_provenance_cli-0.13.0/swarm_provenance_cli/cli.py is missing" in p
                for p in _problems(check_dist, tmp_path))
 
 
@@ -173,10 +173,10 @@ def test_the_sdist_distribution_name_must_be_swarm_provenance_cli(check_dist, tm
 
 
 def test_the_command_must_be_declared(check_dist, tmp_path):
-    _write_wheel(tmp_path, entry_point="other = swarm_provenance_uploader.cli:app")
+    _write_wheel(tmp_path, entry_point="other = swarm_provenance_cli.cli:app")
     _write_sdist(tmp_path)
     assert _problems(check_dist, tmp_path) == [
-        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_uploader.cli:app"]
+        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_cli.cli:app"]
 
 
 def test_needs_exactly_one_wheel_and_one_sdist(check_dist, tmp_path):

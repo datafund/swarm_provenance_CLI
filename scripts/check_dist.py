@@ -28,12 +28,12 @@ from pathlib import Path, PurePosixPath
 
 # The distribution name (#112); the import package and the command keep theirs
 DIST_NAME = "swarm-provenance-cli"
-ENTRY_POINT = "swarm-prov-upload = swarm_provenance_uploader.cli:app"
+ENTRY_POINT = "swarm-prov-upload = swarm_provenance_cli.cli:app"
 EXTRAS = ("x402", "blockchain", "testing")
 # Files that every archive must hold (the sdist under its NAME-VERSION/ prefix)
 REQUIRED = (
-    "swarm_provenance_uploader/cli.py",
-    "swarm_provenance_uploader/chain/abi/DataProvenance.json",
+    "swarm_provenance_cli/cli.py",
+    "swarm_provenance_cli/chain/abi/DataProvenance.json",
 )
 
 

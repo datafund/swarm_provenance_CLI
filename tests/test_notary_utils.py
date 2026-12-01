@@ -8,7 +8,7 @@ eth_account = pytest.importorskip("eth_account", reason="eth_account not install
 Account = eth_account.Account
 encode_defunct = pytest.importorskip("eth_account.messages", reason="eth_account not installed").encode_defunct
 
-from swarm_provenance_uploader.core.notary_utils import (
+from swarm_provenance_cli.core.notary_utils import (
     verify_notary_signature,
     extract_notary_signature,
     has_notary_signature,

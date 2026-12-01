@@ -4,10 +4,10 @@ import re
 import pytest
 import typer
 from typer.testing import CliRunner
-from swarm_provenance_uploader import exceptions
-from swarm_provenance_uploader.chain.redact import redact_url
-from swarm_provenance_uploader.cli import app, _backend_config, _x402_config, _chain_config
-from swarm_provenance_uploader.models import (
+from swarm_provenance_cli import exceptions
+from swarm_provenance_cli.chain.redact import redact_url
+from swarm_provenance_cli.cli import app, _backend_config, _x402_config, _chain_config
+from swarm_provenance_cli.models import (
     StampDetails,
     StampListResponse,
     StampPurchaseResponse,
@@ -85,15 +85,15 @@ class TestLocalBackendUpload:
         """Tests the CLI upload command with local backend."""
         # Mock swarm_client functions
         m_purchase_stamp = mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.purchase_postage_stamp",
+            "swarm_provenance_cli.cli.swarm_client.purchase_postage_stamp",
             return_value=DUMMY_STAMP
         )
         m_get_stamp_info = mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+            "swarm_provenance_cli.cli.swarm_client.get_stamp_info",
             return_value={"exists": True, "usable": True, "batchTTL": 3600}
         )
         m_upload_data = mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.upload_data",
+            "swarm_provenance_cli.cli.swarm_client.upload_data",
             return_value=DUMMY_SWARM_REF
         )
 
@@ -122,7 +122,7 @@ class TestLocalBackendUpload:
     def test_upload_stamp_purchase_fails(self, mocker):
         """Tests CLI exits correctly if stamp purchase fails."""
         mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.purchase_postage_stamp",
+            "swarm_provenance_cli.cli.swarm_client.purchase_postage_stamp",
             side_effect=ConnectionError("Mock Connection Error")
         )
 
@@ -158,7 +158,7 @@ class TestLocalBackendDownload:
         }
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+            "swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
             return_value=json.dumps(metadata).encode()
         )
 
@@ -174,7 +174,7 @@ class TestLocalBackendDownload:
     def test_download_not_found(self, mocker):
         """Tests download fails gracefully when data not found."""
         mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+            "swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
             side_effect=FileNotFoundError("Data not found")
         )
 
@@ -213,7 +213,7 @@ class TestGatewayBackendUpload:
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -236,7 +236,7 @@ class TestGatewayBackendUpload:
         mock_client.purchase_stamp.side_effect = ConnectionError("Gateway unreachable")
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -275,7 +275,7 @@ class TestGatewayBackendDownload:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -318,7 +318,7 @@ class TestStampsCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -351,7 +351,7 @@ class TestStampsCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -367,7 +367,7 @@ class TestStampsCommands:
         mock_client.get_stamp.return_value = None
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -382,7 +382,7 @@ class TestStampsCommands:
         mock_client.extend_stamp_details.return_value = StampExtensionResponse(batchID=DUMMY_STAMP)
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -408,7 +408,7 @@ class TestStampsCommands:
         mock_client.get_stamp.return_value = StampDetails(
             batchID=DUMMY_STAMP, usable=True, exists=True, depth=17, amount="1",
             bucketDepth=16, immutableFlag=False, batchTTL=3600)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "info", prefix + DUMMY_STAMP])
 
@@ -418,7 +418,7 @@ class TestStampsCommands:
     def test_stamps_info_local_accepts_0x_prefix(self, mocker):
         """stamps info on the local backend drops a 0x prefix before calling Bee (#159)."""
         get_info = mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+            "swarm_provenance_cli.cli.swarm_client.get_stamp_info",
             return_value={"batchID": DUMMY_STAMP, "usable": True, "exists": True,
                           "batchTTL": 3600, "depth": 17, "amount": "1"})
 
@@ -431,7 +431,7 @@ class TestStampsCommands:
         """stamps extend drops a 0x prefix before calling the gateway (#159)."""
         mock_client = mocker.MagicMock()
         mock_client.extend_stamp_details.return_value = StampExtensionResponse(batchID=DUMMY_STAMP)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "extend", "0x" + DUMMY_STAMP, "--amount", "1000000"])
 
@@ -440,12 +440,12 @@ class TestStampsCommands:
 
     def test_stamps_check_accepts_0x_prefix(self, mocker):
         """stamps check drops a 0x prefix before calling the gateway (#159)."""
-        from swarm_provenance_uploader.models import StampHealthCheckResponse
+        from swarm_provenance_cli.models import StampHealthCheckResponse
 
         mock_client = mocker.MagicMock()
         mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
             stamp_id=DUMMY_STAMP, can_upload=True, errors=[], warnings=[], status=None)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "check", "0x" + DUMMY_STAMP])
 
@@ -461,8 +461,8 @@ class TestStampsCommands:
     @pytest.mark.parametrize("stamp_id", ["../../wallet", "a" * 63, "0x" + "a" * 63, "x" * 64])
     def test_stamps_commands_refuse_bad_stamp_id(self, mocker, command, stamp_id):
         """stamps info/extend/check refuse an ID that is not 64 hex before any request (#159)."""
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        get_info = mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info")
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        get_info = mocker.patch("swarm_provenance_cli.cli.swarm_client.get_stamp_info")
 
         result = runner.invoke(app, [*command, stamp_id])
 
@@ -489,7 +489,7 @@ class TestInfoCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -516,7 +516,7 @@ class TestInfoCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -538,7 +538,7 @@ class TestInfoCommands:
         mock_client.health_check.return_value = True
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -553,7 +553,7 @@ class TestInfoCommands:
         mock_client.health_check.return_value = False
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -569,7 +569,7 @@ class TestInfoCommands:
         mock_client.health_check.return_value = False
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -586,7 +586,7 @@ class TestInfoCommands:
         mock_client.health_check.side_effect = ConnectionError("connection refused")
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -630,7 +630,7 @@ class TestBackendSwitching:
         mock_client.health_check.return_value = True
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -646,7 +646,7 @@ class TestBackendSwitching:
         mock_client.health_check.return_value = True
 
         mock_constructor = mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -715,7 +715,7 @@ class TestStampIdOption:
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -756,7 +756,7 @@ class TestStampIdOption:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -801,7 +801,7 @@ class TestLocalBackendWarning:
         mock_client.health_check.return_value = True
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -901,11 +901,11 @@ class TestRootHelpDefaults:
         return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
     def test_help_shows_default_gateway_url(self):
-        from swarm_provenance_uploader import config
+        from swarm_provenance_cli import config
         assert f"[default: ({config.GATEWAY_URL})]" in self._help()
 
     def test_production_gateway_is_the_built_in_default(self):
-        from swarm_provenance_uploader import config
+        from swarm_provenance_cli import config
         assert config.GATEWAY_DEFAULT_URL == "https://provenance-gateway.datafund.io"
 
     @pytest.mark.parametrize("text", [
@@ -929,7 +929,7 @@ class TestRootHelpDefaults:
         env = dict(os.environ, X402_NETWORK="base", X402_MAX_AUTO_PAY_USD="5",
                    COLUMNS="250", TERM="dumb")
         proc = subprocess.run(
-            [sys.executable, "-c", "from swarm_provenance_uploader.cli import app; app()", "--help"],
+            [sys.executable, "-c", "from swarm_provenance_cli.cli import app; app()", "--help"],
             env=env, capture_output=True, text=True, timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
@@ -946,7 +946,7 @@ class TestRootHelpDefaults:
         assert "used only with auto-pay (--auto-pay or X402_AUTO_PAY=true)" in max_pay
 
     def test_help_shows_default_chain(self):
-        from swarm_provenance_uploader import config
+        from swarm_provenance_cli import config
         help_text = self._help()
         start = help_text.index("--chain ")
         assert f"[default: ({config.CHAIN_NAME})]" in help_text[start:start + 200]
@@ -973,7 +973,7 @@ class TestRealMoneyTexts:
     def test_unset_network_is_none_so_it_follows_the_gateway(self, monkeypatch, tmp_path, value):
         """No built-in network: unset or blank X402_NETWORK follows the gateway (#257)."""
         import importlib
-        from swarm_provenance_uploader import config
+        from swarm_provenance_cli import config
 
         if value is None:
             monkeypatch.delenv("X402_NETWORK", raising=False)
@@ -1024,7 +1024,7 @@ class TestRealMoneyTexts:
 
         def run(network):
             _x402_config["network"] = network
-            with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+            with patch("swarm_provenance_cli.core.x402_client.X402Client") as client_class:
                 client_class.return_value.get_usdc_balance.return_value = (1_000_000, 1.0)
                 client_class.return_value.wallet_address = "0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00"
                 return runner.invoke(app, ["x402", "balance"])
@@ -1046,8 +1046,8 @@ class TestRealMoneyTexts:
 
     def test_upload_against_mainnet_gateway_explains_the_mismatch(self, requests_mock, mocker):
         """End to end: the default network against a base-only gateway prints the hint, exit 1."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
         x402.network = "base-sepolia"
@@ -1184,13 +1184,13 @@ class TestStampsPoolCommands:
 
     def test_pool_status_success(self, mocker):
         """Tests stamps pool-status command."""
-        from swarm_provenance_uploader.models import PoolStatusResponse
+        from swarm_provenance_cli.models import PoolStatusResponse
 
         mock_client = mocker.MagicMock()
         mock_client.get_pool_status.return_value = PoolStatusResponse(**self.SAMPLE_POOL_STATUS)
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1210,13 +1210,13 @@ class TestStampsPoolCommands:
 
     def test_pool_status_not_enabled(self, mocker):
         """Tests stamps pool-status when pool not enabled."""
-        from swarm_provenance_uploader.exceptions import PoolNotEnabledError
+        from swarm_provenance_cli.exceptions import PoolNotEnabledError
 
         mock_client = mocker.MagicMock()
         mock_client.get_pool_status.side_effect = PoolNotEnabledError("Pool not enabled")
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1227,7 +1227,7 @@ class TestStampsPoolCommands:
 
     def test_stamps_check_success(self, mocker):
         """Tests stamps check command."""
-        from swarm_provenance_uploader.models import StampHealthCheckResponse, StampHealthIssue
+        from swarm_provenance_cli.models import StampHealthCheckResponse, StampHealthIssue
 
         mock_client = mocker.MagicMock()
         mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
@@ -1239,7 +1239,7 @@ class TestStampsPoolCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1252,7 +1252,7 @@ class TestStampsPoolCommands:
 
     def test_stamps_check_not_usable(self, mocker):
         """Tests stamps check when stamp cannot upload."""
-        from swarm_provenance_uploader.models import StampHealthCheckResponse, StampHealthIssue
+        from swarm_provenance_cli.models import StampHealthCheckResponse, StampHealthIssue
 
         mock_client = mocker.MagicMock()
         mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
@@ -1264,7 +1264,7 @@ class TestStampsPoolCommands:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1302,14 +1302,14 @@ class TestStampsPoolCommands:
         assert f"Suggestion: {nearly_full}" in result.output
 
     def test_stamps_check_without_a_suggestion_prints_none(self, mocker):
-        from swarm_provenance_uploader.models import StampHealthCheckResponse, StampHealthIssue
+        from swarm_provenance_cli.models import StampHealthCheckResponse, StampHealthIssue
 
         mock_client = mocker.MagicMock()
         mock_client.check_stamp_health.return_value = StampHealthCheckResponse(
             stamp_id="a" * 64, can_upload=True, errors=[],
             warnings=[StampHealthIssue(code="LOW_TTL", message="TTL is below 24 hours")],
         )
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "check", "a" * 64])
 
@@ -1343,7 +1343,7 @@ class TestUploadWithPool:
 
     def test_usepool_acquires_from_pool(self, mocker, tmp_path):
         """Tests --usePool acquires stamp from pool instead of purchasing."""
-        from swarm_provenance_uploader.models import AcquireStampResponse
+        from swarm_provenance_cli.models import AcquireStampResponse
 
         test_file = tmp_path / "test.txt"
         test_file.write_text("test content")
@@ -1373,7 +1373,7 @@ class TestUploadWithPool:
         mock_client.upload_data.return_value = "swarmref" * 8
 
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client
         )
 
@@ -1392,7 +1392,7 @@ class TestUploadWithPool:
 
     def test_usepool_shows_fallback_message(self, mocker, tmp_path):
         """Tests --usePool shows fallback message when larger stamp used."""
-        from swarm_provenance_uploader.models import AcquireStampResponse
+        from swarm_provenance_cli.models import AcquireStampResponse
 
         test_file = tmp_path / "test.txt"
         test_file.write_text("test content")
@@ -1417,7 +1417,7 @@ class TestUploadWithPool:
         mock_client.upload_data.return_value = "swarmref" * 8
 
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client
         )
 
@@ -1431,7 +1431,7 @@ class TestUploadWithPool:
 
     def test_usepool_pool_empty_error(self, mocker, tmp_path):
         """Tests --usePool fails gracefully when pool is empty."""
-        from swarm_provenance_uploader.exceptions import PoolEmptyError
+        from swarm_provenance_cli.exceptions import PoolEmptyError
 
         test_file = tmp_path / "test.txt"
         test_file.write_text("test content")
@@ -1440,7 +1440,7 @@ class TestUploadWithPool:
         mock_client.get_pool_available_count.return_value = 0
 
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client
         )
 
@@ -1455,7 +1455,7 @@ class TestUploadWithPool:
 
     def test_usepool_pool_not_enabled(self, mocker, tmp_path):
         """Tests --usePool fails when pool not enabled."""
-        from swarm_provenance_uploader.exceptions import PoolNotEnabledError
+        from swarm_provenance_cli.exceptions import PoolNotEnabledError
 
         test_file = tmp_path / "test.txt"
         test_file.write_text("test content")
@@ -1464,7 +1464,7 @@ class TestUploadWithPool:
         mock_client.get_pool_available_count.side_effect = PoolNotEnabledError("Pool not enabled")
 
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client
         )
 
@@ -1487,7 +1487,7 @@ class TestUploadWithPool:
         mock_client.get_pool_available_count.return_value = 0
 
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client
         )
 
@@ -1511,7 +1511,7 @@ class TestNotaryInfoCommand:
 
     def test_notary_info_enabled(self, mocker):
         """Tests notary info when notary is enabled and available."""
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         mock_client = mocker.MagicMock()
         mock_client.get_notary_info.return_value = NotaryInfoResponse(
@@ -1522,7 +1522,7 @@ class TestNotaryInfoCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1536,7 +1536,7 @@ class TestNotaryInfoCommand:
 
     def test_notary_info_disabled(self, mocker):
         """Tests notary info when notary is not enabled."""
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         mock_client = mocker.MagicMock()
         mock_client.get_notary_info.return_value = NotaryInfoResponse(
@@ -1547,7 +1547,7 @@ class TestNotaryInfoCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1569,7 +1569,7 @@ class TestNotaryStatusCommand:
 
     def test_notary_status_success(self, mocker):
         """Tests notary status command."""
-        from swarm_provenance_uploader.models import NotaryStatusResponse
+        from swarm_provenance_cli.models import NotaryStatusResponse
 
         mock_client = mocker.MagicMock()
         mock_client.get_notary_status.return_value = NotaryStatusResponse(
@@ -1579,7 +1579,7 @@ class TestNotaryStatusCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1603,7 +1603,7 @@ class TestNotaryVerifyCommand:
     def test_notary_verify_success(self, mocker, tmp_path):
         """Tests notary verify command with valid signature."""
         import json
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         # Create a test signed document file
         signed_doc = {
@@ -1632,13 +1632,13 @@ class TestNotaryVerifyCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         # Mock verify function at the source module level
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(True, None)
         )
 
@@ -1650,7 +1650,7 @@ class TestNotaryVerifyCommand:
     def test_notary_verify_invalid_signature(self, mocker, tmp_path):
         """Tests notary verify with invalid signature."""
         import json
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         signed_doc = {
             "data": {"content": "test"},
@@ -1678,12 +1678,12 @@ class TestNotaryVerifyCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(False, "Data hash mismatch")
         )
 
@@ -1740,7 +1740,7 @@ class TestNotaryVerifyCommand:
     def test_notary_verify_gateway_no_address_no_second_error(self, mocker, monkeypatch, tmp_path):
         """The no-address exit must not be re-caught and printed again as an
         empty "Failed to get notary address:" line (#192)."""
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         monkeypatch.delenv("NOTARY_ADDRESS", raising=False)
         test_file = self._write_signed_doc(tmp_path)
@@ -1750,7 +1750,7 @@ class TestNotaryVerifyCommand:
             enabled=True, available=True, address=None, message=None,
         )
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1769,7 +1769,7 @@ class TestNotaryVerifyCommand:
         mock_client = mocker.MagicMock()
         mock_client.get_notary_info.side_effect = ConnectionError("connection refused")
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -1788,7 +1788,7 @@ class TestNotaryVerifyCommand:
     def test_notary_verify_shows_new_fields_verbose(self, mocker, tmp_path):
         """Tests notary verify shows hashed_fields and signed_message_format in verbose mode."""
         import json
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         signed_doc = {
             "data": {"content": "test", "value": 123},
@@ -1816,12 +1816,12 @@ class TestNotaryVerifyCommand:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(True, None)
         )
 
@@ -1837,7 +1837,7 @@ class TestUploadWithSign:
 
     def test_upload_with_sign_notary(self, mocker, tmp_path):
         """Tests upload with --sign notary option."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             SignedDocumentResponse,
             NotaryInfoResponse,
             StampDetails,
@@ -1889,11 +1889,11 @@ class TestUploadWithSign:
         }).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(True, None)
         )
 
@@ -1927,8 +1927,8 @@ class TestUploadWithSign:
 
     def test_upload_sign_notary_not_available(self, mocker, tmp_path):
         """Tests --sign notary fails when notary not available."""
-        from swarm_provenance_uploader.models import StampDetails
-        from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
+        from swarm_provenance_cli.models import StampDetails
+        from swarm_provenance_cli.exceptions import NotaryNotEnabledError
 
         test_file = tmp_path / "data.txt"
         test_file.write_text("test data")
@@ -1951,7 +1951,7 @@ class TestUploadWithSign:
         mock_client.upload_data_with_signing.side_effect = NotaryNotEnabledError("Notary not enabled")
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2122,7 +2122,7 @@ class TestSignedUploadConfirmation:
         ("http://127.0.0.1:8000/", "--gateway-url http://127.0.0.1:8000 "),
     ])
     def test_the_gateway_option_keeps_only_scheme_host_and_port(self, url, option):
-        from swarm_provenance_uploader.cli import _gateway_option
+        from swarm_provenance_cli.cli import _gateway_option
         assert _gateway_option(url) == option
 
     # The client joins API paths to the host, so the mocks answer on scheme, credentials and host
@@ -2216,7 +2216,7 @@ class TestDownloadWithVerify:
         import json
         import base64
         import hashlib
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         original_data = b"test provenance data"
         b64_data = base64.b64encode(original_data).decode()
@@ -2251,12 +2251,12 @@ class TestDownloadWithVerify:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(True, None)
         )
 
@@ -2274,7 +2274,7 @@ class TestDownloadWithVerify:
         import json
         import base64
         import hashlib
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         original_data = b"test provenance data"
         b64_data = base64.b64encode(original_data).decode()
@@ -2308,12 +2308,12 @@ class TestDownloadWithVerify:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(False, "Signature recovery mismatch")
         )
 
@@ -2349,7 +2349,7 @@ class TestDownloadWithVerify:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2396,7 +2396,7 @@ class TestDownloadWithVerify:
         }
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+            "swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
             return_value=json.dumps(metadata).encode()
         )
 
@@ -2440,7 +2440,7 @@ class TestDownloadWithVerify:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2459,7 +2459,7 @@ class TestDownloadWithVerify:
         import json
         import base64
         import hashlib
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         original_data = b"test provenance data"
         b64_data = base64.b64encode(original_data).decode()
@@ -2491,12 +2491,12 @@ class TestDownloadWithVerify:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(False, "Signature recovery mismatch")
         )
 
@@ -2514,7 +2514,7 @@ class TestDownloadWithVerify:
         import json
         import base64
         import hashlib
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         original_data = b"test provenance data"
         b64_data = base64.b64encode(original_data).decode()
@@ -2546,12 +2546,12 @@ class TestDownloadWithVerify:
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
         mocker.patch(
-            "swarm_provenance_uploader.core.notary_utils.verify_notary_signature",
+            "swarm_provenance_cli.core.notary_utils.verify_notary_signature",
             return_value=(True, None)
         )
 
@@ -2584,7 +2584,7 @@ class TestDownloadWithVerify:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2617,7 +2617,7 @@ class TestDownloadWithVerify:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2659,7 +2659,7 @@ class TestDownloadWithVerify:
         mock_client.download_data.return_value = json.dumps(metadata).encode()
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client
         )
 
@@ -2699,7 +2699,7 @@ class TestDownloadWithVerify:
         }
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+            "swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
             return_value=json.dumps(metadata).encode()
         )
 
@@ -2727,7 +2727,7 @@ class TestChainAnchorCommand:
 
     def test_anchor_success(self, mocker):
         """Tests chain anchor command succeeds."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.return_value = AnchorResult(
@@ -2740,7 +2740,7 @@ class TestChainAnchorCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
 
@@ -2751,7 +2751,7 @@ class TestChainAnchorCommand:
 
     def test_anchor_json_output(self, mocker):
         """Tests chain anchor with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.return_value = AnchorResult(
@@ -2764,7 +2764,7 @@ class TestChainAnchorCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--json"])
 
@@ -2776,12 +2776,12 @@ class TestChainAnchorCommand:
 
     def test_anchor_transaction_error(self, mocker):
         """Tests chain anchor handles transaction errors."""
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.side_effect = ChainTransactionError("reverted", tx_hash=DUMMY_TX_HASH)
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
 
@@ -2791,7 +2791,7 @@ class TestChainAnchorCommand:
 
     def test_anchor_custom_type(self, mocker):
         """Tests chain anchor with custom --type."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.return_value = AnchorResult(
@@ -2804,7 +2804,7 @@ class TestChainAnchorCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--type", "custom-type"])
 
@@ -2817,7 +2817,7 @@ class TestChainAnchorAlreadyRegistered:
 
     def test_anchor_already_registered(self, mocker):
         """Tests that already-registered hash shows human-readable output."""
-        from swarm_provenance_uploader.exceptions import DataAlreadyRegisteredError
+        from swarm_provenance_cli.exceptions import DataAlreadyRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.side_effect = DataAlreadyRegisteredError(
@@ -2828,7 +2828,7 @@ class TestChainAnchorAlreadyRegistered:
             data_type="swarm-provenance",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
 
@@ -2839,7 +2839,7 @@ class TestChainAnchorAlreadyRegistered:
 
     def test_anchor_already_registered_json(self, mocker):
         """Tests that already-registered hash shows JSON output with --json."""
-        from swarm_provenance_uploader.exceptions import DataAlreadyRegisteredError
+        from swarm_provenance_cli.exceptions import DataAlreadyRegisteredError
         import json
 
         mock_client = mocker.MagicMock()
@@ -2851,7 +2851,7 @@ class TestChainAnchorAlreadyRegistered:
             data_type="swarm-provenance",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--json"])
 
@@ -2869,7 +2869,7 @@ class TestChainTransformCommand:
 
     def test_transform_success(self, mocker):
         """Tests chain transform command succeeds."""
-        from swarm_provenance_uploader.models import TransformResult
+        from swarm_provenance_cli.models import TransformResult
 
         mock_client = mocker.MagicMock()
         mock_client.transform.return_value = TransformResult(
@@ -2882,7 +2882,7 @@ class TestChainTransformCommand:
             description="filtered PII",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "filtered PII"]
@@ -2893,14 +2893,14 @@ class TestChainTransformCommand:
 
     def test_transform_original_not_registered(self, mocker):
         """Tests chain transform when original hash is not registered."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.transform.side_effect = DataNotRegisteredError(
             "Not registered", data_hash=DUMMY_SWARM_REF
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64])
 
@@ -2914,7 +2914,7 @@ class TestChainAccessCommand:
 
     def test_access_success(self, mocker):
         """Tests chain access command succeeds."""
-        from swarm_provenance_uploader.models import AccessResult
+        from swarm_provenance_cli.models import AccessResult
 
         mock_client = mocker.MagicMock()
         mock_client.access.return_value = AccessResult(
@@ -2926,7 +2926,7 @@ class TestChainAccessCommand:
             accessor=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
@@ -2935,7 +2935,7 @@ class TestChainAccessCommand:
 
     def test_access_json_output(self, mocker):
         """Tests chain access with --json output."""
-        from swarm_provenance_uploader.models import AccessResult
+        from swarm_provenance_cli.models import AccessResult
 
         mock_client = mocker.MagicMock()
         mock_client.access.return_value = AccessResult(
@@ -2947,7 +2947,7 @@ class TestChainAccessCommand:
             accessor=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF, "--json"])
 
@@ -2962,7 +2962,7 @@ class TestChainGetCommand:
 
     def test_get_success(self, mocker):
         """Tests chain get command succeeds."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -2975,7 +2975,7 @@ class TestChainGetCommand:
             transformations=[],
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -2986,12 +2986,12 @@ class TestChainGetCommand:
 
     def test_get_not_found(self, mocker):
         """Tests chain get when hash is not registered."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = DataNotRegisteredError("Not registered", data_hash=DUMMY_SWARM_REF)
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -3000,7 +3000,7 @@ class TestChainGetCommand:
 
     def test_get_json_output(self, mocker):
         """Tests chain get with --json output."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -3013,7 +3013,7 @@ class TestChainGetCommand:
             transformations=[],
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
 
@@ -3025,7 +3025,7 @@ class TestChainGetCommand:
 
     def test_get_with_transformations(self, mocker):
         """Tests chain get shows transformations."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, ChainTransformation,
         )
 
@@ -3042,7 +3042,7 @@ class TestChainGetCommand:
             ],
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -3058,7 +3058,7 @@ def _fake_rpc_node(mocker, chain_id):
     node.eth.chain_id = chain_id
     node.to_checksum_address = lambda address: address
     web3_class = mocker.MagicMock(return_value=node)
-    mocker.patch("swarm_provenance_uploader.chain.provider._import_web3", return_value=web3_class)
+    mocker.patch("swarm_provenance_cli.chain.provider._import_web3", return_value=web3_class)
     mocker.patch.dict("os.environ", {"PROVENANCE_WALLET_KEY": "0x" + "a" * 64})
     return node
 
@@ -3085,7 +3085,7 @@ class TestChainIdMismatchHint:
     def test_advised_setting_works(self, mocker, monkeypatch):
         """The advice works: CHAIN_NAME=localhost with CHAIN_RPC_URL to a node on 31337 creates a client."""
         import importlib
-        from swarm_provenance_uploader import config, cli
+        from swarm_provenance_cli import config, cli
 
         _fake_rpc_node(mocker, 31337)
         monkeypatch.setenv("CHAIN_NAME", "localhost")
@@ -3116,7 +3116,7 @@ class TestChainIdMismatchHint:
         from typer.testing import CliRunner as _Runner
 
         mocker.patch(
-            "swarm_provenance_uploader.core.chain_client.ChainClient",
+            "swarm_provenance_cli.core.chain_client.ChainClient",
             side_effect=exceptions.ChainConfigurationError("No private key"),
         )
 
@@ -3163,7 +3163,7 @@ class TestDeployBlockErrorHint:
     def test_chain_head_error_is_a_deploy_block_error(self):
         """The deploy block above the chain head raises the same subclass."""
         from unittest.mock import MagicMock as _Mock
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         contract = _Mock()
         cache = TransformationEventCache()
@@ -3178,7 +3178,7 @@ CHAIN_OWNER ="0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00"
 
 def _verify_record(status="ACTIVE", owner=CHAIN_OWNER):
     """The record chain verify reads, as ChainClient.get returns it."""
-    from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+    from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
     return ChainProvenanceRecord(
         data_hash=DUMMY_SWARM_REF,
@@ -3200,7 +3200,7 @@ class TestChainVerifyCommand:
             mock_client.get.side_effect = record
         else:
             mock_client.get.return_value = record
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return runner.invoke(app, ["chain", "verify", DUMMY_SWARM_REF, *flags])
 
     def test_verify_registered(self, mocker):
@@ -3297,7 +3297,7 @@ class TestChainVerifyCommand:
     @pytest.mark.parametrize("bad", ["0x1234", "742d35Cc6634C0532925a3b844Bc9e7595f8fE00", "0x" + "g" * 40])
     def test_malformed_owner_is_a_usage_error(self, mocker, bad):
         mock_client = mocker.MagicMock()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "verify", DUMMY_SWARM_REF, "--owner", bad])
 
@@ -3320,7 +3320,7 @@ class TestChainBalanceCommand:
 
     def test_balance_success(self, mocker):
         """Tests chain balance command succeeds."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3331,7 +3331,7 @@ class TestChainBalanceCommand:
             contract_address="0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance"])
 
@@ -3342,7 +3342,7 @@ class TestChainBalanceCommand:
 
     def test_balance_json_output(self, mocker):
         """Tests chain balance with --json output."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3353,7 +3353,7 @@ class TestChainBalanceCommand:
             contract_address="0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance", "--json"])
 
@@ -3365,7 +3365,7 @@ class TestChainBalanceCommand:
 
     def test_balance_testnet_faucet_link(self, mocker):
         """Tests chain balance shows faucet link on testnet."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3376,7 +3376,7 @@ class TestChainBalanceCommand:
             contract_address="0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance"])
 
@@ -3385,7 +3385,7 @@ class TestChainBalanceCommand:
 
     def test_balance_mainnet_no_faucet(self, mocker):
         """Tests chain balance does not show faucet link on mainnet."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3396,7 +3396,7 @@ class TestChainBalanceCommand:
             contract_address="0x1234567890abcdef1234567890abcdef12345678",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance"])
 
@@ -3410,7 +3410,7 @@ class TestChainDepsNotInstalled:
     def test_chain_command_without_deps(self, mocker):
         """Tests chain commands fail gracefully when blockchain deps missing."""
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_chain_client",
+            "swarm_provenance_cli.cli._get_chain_client",
             side_effect=typer.Exit(code=1),
         )
 
@@ -3424,13 +3424,13 @@ class TestChainDepsNotInstalled:
         original_import = builtins.__import__
 
         def mock_import(name, *args, **kwargs):
-            if name == "swarm_provenance_uploader.core.chain_client" or "chain_client" in str(name):
+            if name == "swarm_provenance_cli.core.chain_client" or "chain_client" in str(name):
                 raise ImportError("No module named 'web3'")
             return original_import(name, *args, **kwargs)
 
         # Patch at the _get_chain_client level to simulate ImportError
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_chain_client",
+            "swarm_provenance_cli.cli._get_chain_client",
             side_effect=typer.Exit(code=1),
         )
 
@@ -3443,7 +3443,7 @@ class TestChainGlobalFlags:
 
     def test_chain_flag_accepted(self, mocker):
         """Tests --chain flag is recognized."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3454,7 +3454,7 @@ class TestChainGlobalFlags:
             contract_address="0x1234",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["--chain", "base", "chain", "balance"])
 
@@ -3469,7 +3469,7 @@ class TestChainGlobalFlags:
 
     def test_chain_rpc_flag_accepted(self, mocker):
         """Tests --chain-rpc flag is recognized."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -3480,7 +3480,7 @@ class TestChainGlobalFlags:
             contract_address="0x1234",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["--chain-rpc", "https://custom-rpc.example.com", "chain", "balance"])
 
@@ -3496,7 +3496,7 @@ class TestChainExplorerUrlConfig:
 
     def test_explorer_url_passed_to_client(self, mocker):
         """Tests that explorer_url from config is used by _get_chain_client."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         _chain_config["explorer_url"] = "https://custom-explorer.io"
 
@@ -3509,7 +3509,7 @@ class TestChainExplorerUrlConfig:
             contract_address="0x1234",
         )
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_chain_client",
+            "swarm_provenance_cli.cli._get_chain_client",
             return_value=mock_client,
         )
 
@@ -3525,14 +3525,14 @@ class TestChainConnectionError:
 
     def test_connection_error_shows_rpc_url(self, mocker):
         """Tests connection error shows RPC URL."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.balance.side_effect = ChainConnectionError(
             "Cannot connect", rpc_url="https://rpc.example.com"
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance"])
 
@@ -3550,7 +3550,7 @@ class TestChainStatusCommand:
 
     def test_status_query(self, mocker):
         """Tests chain status shows current status."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -3561,7 +3561,7 @@ class TestChainStatusCommand:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF])
 
@@ -3570,7 +3570,7 @@ class TestChainStatusCommand:
 
     def test_status_set_restricted(self, mocker):
         """Tests chain status --set restricted."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.set_status.return_value = AnchorResult(
@@ -3583,7 +3583,7 @@ class TestChainStatusCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "restricted"])
 
@@ -3594,7 +3594,7 @@ class TestChainStatusCommand:
 
     def test_status_set_json(self, mocker):
         """Tests chain status --set with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.set_status.return_value = AnchorResult(
@@ -3607,7 +3607,7 @@ class TestChainStatusCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "active", "--json"])
 
@@ -3618,7 +3618,7 @@ class TestChainStatusCommand:
 
     def test_status_invalid_name(self, mocker):
         """Tests chain status --set with invalid status name."""
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mocker.MagicMock())
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mocker.MagicMock())
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "invalid"])
 
@@ -3627,12 +3627,12 @@ class TestChainStatusCommand:
 
     def test_status_not_registered(self, mocker):
         """Tests chain status query when hash not registered."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = DataNotRegisteredError("Not found", data_hash=DUMMY_SWARM_REF)
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF])
 
@@ -3649,7 +3649,7 @@ class TestChainTransferCommand:
 
     def test_transfer_success(self, mocker):
         """Tests chain transfer command succeeds."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         new_owner = "0x1111111111111111111111111111111111111111"
         mock_client = mocker.MagicMock()
@@ -3663,7 +3663,7 @@ class TestChainTransferCommand:
             owner=new_owner,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transfer", DUMMY_SWARM_REF, "--to", new_owner]
@@ -3677,7 +3677,7 @@ class TestChainTransferCommand:
 
     def test_transfer_json_output(self, mocker):
         """Tests chain transfer with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         new_owner = "0x1111111111111111111111111111111111111111"
         mock_client = mocker.MagicMock()
@@ -3691,7 +3691,7 @@ class TestChainTransferCommand:
             owner=new_owner,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transfer", DUMMY_SWARM_REF, "--to", new_owner, "--json"]
@@ -3704,12 +3704,12 @@ class TestChainTransferCommand:
 
     def test_transfer_transaction_error(self, mocker):
         """Tests chain transfer handles transaction errors."""
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.transfer_ownership.side_effect = ChainTransactionError("reverted", tx_hash=DUMMY_TX_HASH)
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transfer", DUMMY_SWARM_REF, "--to", DUMMY_ADDRESS]
@@ -3728,7 +3728,7 @@ class TestChainDelegateCommand:
 
     def test_delegate_authorize(self, mocker):
         """Tests chain delegate --authorize."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         delegate_addr = "0x2222222222222222222222222222222222222222"
         mock_client = mocker.MagicMock()
@@ -3742,7 +3742,7 @@ class TestChainDelegateCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "delegate", delegate_addr, "--authorize"]
@@ -3756,7 +3756,7 @@ class TestChainDelegateCommand:
 
     def test_delegate_revoke(self, mocker):
         """Tests chain delegate --revoke."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         delegate_addr = "0x2222222222222222222222222222222222222222"
         mock_client = mocker.MagicMock()
@@ -3770,7 +3770,7 @@ class TestChainDelegateCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "delegate", delegate_addr, "--revoke"]
@@ -3784,7 +3784,7 @@ class TestChainDelegateCommand:
 
     def test_delegate_neither_flag_error(self, mocker):
         """Tests chain delegate fails without --authorize or --revoke."""
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mocker.MagicMock())
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mocker.MagicMock())
 
         result = runner.invoke(app, ["chain", "delegate", DUMMY_ADDRESS])
 
@@ -3801,7 +3801,7 @@ class TestChainAnchorOwner:
 
     def test_anchor_with_owner(self, mocker):
         """Tests chain anchor --owner uses anchor_for."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         owner_addr = "0x3333333333333333333333333333333333333333"
         mock_client = mocker.MagicMock()
@@ -3815,7 +3815,7 @@ class TestChainAnchorOwner:
             owner=owner_addr,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "anchor", DUMMY_SWARM_REF, "--owner", owner_addr]
@@ -3839,7 +3839,7 @@ class TestChainAnchorStorageRef:
 
     def test_anchor_with_storage_ref(self, mocker):
         """Tests chain anchor with --storage-ref passes through correctly."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         storage_ref = "ee" * 32
         mock_client = mocker.MagicMock()
@@ -3854,7 +3854,7 @@ class TestChainAnchorStorageRef:
             storage_ref=storage_ref,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, [
             "chain", "anchor", DUMMY_SWARM_REF, "--storage-ref", storage_ref
@@ -3869,7 +3869,7 @@ class TestChainAnchorStorageRef:
 
     def test_anchor_with_storage_ref_json(self, mocker):
         """Tests chain anchor --storage-ref with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         storage_ref = "ff" * 32
         mock_client = mocker.MagicMock()
@@ -3884,7 +3884,7 @@ class TestChainAnchorStorageRef:
             storage_ref=storage_ref,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, [
             "chain", "anchor", DUMMY_SWARM_REF, "--storage-ref", storage_ref, "--json"
@@ -3900,7 +3900,7 @@ class TestChainSetStorageRef:
 
     def test_set_storage_ref_success(self, mocker):
         """Tests chain set-storage-ref command."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         data_hash = "aa" * 32
         storage_ref = "bb" * 32
@@ -3916,7 +3916,7 @@ class TestChainSetStorageRef:
             storage_ref=storage_ref,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "set-storage-ref", data_hash, storage_ref])
 
@@ -3928,7 +3928,7 @@ class TestChainSetStorageRef:
 
     def test_set_storage_ref_json(self, mocker):
         """Tests chain set-storage-ref with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         data_hash = "aa" * 32
         storage_ref = "bb" * 32
@@ -3944,7 +3944,7 @@ class TestChainSetStorageRef:
             storage_ref=storage_ref,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "set-storage-ref", data_hash, storage_ref, "--json"])
 
@@ -3954,14 +3954,14 @@ class TestChainSetStorageRef:
 
     def test_set_storage_ref_transaction_error(self, mocker):
         """Tests chain set-storage-ref handles transaction errors."""
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.set_storage_ref.side_effect = ChainTransactionError(
             "Storage ref already set", tx_hash=DUMMY_TX_HASH
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "set-storage-ref", "aa" * 32, "bb" * 32])
 
@@ -3974,7 +3974,7 @@ class TestChainLookup:
 
     def test_lookup_success(self, mocker):
         """Tests chain lookup finds a record by storage ref."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         storage_ref = "cc" * 32
         data_hash = "dd" * 32
@@ -3988,7 +3988,7 @@ class TestChainLookup:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "lookup", storage_ref])
 
@@ -3998,7 +3998,7 @@ class TestChainLookup:
 
     def test_lookup_not_found(self, mocker):
         """Tests chain lookup when storage ref is not linked."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         storage_ref = "ee" * 32
         mock_client = mocker.MagicMock()
@@ -4006,7 +4006,7 @@ class TestChainLookup:
             "Not found", data_hash=storage_ref
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "lookup", storage_ref])
 
@@ -4015,7 +4015,7 @@ class TestChainLookup:
 
     def test_lookup_json(self, mocker):
         """Tests chain lookup with --json output."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         storage_ref = "cc" * 32
         data_hash = "dd" * 32
@@ -4029,7 +4029,7 @@ class TestChainLookup:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "lookup", storage_ref, "--json"])
 
@@ -4044,7 +4044,7 @@ class TestChainGetStorageRef:
 
     def test_get_shows_storage_ref(self, mocker):
         """Tests that chain get displays storage_ref when present."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         storage_ref = "ff" * 32
         mock_client = mocker.MagicMock()
@@ -4057,7 +4057,7 @@ class TestChainGetStorageRef:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -4066,7 +4066,7 @@ class TestChainGetStorageRef:
 
     def test_get_hides_storage_ref_when_none(self, mocker):
         """Tests that chain get hides storage_ref when not set."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4078,7 +4078,7 @@ class TestChainGetStorageRef:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -4095,7 +4095,7 @@ class TestChainGetFollow:
 
     def test_follow_calls_get_provenance_chain(self, mocker):
         """Tests --follow calls get_provenance_chain and renders chain."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, ChainTransformation,
         )
 
@@ -4121,7 +4121,7 @@ class TestChainGetFollow:
             ),
         ]
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", hash_a, "--follow"])
 
@@ -4135,7 +4135,7 @@ class TestChainGetFollow:
 
     def test_follow_depth_limits_traversal(self, mocker):
         """Tests --follow --depth passes max_depth."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get_provenance_chain.return_value = [
@@ -4148,7 +4148,7 @@ class TestChainGetFollow:
             ),
         ]
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--depth", "2"])
 
@@ -4159,7 +4159,7 @@ class TestChainGetFollow:
 
     def test_follow_json_output(self, mocker):
         """Tests --follow --json wraps chain array."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get_provenance_chain.return_value = [
@@ -4172,7 +4172,7 @@ class TestChainGetFollow:
             ),
         ]
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--json"])
 
@@ -4188,7 +4188,7 @@ class TestChainGetFollow:
         mock_client = mocker.MagicMock()
         mock_client.get_provenance_chain.return_value = []
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow"])
 
@@ -4201,7 +4201,7 @@ class TestChainGetFollowFailClosed:
 
     @staticmethod
     def _record(data_hash, parents=None):
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         return ChainProvenanceRecord(
             data_hash=data_hash,
@@ -4215,7 +4215,7 @@ class TestChainGetFollowFailClosed:
     @pytest.mark.parametrize("depth", ["-1", "51"])
     def test_depth_out_of_range_rejected(self, mocker, depth):
         mock_client = mocker.MagicMock()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--depth", depth])
 
@@ -4226,7 +4226,7 @@ class TestChainGetFollowFailClosed:
     def test_depth_bounds_accepted(self, mocker, depth):
         mock_client = mocker.MagicMock()
         mock_client.get_provenance_chain.return_value = [self._record(DUMMY_SWARM_REF, parents=[])]
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--depth", str(depth)]
@@ -4251,7 +4251,7 @@ class TestChainGetFollowFailClosed:
         mock_client.get_provenance_chain.side_effect = exceptions.ChainError(
             "Provenance chain read failed at abc (depth 1): could not decode"
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", *extra])
 
@@ -4268,7 +4268,7 @@ class TestChainGetFollowFailClosed:
             self._record(DUMMY_SWARM_REF, parents=[]),
             self._record(hash_b, parents=None),
         ]
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--json"])
 
@@ -4288,7 +4288,7 @@ class TestChainTransformRestrictOriginal:
 
     def test_restrict_original_triggers_set_status(self, mocker):
         """Tests --restrict-original calls set_status after transform."""
-        from swarm_provenance_uploader.models import TransformResult, AnchorResult
+        from swarm_provenance_cli.models import TransformResult, AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.transform.return_value = TransformResult(
@@ -4310,7 +4310,7 @@ class TestChainTransformRestrictOriginal:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
@@ -4331,7 +4331,7 @@ class TestChainProtectCommand:
 
     def test_protect_full_flow(self, mocker):
         """Tests chain protect full workflow."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
 
@@ -4362,7 +4362,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "-d", "removed PII"]
@@ -4376,7 +4376,7 @@ class TestChainProtectCommand:
 
     def test_protect_with_anchor_new(self, mocker):
         """Tests chain protect with --anchor-new flag."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
 
@@ -4417,7 +4417,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
@@ -4429,7 +4429,7 @@ class TestChainProtectCommand:
 
     def test_protect_json_output(self, mocker):
         """Tests chain protect with --json output."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
 
@@ -4460,7 +4460,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--json"]
@@ -4474,7 +4474,7 @@ class TestChainProtectCommand:
 
     def test_protect_original_not_active(self, mocker):
         """Tests chain protect fails when original is not ACTIVE."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4485,7 +4485,7 @@ class TestChainProtectCommand:
             status=DataStatusEnum.RESTRICTED,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
@@ -4497,12 +4497,12 @@ class TestChainProtectCommand:
 
     def test_protect_original_not_registered(self, mocker):
         """Tests chain protect fails when original not registered."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = DataNotRegisteredError("Not found", data_hash=DUMMY_SWARM_REF)
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
@@ -4513,10 +4513,10 @@ class TestChainProtectCommand:
 
     def test_protect_restrict_failure_exits_1(self, mocker):
         """A failed restrict step exits 1 and still prints the transform transaction (#175)."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4537,7 +4537,7 @@ class TestChainProtectCommand:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
@@ -4551,10 +4551,10 @@ class TestChainProtectCommand:
 
     def test_protect_restrict_failure_json(self, mocker):
         """A failed restrict step exits 1 with partial_failure and the error (#175)."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4575,7 +4575,7 @@ class TestChainProtectCommand:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--json"]
@@ -4592,8 +4592,8 @@ class TestChainProtectCommand:
 
     def test_protect_anchor_new_failure(self, mocker):
         """Tests protect exits when anchor-new fails."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4605,7 +4605,7 @@ class TestChainProtectCommand:
         )
         mock_client.anchor.side_effect = ChainTransactionError("already registered")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
@@ -4617,10 +4617,10 @@ class TestChainProtectCommand:
 
     def test_protect_transform_failure(self, mocker):
         """Tests protect exits when transform fails (after successful anchor)."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, AnchorResult,
         )
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         new_hash = "d" * 64
         mock_client = mocker.MagicMock()
@@ -4642,7 +4642,7 @@ class TestChainProtectCommand:
         )
         mock_client.transform.side_effect = ChainTransactionError("reverted")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
@@ -4654,7 +4654,7 @@ class TestChainProtectCommand:
 
     def test_protect_json_with_anchor_new(self, mocker):
         """Tests protect JSON output includes anchor key when --anchor-new used."""
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
 
@@ -4695,7 +4695,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new", "--json"]
@@ -4711,7 +4711,7 @@ class TestChainProtectCommand:
 
     def test_protect_original_deleted(self, mocker):
         """Tests protect fails when original status is DELETED."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4722,7 +4722,7 @@ class TestChainProtectCommand:
             status=DataStatusEnum.DELETED,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
@@ -4742,7 +4742,7 @@ class TestChainStatusCommandAdditional:
 
     def test_status_set_deleted(self, mocker):
         """Tests chain status --set deleted."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.set_status.return_value = AnchorResult(
@@ -4755,7 +4755,7 @@ class TestChainStatusCommandAdditional:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "deleted"])
 
@@ -4765,7 +4765,7 @@ class TestChainStatusCommandAdditional:
 
     def test_status_set_case_insensitive(self, mocker):
         """Tests chain status --set accepts mixed case."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.set_status.return_value = AnchorResult(
@@ -4778,7 +4778,7 @@ class TestChainStatusCommandAdditional:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "RESTRICTED"])
 
@@ -4787,7 +4787,7 @@ class TestChainStatusCommandAdditional:
 
     def test_status_query_json(self, mocker):
         """Tests chain status query mode with --json output."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4798,7 +4798,7 @@ class TestChainStatusCommandAdditional:
             status=DataStatusEnum.RESTRICTED,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--json"])
 
@@ -4810,12 +4810,12 @@ class TestChainStatusCommandAdditional:
 
     def test_status_query_connection_error(self, mocker):
         """Tests chain status query handles connection errors."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = ChainConnectionError("timeout", rpc_url="http://localhost:8545")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF])
 
@@ -4824,12 +4824,12 @@ class TestChainStatusCommandAdditional:
 
     def test_status_set_connection_error(self, mocker):
         """Tests chain status --set handles connection errors."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.set_status.side_effect = ChainConnectionError("timeout", rpc_url="http://localhost:8545")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "status", DUMMY_SWARM_REF, "--set", "active"])
 
@@ -4846,12 +4846,12 @@ class TestChainTransferCommandAdditional:
 
     def test_transfer_connection_error(self, mocker):
         """Tests chain transfer handles connection errors."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.transfer_ownership.side_effect = ChainConnectionError("timeout")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transfer", DUMMY_SWARM_REF, "--to", DUMMY_ADDRESS]
@@ -4862,12 +4862,12 @@ class TestChainTransferCommandAdditional:
 
     def test_transfer_generic_chain_error(self, mocker):
         """Tests chain transfer handles generic chain errors."""
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         mock_client = mocker.MagicMock()
         mock_client.transfer_ownership.side_effect = ChainError("not owner")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transfer", DUMMY_SWARM_REF, "--to", DUMMY_ADDRESS]
@@ -4886,7 +4886,7 @@ class TestChainDelegateCommandAdditional:
 
     def test_delegate_both_flags_error(self, mocker):
         """Tests chain delegate fails when both --authorize and --revoke are given."""
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mocker.MagicMock())
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mocker.MagicMock())
 
         result = runner.invoke(
             app, ["chain", "delegate", DUMMY_ADDRESS, "--authorize", "--revoke"]
@@ -4897,12 +4897,12 @@ class TestChainDelegateCommandAdditional:
 
     def test_delegate_connection_error(self, mocker):
         """Tests chain delegate handles connection errors."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.set_delegate.side_effect = ChainConnectionError("timeout")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "delegate", DUMMY_ADDRESS, "--authorize"]
@@ -4913,7 +4913,7 @@ class TestChainDelegateCommandAdditional:
 
     def test_delegate_json_output(self, mocker):
         """Tests chain delegate with --json output."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         delegate_addr = "0x2222222222222222222222222222222222222222"
         mock_client = mocker.MagicMock()
@@ -4927,7 +4927,7 @@ class TestChainDelegateCommandAdditional:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "delegate", delegate_addr, "--authorize", "--json"]
@@ -4948,7 +4948,7 @@ class TestChainGetAdditional:
 
     def test_depth_without_follow_warns(self, mocker):
         """Tests --depth without --follow shows warning."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4959,7 +4959,7 @@ class TestChainGetAdditional:
             status=DataStatusEnum.ACTIVE,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--depth", "3"])
 
@@ -4969,7 +4969,7 @@ class TestChainGetAdditional:
     def test_follow_depth_zero(self, mocker):
         """Tests --follow --depth 0 is rejected: --depth is 1 to 50 (#170)."""
         mock_client = mocker.MagicMock()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow", "--depth", "0"])
 
@@ -4978,12 +4978,12 @@ class TestChainGetAdditional:
 
     def test_follow_connection_error(self, mocker):
         """Tests --follow handles connection errors."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         mock_client = mocker.MagicMock()
         mock_client.get_provenance_chain.side_effect = ChainConnectionError("timeout", rpc_url="http://localhost:8545")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--follow"])
 
@@ -5000,7 +5000,7 @@ class TestChainTransformAdditional:
 
     def test_restrict_original_json_unified_output(self, mocker):
         """Tests --restrict-original --json outputs a single unified JSON blob."""
-        from swarm_provenance_uploader.models import TransformResult, AnchorResult
+        from swarm_provenance_cli.models import TransformResult, AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.transform.return_value = TransformResult(
@@ -5022,7 +5022,7 @@ class TestChainTransformAdditional:
             owner=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
@@ -5038,8 +5038,8 @@ class TestChainTransformAdditional:
 
     def test_restrict_original_failure_exits_1(self, mocker):
         """A failed restrict step exits 1 and still prints the transform transaction (#175)."""
-        from swarm_provenance_uploader.models import TransformResult
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.models import TransformResult
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.transform.return_value = TransformResult(
@@ -5053,7 +5053,7 @@ class TestChainTransformAdditional:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
@@ -5066,8 +5066,8 @@ class TestChainTransformAdditional:
 
     def test_restrict_original_failure_json(self, mocker):
         """--restrict-original --json with a failed restrict exits 1 with partial_failure (#175)."""
-        from swarm_provenance_uploader.models import TransformResult
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.models import TransformResult
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         mock_client = mocker.MagicMock()
         mock_client.transform.return_value = TransformResult(
@@ -5081,7 +5081,7 @@ class TestChainTransformAdditional:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
@@ -5110,7 +5110,7 @@ class TestUploadCollectionCommand:
 
     def _mock_gateway_for_collection(self, mocker):
         """Set up common mocks for collection upload tests."""
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         mock_client = mocker.MagicMock()
         mock_client.purchase_stamp.return_value = DUMMY_STAMP
@@ -5121,10 +5121,10 @@ class TestUploadCollectionCommand:
             message="Manifest uploaded",
         )
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client,
         )
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         return mock_client
 
     def test_upload_collection_success(self, mocker):
@@ -5208,7 +5208,7 @@ class TestUploadCollectionCommand:
         json_start = result.stdout.index("{")
         output, end = json.JSONDecoder().raw_decode(result.stdout, json_start)
         assert result.stdout[end:].strip() == ""  # nothing after the JSON document
-        from swarm_provenance_uploader.models import CollectionProvenanceMetadata
+        from swarm_provenance_cli.models import CollectionProvenanceMetadata
         # The success document's keys, in order, then the keys that identify the payment
         assert list(output) == list(CollectionProvenanceMetadata.model_fields) + [
             "status", "transaction", "payer", "idempotency_key"]
@@ -5261,7 +5261,7 @@ class TestUploadCollectionCommand:
 
     def test_upload_collection_with_pool(self, mocker):
         """Tests collection upload using pooled stamp."""
-        from swarm_provenance_uploader.models import ManifestUploadResponse, AcquireStampResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse, AcquireStampResponse
 
         mock_client = mocker.MagicMock()
         mock_client.acquire_stamp_from_pool.return_value = AcquireStampResponse(
@@ -5278,7 +5278,7 @@ class TestUploadCollectionCommand:
             message="OK",
         )
         mocker.patch(
-            "swarm_provenance_uploader.cli._get_gateway_client_with_x402",
+            "swarm_provenance_cli.cli._get_gateway_client_with_x402",
             return_value=mock_client,
         )
 
@@ -5537,7 +5537,7 @@ class TestUploadCollectionCommand:
         elif failure == "upload_error":
             mock_client.upload_manifest.side_effect = ConnectionError("nope")
         elif failure == "tar_error":
-            mocker.patch("swarm_provenance_uploader.cli.file_utils.create_tar_from_directory",
+            mocker.patch("swarm_provenance_cli.cli.file_utils.create_tar_from_directory",
                          side_effect=OSError("disk full"))
         elif failure == "delivered_not_stored_json":
             # Not a failure (exit 0), but the result is not returned: the JSON path leaves the try block
@@ -5575,7 +5575,7 @@ class TestUploadCollectionCommand:
 
     @staticmethod
     def _manifest_response():
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
         return ManifestUploadResponse(reference=DUMMY_SWARM_REF, file_count=1, message="ok")
 
 
@@ -5584,7 +5584,7 @@ class TestChainGasLimitFlag:
 
     def test_gas_flag_passed_to_anchor(self, mocker):
         """Tests that --gas flag sets gas_limit in chain config."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.return_value = AnchorResult(
@@ -5597,7 +5597,7 @@ class TestChainGasLimitFlag:
             owner=DUMMY_ADDRESS,
         )
 
-        mock_get = mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mock_get = mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--gas", "500000"])
 
@@ -5607,7 +5607,7 @@ class TestChainGasLimitFlag:
 
     def test_gas_flag_on_access(self, mocker):
         """Tests that --gas flag works on access command."""
-        from swarm_provenance_uploader.models import AccessResult
+        from swarm_provenance_cli.models import AccessResult
 
         mock_client = mocker.MagicMock()
         mock_client.access.return_value = AccessResult(
@@ -5619,7 +5619,7 @@ class TestChainGasLimitFlag:
             accessor=DUMMY_ADDRESS,
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF, "--gas", "300000"])
 
@@ -5676,7 +5676,7 @@ class TestChainGasLimitFlag:
     @pytest.mark.parametrize("value", ["0", "-1", "20999", "1.5", "abc"])
     def test_gas_below_minimum_is_usage_error(self, mocker, value):
         """--gas below 21000 or not a whole number is a usage error (exit 2) before a chain client is built (#226)."""
-        get_client = mocker.patch("swarm_provenance_uploader.cli._get_chain_client")
+        get_client = mocker.patch("swarm_provenance_cli.cli._get_chain_client")
         try:
             separate = CliRunner(mix_stderr=False)
         except TypeError:  # Click 8.2+ always keeps stdout and stderr apart
@@ -5694,7 +5694,7 @@ class TestChainGasLimitFlag:
 
     def test_gas_minimum_accepted(self, mocker):
         """--gas 21000 is accepted (#226)."""
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client")
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client")
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--gas", "21000"])
 
@@ -5713,7 +5713,7 @@ class TestChainGasLimitSetting:
 
     @pytest.fixture
     def chain_client_class(self, mocker):
-        return mocker.patch("swarm_provenance_uploader.core.chain_client.ChainClient")
+        return mocker.patch("swarm_provenance_cli.core.chain_client.ChainClient")
 
     def test_write_command_reports_setting(self, bad_setting, chain_client_class):
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
@@ -5739,7 +5739,7 @@ class TestChainGasLimitSetting:
 
     def test_command_without_gas_ignores_setting(self, bad_setting, chain_client_class):
         """A command that sends no transaction works with a bad CHAIN_GAS_LIMIT."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         chain_client_class.return_value.balance.return_value = ChainWalletInfo(
             address=DUMMY_ADDRESS, balance_wei=10**18, balance_eth="1.0",
@@ -5753,7 +5753,7 @@ class TestChainGasLimitSetting:
 
     def test_status_query_ignores_setting(self, bad_setting, chain_client_class):
         """chain status without --set sends no transaction, so a bad CHAIN_GAS_LIMIT does not stop it."""
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         chain_client_class.return_value.get.return_value = ChainProvenanceRecord(
             data_hash=DUMMY_SWARM_REF, owner=DUMMY_ADDRESS, timestamp=1700000000,
@@ -5778,7 +5778,7 @@ class TestChainMergeCommand:
 
     def test_merge_success(self, mocker):
         """Tests chain merge command succeeds with 2 sources + new hash."""
-        from swarm_provenance_uploader.models import MergeTransformResult
+        from swarm_provenance_cli.models import MergeTransformResult
 
         source1 = "a" * 64
         source2 = "b" * 64
@@ -5796,7 +5796,7 @@ class TestChainMergeCommand:
             new_data_type="merged",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "merge", source1, source2, new_hash, "--description", "Merged datasets"]
@@ -5815,7 +5815,7 @@ class TestChainMergeCommand:
 
     def test_merge_too_few_args(self, mocker):
         """Tests chain merge fails with fewer than 3 hashes."""
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client")
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client")
 
         result = runner.invoke(app, ["chain", "merge", "a" * 64, "b" * 64])
 
@@ -5824,7 +5824,7 @@ class TestChainMergeCommand:
 
     def test_merge_json_output(self, mocker):
         """Tests chain merge with --json output."""
-        from swarm_provenance_uploader.models import MergeTransformResult
+        from swarm_provenance_cli.models import MergeTransformResult
 
         source1 = "a" * 64
         source2 = "b" * 64
@@ -5841,7 +5841,7 @@ class TestChainMergeCommand:
             new_data_type="merged",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "merge", source1, source2, new_hash, "--json"]
@@ -5855,14 +5855,14 @@ class TestChainMergeCommand:
 
     def test_merge_source_not_registered(self, mocker):
         """Tests chain merge when a source hash is not registered."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         mock_client = mocker.MagicMock()
         mock_client.merge_transform.side_effect = DataNotRegisteredError(
             "Not registered", data_hash="a" * 64
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64])
 
@@ -5871,14 +5871,14 @@ class TestChainMergeCommand:
 
     def test_merge_validation_error(self, mocker):
         """Tests chain merge with validation error (e.g., too many sources)."""
-        from swarm_provenance_uploader.exceptions import ChainValidationError
+        from swarm_provenance_cli.exceptions import ChainValidationError
 
         mock_client = mocker.MagicMock()
         mock_client.merge_transform.side_effect = ChainValidationError(
             "Merge source count 51 exceeds maximum of 50"
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         hashes = ["a" * 64] * 51 + ["b" * 64]
         result = runner.invoke(app, ["chain", "merge"] + hashes)
@@ -5888,7 +5888,7 @@ class TestChainMergeCommand:
 
     def test_merge_custom_type(self, mocker):
         """Tests chain merge with custom data type."""
-        from swarm_provenance_uploader.models import MergeTransformResult
+        from swarm_provenance_cli.models import MergeTransformResult
 
         source1 = "a" * 64
         source2 = "b" * 64
@@ -5905,7 +5905,7 @@ class TestChainMergeCommand:
             new_data_type="dataset",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "merge", source1, source2, new_hash,
@@ -5923,7 +5923,7 @@ class TestChainMergeCommand:
 
     def test_merge_gas_flag(self, mocker):
         """Tests chain merge with --gas flag."""
-        from swarm_provenance_uploader.models import MergeTransformResult
+        from swarm_provenance_cli.models import MergeTransformResult
 
         mock_client = mocker.MagicMock()
         mock_client.merge_transform.return_value = MergeTransformResult(
@@ -5936,7 +5936,7 @@ class TestChainMergeCommand:
             new_data_type="merged",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
             app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64, "--gas", "400000"]
@@ -5959,7 +5959,7 @@ class TestFreeTierFlag:
         mock_client.health_check.return_value = True
 
         mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client,
         )
 
@@ -5978,7 +5978,7 @@ class TestFreeTierFlag:
         mock_client.health_check.return_value = True
 
         mock_gw_cls = mocker.patch(
-            "swarm_provenance_uploader.cli.GatewayClient",
+            "swarm_provenance_cli.cli.GatewayClient",
             return_value=mock_client,
         )
 
@@ -5999,7 +5999,7 @@ class TestChainInsufficientFunds:
 
     def test_anchor_insufficient_funds_shows_actionable_error(self, mocker):
         """Tests that anchor shows wallet, balance, and faucet link on insufficient funds."""
-        from swarm_provenance_uploader.exceptions import InsufficientFundsError
+        from swarm_provenance_cli.exceptions import InsufficientFundsError
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.side_effect = InsufficientFundsError(
@@ -6010,7 +6010,7 @@ class TestChainInsufficientFunds:
             chain_name="base-sepolia",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
 
@@ -6022,7 +6022,7 @@ class TestChainInsufficientFunds:
 
     def test_anchor_insufficient_funds_json_output(self, mocker):
         """Tests that --json outputs structured JSON error on insufficient funds."""
-        from swarm_provenance_uploader.exceptions import InsufficientFundsError
+        from swarm_provenance_cli.exceptions import InsufficientFundsError
         import json
 
         mock_client = mocker.MagicMock()
@@ -6034,7 +6034,7 @@ class TestChainInsufficientFunds:
             chain_name="base-sepolia",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF, "--json"])
 
@@ -6047,7 +6047,7 @@ class TestChainInsufficientFunds:
 
     def test_mainnet_shows_bridge_url(self, mocker):
         """Tests that mainnet chain shows bridge URL instead of faucet."""
-        from swarm_provenance_uploader.exceptions import InsufficientFundsError
+        from swarm_provenance_cli.exceptions import InsufficientFundsError
 
         mock_client = mocker.MagicMock()
         mock_client.anchor.side_effect = InsufficientFundsError(
@@ -6058,7 +6058,7 @@ class TestChainInsufficientFunds:
             chain_name="base",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
 
@@ -6067,7 +6067,7 @@ class TestChainInsufficientFunds:
 
     def test_balance_command_uses_preset_faucet_url(self, mocker):
         """Tests that chain balance command uses faucet URL from CHAIN_PRESETS."""
-        from swarm_provenance_uploader.models import ChainWalletInfo
+        from swarm_provenance_cli.models import ChainWalletInfo
 
         mock_client = mocker.MagicMock()
         mock_client.balance.return_value = ChainWalletInfo(
@@ -6078,7 +6078,7 @@ class TestChainInsufficientFunds:
             contract_address="0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a",
         )
 
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "balance"])
 
@@ -6109,8 +6109,8 @@ class TestPaymentOutcomeReporting:
         )
         for name, effect in client_behaviour.items():
             getattr(mock_client, name).side_effect = effect
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         with runner.isolated_filesystem():
             with open("data.txt", "w") as f:
                 f.write("data")
@@ -6186,7 +6186,7 @@ class TestPaymentOutcomeReporting:
     def test_purchase_pending_gateway_text_cannot_hide_warning(self, mocker):
         """An ANSI sequence in the gateway's 202 body must not reach the terminal (#151)."""
         import requests
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         response = requests.Response()
         response.status_code = 202
@@ -6218,7 +6218,7 @@ class TestPaymentOutcomeReporting:
         mock_client.upload_manifest.side_effect = exceptions.PaymentOutcomeUnknownError(
             "The paid request failed with HTTP 502.", status_code=502, **self.PAYMENT,
         )
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["upload-collection", str(tmp_path)])
 
@@ -6231,7 +6231,7 @@ class TestPaymentOutcomeReporting:
 
 def _invoke_prompt(user_input, option=None, amount_usd="$0.004000"):
     """Run the CLI payment prompt in a throwaway Typer app; exit 0 = paid, 3 = declined."""
-    from swarm_provenance_uploader.cli import _x402_payment_callback
+    from swarm_provenance_cli.cli import _x402_payment_callback
 
     prompt_app = typer.Typer()
 
@@ -6243,7 +6243,7 @@ def _invoke_prompt(user_input, option=None, amount_usd="$0.004000"):
 
 
 def _payment_option(network="base"):
-    from swarm_provenance_uploader.models import X402PaymentOption
+    from swarm_provenance_cli.models import X402PaymentOption
 
     return X402PaymentOption(
         scheme="exact", network=network, maxAmountRequired="4000", resource="/api/v1/stamps/",
@@ -6275,7 +6275,7 @@ class TestPaymentPrompt:
         assert "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" in result.output
 
     def test_shows_running_total(self):
-        from swarm_provenance_uploader.cli import _record_x402_payment, _x402_session
+        from swarm_provenance_cli.cli import _record_x402_payment, _x402_session
 
         _x402_session.update(spent=0, payments=0, reported=False)
         _record_x402_payment({"amount": "50000"})
@@ -6319,7 +6319,7 @@ class TestPaymentFlagOverrides:
         assert _backend_config["free_tier"] is False
 
     def test_session_total_reset_per_command(self):
-        from swarm_provenance_uploader.cli import _x402_session
+        from swarm_provenance_cli.cli import _x402_session
 
         _x402_session.update(spent=123, payments=2, reported=True)
         runner.invoke(app, ["x402", "status"])
@@ -6329,7 +6329,7 @@ class TestPaymentFlagOverrides:
 
 class TestUploadPaymentTotal:
     def test_upload_reports_total_of_both_payments(self, mocker):
-        from swarm_provenance_uploader.cli import _record_x402_payment
+        from swarm_provenance_cli.cli import _record_x402_payment
 
         def purchase(**kwargs):
             _record_x402_payment({"amount": "50000"})
@@ -6346,7 +6346,7 @@ class TestUploadPaymentTotal:
             batchID=DUMMY_STAMP, usable=True, exists=True, depth=17, amount="1",
             bucketDepth=16, immutableFlag=False, batchTTL=3600,
         )
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6359,8 +6359,8 @@ class TestUploadPaymentTotal:
 
 class TestPaymentRequestPresentation:
     def test_http_gateway_warning_with_x402(self, mocker):
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        from swarm_provenance_uploader.cli import _get_gateway_client_with_x402
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        from swarm_provenance_cli.cli import _get_gateway_client_with_x402
 
         _x402_config["enabled"] = True
         warn_app = typer.Typer()
@@ -6374,8 +6374,8 @@ class TestPaymentRequestPresentation:
         assert result.output.count("x402 payments over plain http") == 1
 
     def test_no_http_warning_for_https(self, mocker):
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        from swarm_provenance_uploader.cli import _get_gateway_client_with_x402
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        from swarm_provenance_cli.cli import _get_gateway_client_with_x402
 
         _x402_config["enabled"] = True
         warn_app = typer.Typer()
@@ -6387,8 +6387,8 @@ class TestPaymentRequestPresentation:
         assert "plain http" not in runner.invoke(warn_app, []).output
 
     def test_expected_pay_to_passed_to_client(self, mocker):
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        from swarm_provenance_uploader.cli import _get_gateway_client_with_x402
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        from swarm_provenance_cli.cli import _get_gateway_client_with_x402
 
         _x402_config["enabled"] = True
         _x402_config["expected_pay_to"] = "0x" + "2" * 40
@@ -6409,7 +6409,7 @@ class TestPaymentOutcomeExpiry:
             payer="0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00", nonce="0x" + "ab" * 32,
             network="base-sepolia", valid_before=1_900_000_000,
         )
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6424,7 +6424,7 @@ class TestPaymentOutcomeExpiry:
         mock_client.acquire_stamp_from_pool.side_effect = exceptions.PaymentOutcomeUnknownError(
             "The paid request failed with HTTP 502.", nonce="0x" + "ab" * 32, network="base-sepolia",
         )
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6441,7 +6441,7 @@ class TestPaymentPromptReviewCases:
         import click
 
         # A closed stdin makes click's confirm raise Abort (CliRunner feeds "" instead)
-        mocker.patch("swarm_provenance_uploader.cli.typer.confirm", side_effect=click.exceptions.Abort())
+        mocker.patch("swarm_provenance_cli.cli.typer.confirm", side_effect=click.exceptions.Abort())
         result = _invoke_prompt("", option=_payment_option())
         assert result.exit_code == 3
         assert "no input" in result.output
@@ -6450,7 +6450,7 @@ class TestPaymentPromptReviewCases:
         _x402_config["enabled"] = True
         mock_client = mocker.MagicMock()
         mock_client.purchase_stamp.side_effect = exceptions.PaymentRequiredError("Payment of $0.050000 declined by user")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6464,7 +6464,7 @@ class TestPaymentPromptReviewCases:
         _x402_config["enabled"] = False
         mock_client = mocker.MagicMock()
         mock_client.purchase_stamp.side_effect = exceptions.PaymentRequiredError("Payment required")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6540,7 +6540,7 @@ class TestPaymentPromptReviewCases:
         assert "Client Error" not in result.output
 
     def test_total_printed_when_command_fails_after_paying(self, mocker):
-        from swarm_provenance_uploader.cli import _record_x402_payment
+        from swarm_provenance_cli.cli import _record_x402_payment
 
         def purchase(**kwargs):
             _record_x402_payment({"amount": "50000"})
@@ -6553,7 +6553,7 @@ class TestPaymentPromptReviewCases:
             bucketDepth=16, immutableFlag=False, batchTTL=3600,
         )
         mock_client.upload_data.side_effect = exceptions.PaymentRequiredError("declined")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6586,7 +6586,7 @@ class TestAutoPayLimitValidation:
 
     @pytest.mark.parametrize("value", BAD_LIMITS)
     def test_invalid_max_pay_flag_rejected(self, mocker, value):
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         result = runner.invoke(app, ["--max-pay", value, "x402", "status"])
         assert result.exit_code == 1
         assert "ERROR: Invalid auto-pay limit" in result.output
@@ -6597,8 +6597,8 @@ class TestAutoPayLimitValidation:
     def _upload(mocker, tmp_path):
         data_file = tmp_path / "d.txt"
         data_file.write_text("x")
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         result = runner.invoke(app, ["upload", "--file", str(data_file), "--stamp-id", DUMMY_STAMP])
         return result, gateway
 
@@ -6624,8 +6624,8 @@ class TestAutoPayLimitValidation:
     def test_invalid_env_limit_stops_each_paying_path_at_once(self, mocker, args):
         """The error is not retried, sleeps nothing, and is not wrapped in a second ERROR line."""
         _x402_config.update(enabled=True, max_auto_pay_usd="nan")
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        sleep = mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        sleep = mocker.patch("swarm_provenance_cli.cli.time.sleep")
         with runner.isolated_filesystem():
             import os
             os.makedirs("mydir")
@@ -6694,7 +6694,7 @@ class TestAutoPayLimitValidation:
 
         data_file = tmp_path / "d.txt"
         data_file.write_text("x")
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         runner.invoke(app, ["--x402", "--max-pay", "0.300000000000000001",
                             "upload", "--file", str(data_file), "--stamp-id", DUMMY_STAMP])
         limit = gateway.call_args.kwargs["x402_max_auto_pay_usd"]
@@ -6726,8 +6726,8 @@ class TestStampIdVisibility:
             bucketDepth=16, immutableFlag=False, batchTTL=3600,
         )
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         return mock_client
 
     def _upload(self, *extra):
@@ -6806,7 +6806,7 @@ class TestStampIdVisibility:
         assert f"--stamp-id {self.STAMP}" in result.output
 
     def test_hint_not_carried_into_next_command(self):
-        from swarm_provenance_uploader.cli import _unused_stamp
+        from swarm_provenance_cli.cli import _unused_stamp
 
         _unused_stamp.update(id=self.STAMP, how="bought")  # left over from an earlier command
         result = runner.invoke(app, ["x402", "status"])
@@ -6831,10 +6831,10 @@ class TestStampIdVisibility:
         assert "To retry without buying another" not in result.output
 
     def test_local_backend_purchase_gives_hint(self, mocker):
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.purchase_postage_stamp", return_value=self.STAMP)
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_stamp_info",
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.purchase_postage_stamp", return_value=self.STAMP)
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.get_stamp_info",
                      return_value={"exists": True, "usable": True, "batchTTL": 3600})
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.upload_data", side_effect=ConnectionError("nope"))
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.upload_data", side_effect=ConnectionError("nope"))
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6857,7 +6857,7 @@ class TestStampsListFull:
             batchID=self.STAMP, usable=True, depth=17, amount="1", bucketDepth=16,
             immutableFlag=False, batchTTL=86400, utilization=0, label=label,
         )], total_count=1)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         return client, runner.invoke(app, ["stamps", "list", *args])
 
     def test_default_shortens_and_points_to_full(self, mocker):
@@ -6894,7 +6894,7 @@ class TestIdempotencyKeyCli:
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
         for name, effect in behaviour.items():
             getattr(mock_client, name).side_effect = effect
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -6931,16 +6931,16 @@ class TestIdempotencyKeyCli:
         assert "swarm-prov-upload --idempotency-key k-1 <same command and options>" in result.output
 
     def test_rerun_line_rebuilt_from_entry_point_args(self, mocker):
-        from swarm_provenance_uploader.cli import _rerun_with_key
+        from swarm_provenance_cli.cli import _rerun_with_key
 
-        mocker.patch("swarm_provenance_uploader.cli.sys.argv",
+        mocker.patch("swarm_provenance_cli.cli.sys.argv",
                      ["/usr/bin/swarm-prov-upload", "--x402", "--idempotency-key", "old", "upload", "--file", "my data.txt"])
         assert _rerun_with_key("k-1") == "swarm-prov-upload --idempotency-key k-1 --x402 upload --file 'my data.txt'"
 
     def test_reused_generated_key_through_cli_blames_cli(self, mocker):
         """No --idempotency-key given: the CLI must tell the client it chose the key itself."""
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        from swarm_provenance_uploader.cli import _get_gateway_client_with_x402
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        from swarm_provenance_cli.cli import _get_gateway_client_with_x402
 
         _x402_config["enabled"] = True
         _get_gateway_client_with_x402("https://gateway.example.com")
@@ -6948,7 +6948,7 @@ class TestIdempotencyKeyCli:
 
     def test_given_key_marked_as_given(self, mocker):
         _, keys = self._upload(mocker, "--idempotency-key", "retry-123")
-        from swarm_provenance_uploader.cli import _x402_session
+        from swarm_provenance_cli.cli import _x402_session
         assert _x402_session["idempotency_key_given"] is True
 
     def test_settlement_unknown_prints_original_nonce(self, mocker):
@@ -7005,7 +7005,7 @@ class TestStampsOutputReviewCases:
         client = mocker.MagicMock()
         client.list_stamps.return_value = StampListResponse(
             stamps=[self._stamp(usable=True), self._stamp(usable=False)], total_count=2)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         lines = [l for l in runner.invoke(app, ["stamps", "list"]).output.splitlines() if self.STAMP[:8] in l]
         assert len(lines) == 2
         assert lines[0].index("1d 0h") == lines[1].index("1d 0h")  # TTL column lines up
@@ -7013,7 +7013,7 @@ class TestStampsOutputReviewCases:
     def test_info_label_sanitized(self, mocker):
         client = mocker.MagicMock()
         client.get_stamp.return_value = self._stamp(label="evil\x1b[2Jlabel")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         result = runner.invoke(app, ["stamps", "info", self.STAMP])
         assert "\x1b" not in result.output
         assert "evil[2Jlabel" in result.output
@@ -7021,9 +7021,9 @@ class TestStampsOutputReviewCases:
 
 class TestRerunLine:
     def test_url_options_redacted_and_key_quoted(self, mocker):
-        from swarm_provenance_uploader.cli import _rerun_with_key
+        from swarm_provenance_cli.cli import _rerun_with_key
 
-        mocker.patch("swarm_provenance_uploader.cli.sys.argv", [
+        mocker.patch("swarm_provenance_cli.cli.sys.argv", [
             "swarm-prov-upload", "--gateway-url", "https://u:secret@gw", "--chain-rpc=https://rpc/key123",
             "upload", "--file", "d.txt"])
         line = _rerun_with_key("my key")
@@ -7031,9 +7031,9 @@ class TestRerunLine:
         assert "--idempotency-key 'my key'" in line
 
     def test_fallback_quotes_key(self, mocker):
-        from swarm_provenance_uploader.cli import _rerun_with_key
+        from swarm_provenance_cli.cli import _rerun_with_key
 
-        mocker.patch("swarm_provenance_uploader.cli.sys.argv", ["python", "-m", "x"])
+        mocker.patch("swarm_provenance_cli.cli.sys.argv", ["python", "-m", "x"])
         assert "--idempotency-key 'k $(id)'" in _rerun_with_key("k $(id)")
 
 
@@ -7056,7 +7056,7 @@ class TestDownloadWithoutEthAccount:
                     "stamp_id": DUMMY_STAMP, "signatures": [{"type": "notary", "signer": "0x" + "1" * 40}]}
         client = mocker.MagicMock()
         client.download_data.return_value = json.dumps(document).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         mocker.patch("builtins.__import__", side_effect=no_eth_account)
         result = runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path)])
         assert result.exit_code == 1
@@ -7079,7 +7079,7 @@ class TestChainNotRecorded:
     ]
 
     def _error(self):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         return TransactionNotRecordedError(
             f"Not recorded: transaction {DUMMY_TX_HASH} succeeded",
@@ -7096,7 +7096,7 @@ class TestChainNotRecorded:
         """Each write command prints "not recorded" with the tx hash and exits 1."""
         mock_client = mocker.MagicMock()
         getattr(mock_client, method).side_effect = self._error()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, args)
 
@@ -7111,7 +7111,7 @@ class TestChainNotRecorded:
         """With --json, the error is a JSON object with the tx hash."""
         mock_client = mocker.MagicMock()
         getattr(mock_client, method).side_effect = self._error()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, args + ["--json"])
 
@@ -7125,7 +7125,7 @@ class TestChainNotRecorded:
 
     def test_not_verified_output(self, mocker):
         """Events that could not be decoded are reported as not verified, not as not recorded."""
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         error = TransactionNotVerifiedError(
             f"Not verified: transaction {DUMMY_TX_HASH} was mined, but its DataAccessed events could not be verified: boom",
@@ -7138,7 +7138,7 @@ class TestChainNotRecorded:
         )
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
         assert result.exit_code == 1, result.output
@@ -7165,7 +7165,7 @@ class TestChainCompositeNotRecorded:
     STEP_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + STEP_TX
 
     def _error(self, event):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         return TransactionNotRecordedError(
             f"Not recorded: transaction {self.STEP_TX} succeeded",
@@ -7178,7 +7178,7 @@ class TestChainCompositeNotRecorded:
         )
 
     def _client(self, mocker):
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
@@ -7201,7 +7201,7 @@ class TestChainCompositeNotRecorded:
             tx_hash=self.TRANSFORM_TX, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
     PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--anchor-new"]
@@ -7290,7 +7290,7 @@ class TestChainCompositeNotRecorded:
 
     def test_not_verified_step_json(self, mocker):
         """A not-verified step is reported under the neutral "unconfirmed" key."""
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         client = self._client(mocker)
         client.set_status.side_effect = TransactionNotVerifiedError(
@@ -7314,7 +7314,7 @@ class TestChainCompositeNotRecorded:
 
     def test_protect_restrict_other_error(self, mocker):
         """Other restrict errors also exit 1, but are not reported as "Not recorded" (#175)."""
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         client = self._client(mocker)
         client.set_status.side_effect = ChainTransactionError("reverted", tx_hash=self.STEP_TX)
@@ -7351,7 +7351,7 @@ class TestChainCompositeStepFailures:
     ]
 
     def _client(self, mocker):
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
@@ -7375,11 +7375,11 @@ class TestChainCompositeStepFailures:
             explorer_url=self.TRANSFORM_EXPLORER,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
     def _revert(self):
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         return ChainTransactionError("Transaction reverted", tx_hash=self.REVERT_TX)
 
@@ -7465,7 +7465,7 @@ class TestChainCompositeStepFailures:
         ids=["protect-transform", "protect-restrict", "transform-restrict"],
     )
     def test_connection_error_mid_flow(self, mocker, args, method, step, done):
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         client = self._client(mocker)
         getattr(client, method).side_effect = ChainConnectionError("connection refused")
@@ -7485,7 +7485,7 @@ class TestChainCompositeStepFailures:
 
     def test_insufficient_funds_mid_flow(self, mocker):
         """The funding advice is kept, after the completed steps."""
-        from swarm_provenance_uploader.exceptions import InsufficientFundsError
+        from swarm_provenance_cli.exceptions import InsufficientFundsError
 
         client = self._client(mocker)
         client.transform.side_effect = InsufficientFundsError(
@@ -7514,7 +7514,7 @@ class TestChainCompositeStepFailures:
 
     def test_not_recorded_has_failed_step(self, mocker):
         """An unconfirmed write keeps the "unconfirmed" key and adds "failed_step"."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = self._client(mocker)
         client.set_status.side_effect = TransactionNotRecordedError(
@@ -7547,7 +7547,7 @@ class TestChainCompositeStepFailures:
         ids=["protect-anchor", "protect-transform", "protect-restrict", "transform-transform", "transform-restrict"],
     )
     def test_not_recorded_names_the_step(self, mocker, args, method, event, label):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = self._client(mocker)
         getattr(client, method).side_effect = TransactionNotRecordedError(
@@ -7568,7 +7568,7 @@ class TestChainCompositeStepFailures:
 
     def test_same_keys_on_success(self, mocker):
         """Both commands print the same keys when every step succeeds."""
-        from swarm_provenance_uploader.models import AnchorResult
+        from swarm_provenance_cli.models import AnchorResult
 
         client = self._client(mocker)
         client.set_status.return_value = AnchorResult(
@@ -7586,7 +7586,7 @@ class TestChainCompositeStepFailures:
 
     def _revert_in_gas_estimation(self, mocker, client):
         """Run the real ChainClient.set_status with a build that reverts in eth_estimateGas."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         try:
             from web3.exceptions import ContractLogicError
@@ -7605,7 +7605,7 @@ class TestChainCompositeStepFailures:
 
     def test_plain_transform_build_error_single_prefix(self, mocker):
         """An error while building is printed with one "Transaction failed:" prefix."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = self._client(mocker)
         inner = mocker.MagicMock()
@@ -7622,7 +7622,7 @@ class TestChainCompositeStepFailures:
 
     def test_plain_transform_send_error_single_prefix(self, mocker):
         """A send-path error is printed with one "Transaction failed:" prefix."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = self._client(mocker)
         inner = mocker.MagicMock()
@@ -7666,7 +7666,7 @@ class TestChainCompositeStepFailures:
 
     def test_transform_not_registered_json(self, mocker):
         """With --json, "not registered" is reported in the composite format."""
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         client = self._client(mocker)
         client.transform.side_effect = DataNotRegisteredError(
@@ -7686,7 +7686,7 @@ class TestChainCompositeStepFailures:
         assert "Anchor it first" in result.output
 
     def test_protect_not_registered_json(self, mocker):
-        from swarm_provenance_uploader.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.exceptions import DataNotRegisteredError
 
         client = self._client(mocker)
         client.get.side_effect = DataNotRegisteredError("not registered", data_hash=DUMMY_SWARM_REF)
@@ -7698,7 +7698,7 @@ class TestChainCompositeStepFailures:
         client.anchor.assert_not_called()
 
     def test_protect_not_active_json(self, mocker):
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.models import DataStatusEnum
 
         client = self._client(mocker)
         client.get.return_value.status = DataStatusEnum.RESTRICTED
@@ -7711,7 +7711,7 @@ class TestChainCompositeStepFailures:
         client.anchor.assert_not_called()
 
     def _insufficient_funds(self):
-        from swarm_provenance_uploader.exceptions import InsufficientFundsError
+        from swarm_provenance_cli.exceptions import InsufficientFundsError
 
         return InsufficientFundsError(
             "Insufficient funds",
@@ -7750,7 +7750,7 @@ class TestChainCompositeStepFailures:
     )
     @pytest.mark.parametrize("error_cls", ["ChainConfigurationError", "ChainValidationError"])
     def test_other_chain_error_mid_flow(self, mocker, args, method, step, done, error_cls):
-        from swarm_provenance_uploader import exceptions as exc
+        from swarm_provenance_cli import exceptions as exc
 
         client = self._client(mocker)
         getattr(client, method).side_effect = getattr(exc, error_cls)("bad input")
@@ -7779,7 +7779,7 @@ class TestChainCompositeStepFailures:
         ids=["protect-anchor", "protect-transform", "transform-transform", "transform-restrict"],
     )
     def test_not_verified_failed_step(self, mocker, args, method, step, event):
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         client = self._client(mocker)
         getattr(client, method).side_effect = TransactionNotVerifiedError(
@@ -7804,7 +7804,7 @@ class TestChainCompositeStepFailures:
     @pytest.mark.parametrize("kind", ["revert", "connection", "insufficient_funds"])
     def test_transform_without_restrict_unchanged(self, mocker, kind, output_json):
         """Plain transform is not a composite command and keeps its output."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         client = self._client(mocker)
         client.transform.side_effect = {
@@ -7838,7 +7838,7 @@ class TestChainCodeCheckRpcError:
     """A failed contract code check that is the RPC's fault prints the RPC URL (#166)."""
 
     def test_access_prints_rpc_url(self, mocker):
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         rpc = "https://rpc.example.invalid"
         mock_client = mocker.MagicMock()
@@ -7846,7 +7846,7 @@ class TestChainCodeCheckRpcError:
             "The RPC endpoint did not answer the contract code check: Expecting value",
             rpc_url=rpc,
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
@@ -7894,7 +7894,7 @@ class TestChainErrorRedaction:
         )
         mock_client = mocker.MagicMock()
         getattr(mock_client, method).side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, args)
 
@@ -7913,7 +7913,7 @@ class TestChainErrorRedaction:
         getattr(mock_client, method).side_effect = requests.exceptions.HTTPError(
             f"429 Client Error: Too Many Requests for url: {RPC_URLS_WITH_KEY[0]}"
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, args)
 
@@ -7932,7 +7932,7 @@ class TestChainErrorRedaction:
             "HTTPSConnectionPool(host='base-sepolia.g.alchemy.com', port=443): Max retries "
             f"exceeded with url: /v2/{RPC_KEY} (Caused by NewConnectionError('refused'))"
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
 
@@ -7944,7 +7944,7 @@ class TestChainErrorRedaction:
         """An error that is not an RPC failure exits 1 with its redacted text."""
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = ValueError(f"bad answer from {RPC_URLS_WITH_KEY[1]}")
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "verify", DUMMY_SWARM_REF])
 
@@ -7960,7 +7960,7 @@ class TestChainErrorRedaction:
         error = exceptions.ChainConnectionError("RPC health check failed", rpc_url=RPC_URLS_WITH_KEY[0])
         mock_client = mocker.MagicMock()
         mock_client.balance.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = _Runner(mix_stderr=False).invoke(app, ["chain", "balance", "--json"])
 
@@ -7976,7 +7976,7 @@ class TestChainErrorRedaction:
 
     def test_not_verified_reason(self, mocker):
         """The "reason" of a not-verified write, in text and in --json."""
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         reason = f"504 Server Error: Gateway Timeout for url: {RPC_URLS_WITH_KEY[0]}"
         error = TransactionNotVerifiedError(
@@ -7990,7 +7990,7 @@ class TestChainErrorRedaction:
         )
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
         assert result.exit_code == 1, result.output
@@ -8081,7 +8081,7 @@ class TestNonSecretUrlsKept:
         assert error.explorer_url == DUMMY_EXPLORER_URL
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
         assert f"Explorer:    {DUMMY_EXPLORER_URL}" in result.output
@@ -8091,7 +8091,7 @@ class TestNonSecretUrlsKept:
 
     @pytest.mark.parametrize("chain,key", [("base-sepolia", "faucet_url"), ("base", "bridge_url")])
     def test_faucet_and_bridge_urls(self, mocker, chain, key):
-        from swarm_provenance_uploader.chain.provider import CHAIN_PRESETS
+        from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
 
         url = CHAIN_PRESETS[chain][key]
         mock_client = mocker.MagicMock()
@@ -8102,7 +8102,7 @@ class TestNonSecretUrlsKept:
             estimated_cost_wei=1,
             chain_name=chain,
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
         assert url in result.output
@@ -8143,7 +8143,7 @@ class TestJsonStdoutOnChainErrors:
         kwargs = {"tx_hash": DUMMY_TX_HASH} if error == "ChainTransactionError" else {}
         mock_client = mocker.MagicMock()
         getattr(mock_client, method).side_effect = getattr(exceptions, error)("failed", **kwargs)
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = _Runner(mix_stderr=False).invoke(app, args)
 
@@ -8163,7 +8163,7 @@ class TestUnexpectedChainErrorVerbose:
 
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = fail
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return _Runner(mix_stderr=False).invoke(app, args)
 
     def test_default_is_one_line(self, mocker):
@@ -8204,7 +8204,7 @@ class TestMergeErrorLinesOnStderr:
         mock_client.merge_transform.side_effect = exceptions.DataNotRegisteredError(
             "not registered", data_hash="a" * 64
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = _Runner(mix_stderr=False).invoke(
             app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64, "--json"]
@@ -8222,7 +8222,7 @@ class TestRpcRejectionIsNotConnectionError:
     def _invoke(self, mocker, error):
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return runner.invoke(app, ["chain", "verify", DUMMY_SWARM_REF])
 
     def test_web3_rpc_error_uses_node_message(self, mocker):
@@ -8404,7 +8404,7 @@ class TestStampsExtendPaid:
         mock_client.extend_stamp_details.return_value = StampExtensionResponse(batchID=DUMMY_STAMP)
         if effect is not None:
             mock_client.extend_stamp_details.side_effect = effect
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         result = runner.invoke(app, [*global_args, "stamps", "extend", DUMMY_STAMP, *args])
         return result, mock_client, constructor
 
@@ -8479,7 +8479,7 @@ class TestStampsExtendPaid:
                                                         **self.PAYMENT)
         mock_client = mocker.MagicMock()
         mock_client.extend_stamp_details.side_effect = err
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         result = CliRunner(mix_stderr=False).invoke(
             app, ["--x402", "stamps", "extend", DUMMY_STAMP, "--duration-hours", "48"])
         assert result.exit_code == 0, result.output
@@ -8632,7 +8632,7 @@ class TestSendOutcomeUnknown:
     STEP_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + STEP_TX
 
     def _error(self, event="DataAccessed", reason="connection reset"):
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         return TransactionOutcomeUnknownError(
             f"Outcome unknown: transaction {self.STEP_TX} was sent, but the connection "
@@ -8648,7 +8648,7 @@ class TestSendOutcomeUnknown:
     def test_single_command_text(self, mocker):
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = self._error()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
@@ -8669,7 +8669,7 @@ class TestSendOutcomeUnknown:
         error.explorer_url = None
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
@@ -8686,7 +8686,7 @@ class TestSendOutcomeUnknown:
     def test_single_command_json(self, mocker):
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = self._error()
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF, "--json"])
 
@@ -8704,7 +8704,7 @@ class TestSendOutcomeUnknown:
         error.expected_count = 2
         mock_client = mocker.MagicMock()
         mock_client.access.side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
         assert f"chain wait {self.STEP_TX} --event DataRegistered --count 2" in result.output
@@ -8721,7 +8721,7 @@ class TestSendOutcomeUnknown:
         mock_client.access.side_effect = self._error(
             reason=f"Max retries exceeded for {RPC_URLS_WITH_KEY[0]}"
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         for args in ([], ["--json"]):
             result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF] + args)
@@ -8729,7 +8729,7 @@ class TestSendOutcomeUnknown:
             assert RPC_KEY not in result.output
 
     def test_composite_step(self, mocker):
-        from swarm_provenance_uploader.models import TransformResult
+        from swarm_provenance_cli.models import TransformResult
 
         transform_tx = "0x" + "b2" * 32
         mock_client = mocker.MagicMock()
@@ -8738,7 +8738,7 @@ class TestSendOutcomeUnknown:
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
         mock_client.set_status.side_effect = self._error("DataStatusChanged")
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         args = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
 
         result = runner.invoke(app, args)
@@ -8761,7 +8761,7 @@ class TestSendOutcomeUnknown:
         assert "error" not in output
 
     def _protect_client(self, mocker):
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
@@ -8779,7 +8779,7 @@ class TestSendOutcomeUnknown:
             tx_hash=self.TRANSFORM_TX, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
     ANCHOR_TX = "0x" + "a1" * 32
@@ -8823,7 +8823,7 @@ class TestSendOutcomeUnknown:
         assert output["restrict"] is None
 
     def _not_verified(self):
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         return TransactionNotVerifiedError(
             f"Not verified: transaction {self.STEP_TX} was mined",
@@ -8852,7 +8852,7 @@ class TestSendOutcomeUnknown:
 
     @pytest.mark.parametrize("args", ["PROTECT", "TRANSFORM"])
     def test_restrict_hint_after_plain_failure_unchanged(self, mocker, args):
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         client = self._protect_client(mocker)
         client.set_status.side_effect = ChainTransactionError("reverted", tx_hash=self.STEP_TX)
@@ -9074,8 +9074,8 @@ class TestProtectAnchorStepErrorsRealClient:
 
     @pytest.fixture
     def rpc(self, monkeypatch, failing_rpc_server, no_web3_retry_sleep):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.models import ChainProvenanceRecord, DataStatusEnum
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
 
         monkeypatch.setenv("PROVENANCE_WALLET_KEY", "0x" + "a" * 64)
         monkeypatch.setitem(_chain_config, "chain", "base-sepolia")
@@ -9161,7 +9161,7 @@ class TestGatewayNullFieldsDisplay:
     def test_stamps_list_shows_unknown(self, mocker):
         mock_client = mocker.MagicMock()
         mock_client.list_stamps.return_value = StampListResponse(stamps=[self._stamp()], total_count=1)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "list"])
 
@@ -9172,7 +9172,7 @@ class TestGatewayNullFieldsDisplay:
     def test_stamps_info_shows_unknown(self, mocker):
         mock_client = mocker.MagicMock()
         mock_client.get_stamp.return_value = self._stamp()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "info", DUMMY_STAMP])
 
@@ -9187,7 +9187,7 @@ class TestGatewayNullFieldsDisplay:
         stamp = self._stamp().model_copy(update={"local": local})
         mock_client = mocker.MagicMock()
         mock_client.get_stamp.return_value = stamp
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["stamps", "info", DUMMY_STAMP])
 
@@ -9203,7 +9203,7 @@ class TestGatewayNullFieldsDisplay:
         mock_client = mocker.MagicMock()
         mock_client.get_stamp.return_value = stamp
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["upload", "--file", str(data_file), "--stamp-id", DUMMY_STAMP, "-v"])
 
@@ -9214,7 +9214,7 @@ class TestGatewayNullFieldsDisplay:
     def test_wallet_shows_unknown_balance(self, mocker):
         mock_client = mocker.MagicMock()
         mock_client.get_wallet.return_value = WalletResponse(walletAddress="0x" + "1" * 40, bzzBalance=None)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["wallet"])
 
@@ -9225,7 +9225,7 @@ class TestGatewayNullFieldsDisplay:
         mock_client = mocker.MagicMock()
         mock_client.get_chequebook.return_value = ChequebookResponse(
             chequebookAddress="0x" + "2" * 40, availableBalance=None, totalBalance=None)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["chequebook"])
 
@@ -9266,7 +9266,7 @@ class TestStampUtilizationPercent:
         mock_client = mocker.MagicMock()
         mock_client.list_stamps.return_value = StampListResponse(stamps=[stamp], total_count=1)
         mock_client.get_stamp.return_value = stamp
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.stdout
         return result.stdout
@@ -9292,7 +9292,7 @@ class TestStampUtilizationPercent:
         assert "1%" not in out
 
     def test_gateway_stamp_parses_utilization_percent(self, requests_mock):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         gw = "https://test.gateway.io"
         requests_mock.get(f"{gw}/api/v1/stamps/{DUMMY_STAMP}", json={
@@ -9314,7 +9314,7 @@ class TestReceiptTimeoutAndReplaced:
     STEP_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + STEP_TX
 
     def _timeout(self, event="DataAccessed", count=1, tx_hash=None):
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         tx_hash = tx_hash or self.STEP_TX
         return ReceiptTimeoutError(
@@ -9340,7 +9340,7 @@ class TestReceiptTimeoutAndReplaced:
         assert "may have been sent" not in result.output
 
     def _replaced(self, event="DataAccessed"):
-        from swarm_provenance_uploader.exceptions import TransactionReplacedError
+        from swarm_provenance_cli.exceptions import TransactionReplacedError
 
         return TransactionReplacedError(
             f"Replaced: transaction {self.STEP_TX} was not mined",
@@ -9355,7 +9355,7 @@ class TestReceiptTimeoutAndReplaced:
     def _client(self, mocker, method, error):
         mock_client = mocker.MagicMock()
         getattr(mock_client, method).side_effect = error
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
     WRITES = [
@@ -9444,7 +9444,7 @@ class TestReceiptTimeoutAndReplaced:
     TRANSFORM = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
 
     def _composite_client(self, mocker):
-        from swarm_provenance_uploader.models import (
+        from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
@@ -9458,7 +9458,7 @@ class TestReceiptTimeoutAndReplaced:
             tx_hash="0x" + "b2" * 32, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
-        mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
     @pytest.mark.parametrize("args", ["PROTECT", "TRANSFORM"])
@@ -9494,7 +9494,7 @@ class TestReceiptTimeoutAndReplaced:
         client.set_status.assert_not_called()
 
     def test_composite_not_recorded_exits_1(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = self._composite_client(mocker)
         client.set_status.side_effect = TransactionNotRecordedError(
@@ -9514,7 +9514,7 @@ class TestChainWait:
     EXPLORER = "https://base-sepolia.blockscout.com/tx/" + TX
 
     def _client(self, mocker, result=None, error=None):
-        from swarm_provenance_uploader.models import TransactionWaitResult
+        from swarm_provenance_cli.models import TransactionWaitResult
 
         mock_client = mocker.MagicMock()
         if error is not None:
@@ -9525,7 +9525,7 @@ class TestChainWait:
                 explorer_url=self.EXPLORER, event="DataRegistered", emitted_count=1,
             )
         get_client = mocker.patch(
-            "swarm_provenance_uploader.cli._get_chain_client", return_value=mock_client
+            "swarm_provenance_cli.cli._get_chain_client", return_value=mock_client
         )
         return mock_client, get_client
 
@@ -9556,7 +9556,7 @@ class TestChainWait:
         }
 
     def test_without_event_and_with_options(self, mocker):
-        from swarm_provenance_uploader.models import TransactionWaitResult
+        from swarm_provenance_cli.models import TransactionWaitResult
 
         client, _ = self._client(mocker, result=TransactionWaitResult(
             tx_hash=self.TX, block_number=1, gas_used=2, status=1, explorer_url=None,
@@ -9595,7 +9595,7 @@ class TestChainWait:
         client.wait_for_transaction.assert_not_called()
 
     def test_reverted(self, mocker):
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         self._client(mocker, error=ChainTransactionError("Transaction reverted (status=0)", tx_hash=self.TX))
 
@@ -9610,7 +9610,7 @@ class TestChainWait:
         assert output["tx_hash"] == self.TX
 
     def test_not_recorded(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         self._client(mocker, error=TransactionNotRecordedError(
             "Not recorded", tx_hash=self.TX, event_name="DataRegistered", expected_count=2,
@@ -9625,7 +9625,7 @@ class TestChainWait:
         assert output["emitted_count"] == 1
 
     def test_not_verified(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionNotVerifiedError
+        from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
 
         self._client(mocker, error=TransactionNotVerifiedError(
             "Not verified", tx_hash=self.TX, event_name="DataRegistered", expected_count=1,
@@ -9638,7 +9638,7 @@ class TestChainWait:
         assert json.loads(result.stdout)["error"] == "not_verified"
 
     def test_still_pending(self, mocker):
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         self._client(mocker, error=ReceiptTimeoutError(
             "Not confirmed yet", tx_hash=self.TX, event_name="DataRegistered", expected_count=1,
@@ -9664,7 +9664,7 @@ class TestChainWait:
         assert output["timeout"] == 30
 
     def test_replaced(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionReplacedError
+        from swarm_provenance_cli.exceptions import TransactionReplacedError
 
         self._client(mocker, error=TransactionReplacedError(
             "Replaced", tx_hash=self.TX, event_name=None, expected_count=1,
@@ -9682,7 +9682,7 @@ class TestChainWait:
         assert output["nonce"] == 7
 
     def test_not_found(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionNotFoundError
+        from swarm_provenance_cli.exceptions import TransactionNotFoundError
 
         self._client(mocker, error=TransactionNotFoundError(
             "Not found", tx_hash=self.TX, explorer_url=self.EXPLORER,
@@ -9703,7 +9703,7 @@ class TestChainWait:
 
     def test_connection_error_is_pending(self, mocker):
         """No RPC left during the wait: the transaction may still be pending, so exit 3 (#240 review)."""
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         client, _ = self._client(mocker, error=ChainConnectionError("refused", rpc_url=RPC_URLS_WITH_KEY[0]))
         client._provider.get_explorer_tx_url.return_value = self.EXPLORER
@@ -9717,7 +9717,7 @@ class TestChainWait:
         assert RPC_KEY not in result.output
 
     def test_connection_error_json(self, mocker):
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         client, _ = self._client(mocker, error=ChainConnectionError(
             f"Max retries exceeded for {RPC_URLS_WITH_KEY[0]}", rpc_url=RPC_URLS_WITH_KEY[0],
@@ -9735,7 +9735,7 @@ class TestChainWait:
         assert RPC_KEY not in result.stdout
 
     def test_connection_error_json_wait_command_with_event(self, mocker):
-        from swarm_provenance_uploader.exceptions import ChainConnectionError
+        from swarm_provenance_cli.exceptions import ChainConnectionError
 
         self._client(mocker, error=ChainConnectionError("refused"))
 
@@ -9752,7 +9752,7 @@ class TestChainWait:
     ])
     def test_other_chain_error_json(self, mocker, error_name, error_key):
         """A JSON-RPC rejection or a validation error gives JSON on stdout too (#240 review 2)."""
-        from swarm_provenance_uploader import exceptions as exc
+        from swarm_provenance_cli import exceptions as exc
 
         self._client(mocker, error=getattr(exc, error_name)(f"The RPC rejected the request: {RPC_URLS_WITH_KEY[0]}"))
 
@@ -9768,7 +9768,7 @@ class TestChainWait:
         assert "rejected" in result.output
 
     def test_not_found_stays_exit_1(self, mocker):
-        from swarm_provenance_uploader.exceptions import TransactionNotFoundError
+        from swarm_provenance_cli.exceptions import TransactionNotFoundError
 
         self._client(mocker, error=TransactionNotFoundError("Not found", tx_hash=self.TX))
 
@@ -9794,16 +9794,16 @@ class TestReplacedAdviceOneSource:
         (None, "unknown"), ("RoleGranted", "unknown"),
     ])
     def test_kind(self, event, kind):
-        from swarm_provenance_uploader.chain.exceptions import replaced_check_kind
+        from swarm_provenance_cli.chain.exceptions import replaced_check_kind
 
         assert replaced_check_kind(event) == kind
 
     def test_cli_follows_the_shared_decision(self, mocker):
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
-        mocker.patch("swarm_provenance_uploader.chain.exceptions.replaced_check_kind", return_value="delegate")
+        mocker.patch("swarm_provenance_cli.chain.exceptions.replaced_check_kind", return_value="delegate")
         assert "delegate state" in cli._replaced_cli_advice("DataRegistered")
-        mocker.patch("swarm_provenance_uploader.chain.exceptions.replaced_check_kind", return_value="record")
+        mocker.patch("swarm_provenance_cli.chain.exceptions.replaced_check_kind", return_value="record")
         assert "chain get" in cli._replaced_cli_advice("DelegateAuthorized")
 
 
@@ -9847,7 +9847,7 @@ def _json_result(**fields):
 
 
 def _active_record():
-    from swarm_provenance_uploader.models import DataStatusEnum
+    from swarm_provenance_cli.models import DataStatusEnum
 
     record = _json_result(status="ACTIVE")
     record.status = DataStatusEnum.ACTIVE
@@ -9886,7 +9886,7 @@ def _successful_chain_client(mocker):
         getattr(client, method).return_value = _json_result()
     client.get.return_value = _active_record()
     client.get_provenance_chain.return_value = [_json_result()]
-    mocker.patch("swarm_provenance_uploader.cli._get_chain_client", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=client)
     return client
 
 
@@ -9895,7 +9895,7 @@ class TestJsonModeHelper:
 
     def test_restores_stdout_after_normal_exit(self):
         import sys
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         before = sys.stdout
         with cli._json_mode(True):
@@ -9908,7 +9908,7 @@ class TestJsonModeHelper:
                              ids=["exception", "typer-exit", "keyboard-interrupt"])
     def test_restores_stdout_when_the_command_raises(self, error):
         import sys
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         before = sys.stdout
         with pytest.raises(type(error)):
@@ -9920,7 +9920,7 @@ class TestJsonModeHelper:
 
     def test_off_does_not_redirect(self):
         import sys
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         before = sys.stdout
         with cli._json_mode(False):
@@ -9929,7 +9929,7 @@ class TestJsonModeHelper:
             assert cli._json_output["written"] is False
 
     def test_json_error_prints_once(self, capsys):
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         with cli._json_mode(True):
             cli._json_error("chain_error", "first")
@@ -9957,7 +9957,7 @@ class TestJsonStdoutHasOnlyTheDocument:
     """With --json, progress and debug lines go to stderr (#211)."""
 
     def _collection_client(self, mocker, purchase_effect=None):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
@@ -9968,7 +9968,7 @@ class TestJsonStdoutHasOnlyTheDocument:
         client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP)
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="Manifest uploaded")
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         return client
 
     def _upload_collection(self, *args, user_input=None):
@@ -9989,7 +9989,7 @@ class TestJsonStdoutHasOnlyTheDocument:
     ], ids=["existing-stamp", "pool", "bought", "verbose"])
     def test_upload_collection_progress_goes_to_stderr(self, mocker, args, progress):
         client = self._collection_client(mocker)
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
 
         result = self._upload_collection([*args, "--json"])
 
@@ -10004,7 +10004,7 @@ class TestJsonStdoutHasOnlyTheDocument:
         """The x402 prompt and its answer line are on stderr; stdout is the document."""
         _x402_config.update(enabled=True)
         client = self._collection_client(mocker)
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
 
         def purchase(**kwargs):
             pay = constructor.call_args.kwargs["x402_payment_callback"]
@@ -10028,7 +10028,7 @@ class TestJsonStdoutHasOnlyTheDocument:
             return DUMMY_STAMP
 
         client = self._collection_client(mocker, purchase_effect=purchase)
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
 
         result = self._upload_collection(["-v", "--json"])
 
@@ -10057,7 +10057,7 @@ class TestJsonStdoutHasOnlyTheDocument:
 
 def _chain_error(kind):
     """A chain error of the given kind, built fresh for each test."""
-    from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+    from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
     return {
         "connection": lambda: exceptions.ChainConnectionError(
@@ -10173,7 +10173,7 @@ class TestJsonErrorDocuments:
             "data_hash": DUMMY_SWARM_REF}
 
     def test_protect_not_active_is_one_document(self, mocker):
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.models import DataStatusEnum
 
         client = _successful_chain_client(mocker)
         client.get.return_value.status = DataStatusEnum.RESTRICTED
@@ -10288,7 +10288,7 @@ class TestJsonChainSetupErrors:
     def test_missing_web3(self, command_id, args, method, monkeypatch):
         """web3 not installed: ChainProvider raises ChainConfigurationError from an ImportError."""
         import sys
-        from swarm_provenance_uploader.chain import provider
+        from swarm_provenance_cli.chain import provider
 
         monkeypatch.setattr(provider, "_Web3", None)
         monkeypatch.setitem(sys.modules, "web3", None)
@@ -10304,7 +10304,7 @@ class TestJsonChainSetupErrors:
     def test_chain_client_module_missing(self, command_id, args, method, monkeypatch):
         import sys
 
-        monkeypatch.setitem(sys.modules, "swarm_provenance_uploader.core.chain_client", None)
+        monkeypatch.setitem(sys.modules, "swarm_provenance_cli.core.chain_client", None)
 
         result = _json_runner().invoke(app, [*args, "--json"])
 
@@ -10318,15 +10318,15 @@ class TestJsonUploadCollectionErrors:
     """upload-collection --json: every error is one JSON document on stdout (#211)."""
 
     def _client(self, mocker):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
         client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP)
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="Manifest uploaded")
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         return client
 
     def _invoke(self, *args, directory="mydir", files=True, global_args=()):
@@ -10365,13 +10365,13 @@ class TestJsonUploadCollectionErrors:
 
     def test_directory_scan_fails(self, mocker):
         self._client(mocker)
-        mocker.patch("swarm_provenance_uploader.cli.file_utils.calculate_directory_hash_and_files",
+        mocker.patch("swarm_provenance_cli.cli.file_utils.calculate_directory_hash_and_files",
                      side_effect=ValueError("symlink outside the directory"))
         self._assert_error(self._invoke(), "invalid_input")
 
     def test_tar_fails(self, mocker):
         self._client(mocker)
-        mocker.patch("swarm_provenance_uploader.cli.file_utils.create_tar_from_directory",
+        mocker.patch("swarm_provenance_cli.cli.file_utils.create_tar_from_directory",
                      side_effect=OSError("disk full"))
         assert self._assert_error(self._invoke(), "upload_failed")["step"] == "archive"
 
@@ -10412,7 +10412,7 @@ class TestJsonUploadCollectionErrors:
 
     def test_invalid_env_auto_pay_limit(self, mocker):
         _x402_config.update(enabled=True, max_auto_pay_usd="nan")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         self._assert_error(self._invoke(), "configuration_error")
 
 
@@ -10427,7 +10427,7 @@ class TestStampsExtendExpiry:
         client = mocker.MagicMock()
         client.extend_stamp_details.return_value = StampExtensionResponse(
             batchID=DUMMY_STAMP, message="Postage stamp extended successfully", expires_at=expires_at)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         return runner.invoke(app, ["stamps", "extend", DUMMY_STAMP, "--duration-hours", "48"])
 
     def test_prints_the_expiry_the_gateway_reported(self, mocker):
@@ -10496,7 +10496,7 @@ class TestJsonReviewRound1:
         client.purchase_stamp.side_effect = exceptions.PaymentDeliveredNotStoredError(
             "succeeded and was paid once", transaction="0x" + "cd" * 32, payer=DUMMY_ADDRESS,
             code="IDEMPOTENCY_KEY_DELIVERED_NOT_STORED", idempotency_key="retry-9")
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
             import os
@@ -10530,7 +10530,7 @@ class TestJsonReviewRound1:
             raise KeyboardInterrupt()
 
         client.balance.side_effect = exceptions.ChainConnectionError("down", rpc_url=None)
-        mocker.patch("swarm_provenance_uploader.cli._print_chain_traceback", side_effect=fail)
+        mocker.patch("swarm_provenance_cli.cli._print_chain_traceback", side_effect=fail)
 
         result = _json_runner().invoke(app, ["chain", "balance", "--json"])
 
@@ -10549,7 +10549,7 @@ class TestJsonReviewRound1:
     @pytest.mark.parametrize("method,step", [("purchase_stamp", "stamp"), ("upload_manifest", "upload")])
     @pytest.mark.parametrize("json_flag", [True, False], ids=["json", "text"])
     def test_upload_failed_messages_are_redacted(self, mocker, method, step, json_flag):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
@@ -10557,8 +10557,8 @@ class TestJsonReviewRound1:
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="ok")
         getattr(client, method).side_effect = RuntimeError(f"refused by {RPC_URLS_WITH_KEY[0]}")
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
             import os
@@ -10597,7 +10597,7 @@ class TestJsonOnlyForCommandsWithJson:
 
     def test_json_as_an_option_value_of_upload(self, mocker):
         """upload --std --json: "--json" is the standard's name; the payment error stays text."""
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient").return_value.purchase_stamp.side_effect = (
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient").return_value.purchase_stamp.side_effect = (
             exceptions.PaymentRequiredError("402 from the gateway"))
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
@@ -10666,7 +10666,7 @@ class TestJsonReviewRound2:
         assert "does not take a value" in re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
 
     def _upload(self, mocker, *args, upload_error=None):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
@@ -10674,8 +10674,8 @@ class TestJsonReviewRound2:
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="ok")
         client.upload_manifest.side_effect = upload_error
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
             import os
@@ -10751,15 +10751,15 @@ class TestJsonReviewRound3:
         assert _one_json_document(result)["error"] == "invalid_input"
 
     def _collection(self, mocker, *args, setup=None):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
         client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP)
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="ok")
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         if setup:
             setup(mocker)
         runner_ = _json_runner()
@@ -10772,18 +10772,18 @@ class TestJsonReviewRound3:
 
     @staticmethod
     def _unreadable(mocker):
-        mocker.patch("swarm_provenance_uploader.cli.file_utils.calculate_directory_hash_and_files",
+        mocker.patch("swarm_provenance_cli.cli.file_utils.calculate_directory_hash_and_files",
                      side_effect=PermissionError(13, "Permission denied", "mydir/a.txt"))
 
     @staticmethod
     def _tar_error(mocker):
         import tarfile
-        mocker.patch("swarm_provenance_uploader.cli.file_utils.create_tar_from_directory",
+        mocker.patch("swarm_provenance_cli.cli.file_utils.create_tar_from_directory",
                      side_effect=tarfile.TarError(f"bad member, see {RPC_URLS_WITH_KEY[0]}"))
 
     @staticmethod
     def _hashing_bug(mocker):
-        mocker.patch("swarm_provenance_uploader.cli.file_utils.calculate_directory_hash_and_files",
+        mocker.patch("swarm_provenance_cli.cli.file_utils.calculate_directory_hash_and_files",
                      side_effect=RuntimeError("hash state lost"))
 
     @pytest.mark.parametrize("setup,step,text", [
@@ -10811,7 +10811,7 @@ class TestJsonReviewRound3:
 
 def _code_scenarios():
     """One run per error code: (code, function(mocker) -> result)."""
-    from swarm_provenance_uploader.exceptions import (
+    from swarm_provenance_cli.exceptions import (
         ReceiptTimeoutError, TransactionNotRecordedError, TransactionNotVerifiedError,
         TransactionOutcomeUnknownError, TransactionReplacedError)
 
@@ -10835,21 +10835,21 @@ def _code_scenarios():
 
     def missing_web3(mocker):
         import sys
-        from swarm_provenance_uploader.chain import provider
+        from swarm_provenance_cli.chain import provider
         mocker.patch.object(provider, "_Web3", None)
         mocker.patch.dict(sys.modules, {"web3": None})
         return _json_runner().invoke(app, ["chain", "balance", "--json"])
 
     def stamp_not_usable(mocker):
         def setup(m):
-            m.patch("swarm_provenance_uploader.cli._wait_for_stamp_usable.__defaults__", None)
+            m.patch("swarm_provenance_cli.cli._wait_for_stamp_usable.__defaults__", None)
         result = None
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
         client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP, usable=False)
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
             import os
@@ -10864,15 +10864,15 @@ def _code_scenarios():
             pass
 
         def run(mocker):
-            from swarm_provenance_uploader.models import ManifestUploadResponse
+            from swarm_provenance_cli.models import ManifestUploadResponse
             client = mocker.MagicMock()
             client.purchase_stamp.return_value = DUMMY_STAMP
             client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP)
             client.upload_manifest.return_value = ManifestUploadResponse(
                 reference=DUMMY_SWARM_REF, file_count=1, message="ok")
             getattr(client, method).side_effect = error()
-            mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-            mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+            mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+            mocker.patch("swarm_provenance_cli.cli.time.sleep")
             runner_ = _json_runner()
             with runner_.isolated_filesystem():
                 import os
@@ -10883,7 +10883,7 @@ def _code_scenarios():
         return run
 
     def not_active(mocker):
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.models import DataStatusEnum
         client = _successful_chain_client(mocker)
         client.get.return_value.status = DataStatusEnum.RESTRICTED
         return _json_runner().invoke(app, ["chain", "protect", DUMMY_SWARM_REF, "b" * 64, "--json"])
@@ -10954,7 +10954,7 @@ class TestJsonReviewRound4:
 
     def _collection(self, mocker, *args, error):
         def setup(m):
-            m.patch("swarm_provenance_uploader.cli.file_utils.calculate_directory_hash_and_files",
+            m.patch("swarm_provenance_cli.cli.file_utils.calculate_directory_hash_and_files",
                     side_effect=error)
         return TestJsonReviewRound3()._collection(mocker, *args, setup=setup)
 
@@ -11001,7 +11001,7 @@ class TestJsonReviewRound4:
         assert result.stdout == ""
 
     def test_upload_collection_wrapper_name(self):
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
         assert hasattr(cli, "_upload_collection_command")
         assert not hasattr(cli, "_json_command")
 
@@ -11079,7 +11079,7 @@ class TestJsonDetectionMatrix:
 
     @pytest.mark.parametrize("prefix", _MATRIX_PREFIXES, ids=[" ".join(p) or "(none)" for p in _MATRIX_PREFIXES])
     def test_matches_clicks_parse(self, prefix):
-        from swarm_provenance_uploader.cli import _JsonErrorsGroup
+        from swarm_provenance_cli.cli import _JsonErrorsGroup
 
         group = typer.main.get_command(app)
         assert isinstance(group, _JsonErrorsGroup)
@@ -11098,7 +11098,7 @@ class TestJsonDetectionRandom:
 
     def test_random_argv_match_clicks_parse(self):
         import random
-        from swarm_provenance_uploader.cli import _JsonErrorsGroup
+        from swarm_provenance_cli.cli import _JsonErrorsGroup
 
         pool = sorted({token for group in (_MATRIX_PREFIXES, _MATRIX_COMMANDS, _MATRIX_TAILS)
                        for argv in group for token in argv} | {"-", "-x", "-V", "--x402", "-vt"})
@@ -11200,7 +11200,7 @@ class TestChainLineageAndDuplicateCheckWithRealClient:
     ):
         """A v1 custom contract with no deploy block on a long chain exits 1, without a lineage (#231)."""
         from typer.testing import CliRunner as _Runner
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         _inject_real_exceptions(real_web3_exceptions)
         clear_registry()
@@ -11454,7 +11454,7 @@ class TestOutcomeUnknownAfterTheSend:
     def test_duplicate_send_json(self, real_web3_errors, mock_chain_deps, not_registered):
         """#229: the send answered "already known": the hash is the signed transaction's."""
         from typer.testing import CliRunner as _Runner
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
 
         _use_real_web3_errors(real_web3_errors)
         web3 = mock_chain_deps["web3_instance"]
@@ -11497,7 +11497,7 @@ class TestPaidRefusalBeforeSettlementCli:
 
     @pytest.fixture(autouse=True)
     def _approve_without_signing(self, mocker):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import _signed_header
 
         mocker.patch.object(GatewayClient, "_approve_payment",
@@ -11613,7 +11613,7 @@ class TestPaidResultUnreadableCli:
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
         for name, effect in behaviour.items():
             getattr(mock_client, name).side_effect = effect
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         return mock_client
 
     def _upload(self, *args):
@@ -11798,7 +11798,7 @@ class TestPaidPoolAcquireNotAcquiredCli:
     GW = "https://test.gateway.io"
 
     def test_reported_as_paid_and_not_delivered(self, mocker, requests_mock):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import _signed_header
 
         mocker.patch.object(GatewayClient, "_approve_payment",
@@ -11833,15 +11833,15 @@ class TestJsonPaymentPathsAfterMerge:
                    transaction="0x" + "cd" * 32, idempotency_key="key-216", status_code=201)
 
     def _client(self, mocker):
-        from swarm_provenance_uploader.models import ManifestUploadResponse
+        from swarm_provenance_cli.models import ManifestUploadResponse
 
         client = mocker.MagicMock()
         client.purchase_stamp.return_value = DUMMY_STAMP
         client.get_stamp.return_value = _usable_stamp(DUMMY_STAMP)
         client.upload_manifest.return_value = ManifestUploadResponse(
             reference=DUMMY_SWARM_REF, file_count=1, message="Manifest uploaded")
-        mocker.patch("swarm_provenance_uploader.cli._get_gateway_client_with_x402", return_value=client)
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        mocker.patch("swarm_provenance_cli.cli._get_gateway_client_with_x402", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         return client
 
     @staticmethod
@@ -11915,7 +11915,7 @@ class TestJsonPaymentPathsAfterMerge:
 
     def test_not_charged_503_purchase(self, mocker, requests_mock):
         """#215: a 503 sent before settlement is an ordinary error: upload_failed, nothing paid."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import SPEND_CEILING_503, _signed_header
 
         gateway = "https://test.gateway.io"
@@ -11953,7 +11953,7 @@ class TestJsonGasLimitSettingAfterMerge:
     ], ids=["anchor", "transform", "protect"])
     def test_one_document(self, monkeypatch, mocker, args):
         monkeypatch.setitem(_chain_config, "gas_limit_error", self.ERROR)
-        chain_client_class = mocker.patch("swarm_provenance_uploader.core.chain_client.ChainClient")
+        chain_client_class = mocker.patch("swarm_provenance_cli.core.chain_client.ChainClient")
 
         result = _json_runner().invoke(app, [*args, "--json"])
 
@@ -11998,7 +11998,7 @@ class TestJsonChainPathsAfterMerge:
 
     def test_deploy_block_after_chain_head(self, real_web3_exceptions, mock_chain_deps, monkeypatch):
         """DeployBlockError while the lineage is read (#231): configuration_error."""
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         _inject_real_exceptions(real_web3_exceptions)
         clear_registry()
@@ -12493,8 +12493,8 @@ PROD_GATEWAY = "https://provenance-gateway.datafund.io"
 class TestNetworkFollowsGatewayCli:
     @staticmethod
     def _gateway_kwargs(mocker, args):
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
-        mocker.patch("swarm_provenance_uploader.cli.time.sleep")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        mocker.patch("swarm_provenance_cli.cli.time.sleep")
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -12541,8 +12541,8 @@ class TestNetworkFollowsGatewayCli:
 def _mainnet_x402_stub(mocker, amount="50000"):
     """A stand-in X402Client offering one base option; signing is recorded, never real."""
     from unittest.mock import MagicMock
-    from swarm_provenance_uploader.core.gateway_client import GatewayClient
-    from swarm_provenance_uploader.models import X402PaymentOption
+    from swarm_provenance_cli.core.gateway_client import GatewayClient
+    from swarm_provenance_cli.models import X402PaymentOption
 
     x402 = MagicMock()
     x402.select_payment_option.return_value = X402PaymentOption(
@@ -12731,7 +12731,7 @@ class TestX402BalanceFollowsGateway:
         _x402_config.update(network=None, network_source=None)
         monkeypatch.setenv("X402_PRIVATE_KEY", "0x" + "a" * 64)  # gitleaks:allow (dummy test key)
         monkeypatch.delenv("X402_PRIVATE_KEY_ENV", raising=False)
-        with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+        with patch("swarm_provenance_cli.core.x402_client.X402Client") as client_class:
             client_class.return_value.get_usdc_balance.return_value = (1_000_000, 1.0)
             client_class.return_value.wallet_address = "0x742d35Cc6634C0532925a3b844Bc9e7595f8fE00"
             result = runner.invoke(app, [*gateway_args, "x402", "balance"])
@@ -12768,8 +12768,8 @@ class TestMismatchCommandKeepsTheGatewayCli:
         ("base", "base-sepolia", "base-sepolia"),
     ])
     def test_gateway_url_in_the_rerun_command(self, requests_mock, mocker, configured, offered, flag):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
         x402.network = configured
@@ -12808,7 +12808,7 @@ class TestX402ProtocolCli:
         mock_client.upload_data.return_value = DUMMY_SWARM_REF
         for name, effect in behaviour.items():
             getattr(mock_client, name).side_effect = effect
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         with runner.isolated_filesystem():
             with open("d.txt", "w") as f:
                 f.write("d")
@@ -12854,7 +12854,7 @@ class TestX402ProtocolCli:
 
     def test_invalid_env_setting_with_json(self, mocker):
         _x402_config["protocol"] = "both"
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         runner_ = _json_runner()
         with runner_.isolated_filesystem():
             import os
@@ -12887,7 +12887,7 @@ class TestX402ProtocolCli:
 
     def test_version_mismatch_on_retry_shows_message_and_hint(self, mocker):
         """End to end through the library: 409 IDEMPOTENCY_KEY_VERSION_MISMATCH (#249)."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         message = ("The first request with this Idempotency-Key was paid once, with x402 v1, "
                    "and its result is stored.\x1b[2K This payment was not charged.")
@@ -12911,7 +12911,7 @@ class TestX402ProtocolCli:
     @pytest.mark.parametrize("accepted", [True, False])
     def test_version_mismatch_with_the_real_gateway_message(self, mocker, accepted):
         """Each piece of advice once, with swarm_connect's own message (#249, review round 2)."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import GATEWAY_MISMATCH_MESSAGES
 
         answer = {"detail": {"code": "IDEMPOTENCY_KEY_VERSION_MISMATCH",
@@ -12934,7 +12934,7 @@ class TestX402ProtocolCli:
 
 class TestX402StatusProtocol:
     def _status(self, monkeypatch, versions, *args):
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         seen = []
 
@@ -13020,8 +13020,8 @@ class TestX402VersionThroughTheCli:
             headers={"PAYMENT-REQUIRED": _v2_header()})
 
     def _parsing_x402_client(self, mocker, protocol="auto"):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
-        from swarm_provenance_uploader.core.x402_client import USDC_CONTRACTS, X402Client
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.x402_client import USDC_CONTRACTS, X402Client
 
         x402 = object.__new__(X402Client)  # no wallet: nothing can be signed
         x402.protocol = protocol  # what --x402-protocol gives a real client
@@ -13530,8 +13530,8 @@ class TestMainnetCapWithV2OffersCli:
         pytest.importorskip("eth_account")
         pytest.importorskip("web3")
         from eth_utils import keccak
-        from swarm_provenance_uploader.core import x402_client
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core import x402_client
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import V2_MAINNET_ONLY, V2_TEST_KEY_TEXT
 
         x402_client._eth_account = x402_client._web3 = None
@@ -13573,7 +13573,7 @@ class TestPaidRedirectCli:
 
     @pytest.fixture(autouse=True)
     def _approve_without_signing(self, mocker):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
         from tests.test_gateway_client import _signed_header
 
         mocker.patch.object(GatewayClient, "_approve_payment",
@@ -13634,7 +13634,7 @@ class TestPaidRedirectCli:
 
     def test_redirected_first_request_is_not_paid(self, requests_mock):
         """The unpaid first request is not followed either, so another host cannot ask for payment."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         target = self._target(requests_mock)
         requests_mock.post(f"{self.GW}/api/v1/stamps/", **self._redirect(307))
@@ -13708,7 +13708,7 @@ class TestDownloadRawRecord:
         mock_client = mocker.MagicMock()
         # Sent as UTF-8 text, as the gateway serves the stored bytes
         mock_client.download_data.return_value = json.dumps(record, ensure_ascii=False).encode("utf-8")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
 
     def test_fixture_matches_the_hand_written_canonical_form(self):
@@ -13820,7 +13820,7 @@ class TestDownloadRawRecordSignature:
     def _download(self, mocker, tmp_path, record, *args):
         mock_client = mocker.MagicMock()
         mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
 
     @pytest.mark.parametrize("data", [RAW_NESTED, None, [1, "ü"], "a JSON string"])
@@ -13842,7 +13842,7 @@ class TestDownloadRawRecordSignature:
     def test_raw_record_signature_from_the_gateway_notary_verifies(self, mocker, tmp_path):
         """Without a pin, the expected signer is the notary of the gateway that served it."""
         from eth_account import Account
-        from swarm_provenance_uploader.models import NotaryInfoResponse
+        from swarm_provenance_cli.models import NotaryInfoResponse
 
         notary = Account.create()
         record = _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, notary)])
@@ -13850,7 +13850,7 @@ class TestDownloadRawRecordSignature:
         mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
         mock_client.get_notary_info.return_value = NotaryInfoResponse(
             enabled=True, available=True, address=notary.address, message=None)
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=mock_client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         result = runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path)])
 
