@@ -171,7 +171,7 @@ Upload a folder as a collection, with JSON output:
 
 ```bash
 mkdir coll && echo a > coll/a.txt && echo b > coll/b.txt
-$cli --free upload-collection coll --json
+$cli --free upload-collection coll --usePool --json
 ```
 
 The output must be exactly one JSON document that contains the reference.
@@ -447,7 +447,7 @@ The workflow file name `publish.yml` and the environment names `pypi` and `testp
 3. On GitHub: **Settings** > **Environments** > **New environment** `pypi`.
    - Add required reviewers: the maintainers who approve releases.
    - With two or more maintainers, also select **Prevent self-review**, so the person who pushed the tag cannot approve the release alone.
-   - Under **Deployment branches and tags**, allow only tags that match `v*.*.*`.
+   - Under **Deployment branches and tags**, select **Selected branches and tags**, then add a tag rule for `v*`. This is the environment's rule: only a run for a tag that matches `v*` can deploy to `pypi`. It is separate from the workflow's own trigger in `publish.yml`, `tags: ["v*.*.*"]`, which decides which pushed tags start the workflow at all.
    - Create `testpypi` too, without the tag rule, because a manual run starts from a branch. Reviewers are optional there.
    - Neither environment needs secrets. Trusted publishing uses OIDC (OpenID Connect): GitHub gives the job a short-lived identity token, and PyPI accepts it in place of an API token.
 4. Recommended: a tag ruleset. **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New tag ruleset**, for tags that match `v*`. Restrict creation, update and deletion, and add only the maintainers to the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval. The ruleset in use is named **Release tags**, and its bypass list is the repository admin role.
