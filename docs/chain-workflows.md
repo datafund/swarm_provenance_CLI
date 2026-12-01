@@ -133,7 +133,7 @@ swarm-prov-upload chain get abc123... --json
 
 Track how data evolves through transformations. Each transformation links an original hash to a derived hash with a description.
 
-How the CLI reads the links depends on the contract version (see [Contract versions](chain-setup.md#contract-versions)). On contract v2 and later, the links are in the contract state, and the CLI reads them there. Contract v1 does not store the links in its state: each link is only in a `DataTransformed` event. On v1, `chain get --follow` reads these events instead. When the contract's deploy block is known, the CLI keeps the events in an in-memory cache (`chain/event_cache.py`). The base-sepolia preset uses contract v4.
+The CLI reads the links from the contract state. Commands that read a record, such as `chain get`, `chain get --follow`, `chain verify` and `chain protect`, work on contract v3 and v4. The base-sepolia preset uses v4. On contract v1 and v2, reading a record fails with a decode error ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281); see [Contract versions](chain-setup.md#contract-versions)).
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -186,7 +186,7 @@ swarm-prov-upload chain transform bbb... ccc... --description "Aggregated by reg
 
 # 4. View the record of the original
 swarm-prov-upload chain get aaa...
-# On contract v2 and later, shows: transformations -> bbb... "Removed PII"
+# Shows: transformations -> bbb... "Removed PII"
 
 # 5. Walk the full transformation chain
 swarm-prov-upload chain get aaa... --follow
@@ -596,7 +596,7 @@ The `--follow` flag on `chain get` walks the full transformation chain using bre
 
   Chain: A ──> B ──> C ──> D
 
-  --follow              Returns: [A, B, C, D]     (up to 10 levels)
+  --follow              Returns: [A, B, C, D]     (up to 10 levels; new on development, not in v0.12.0)
   --follow --depth 2    Returns: [A, B, C]         (stops at depth 2)
   --follow --depth 1    Returns: [A, B]            (stops at depth 1)
   (no --follow)         Returns: A                 (single record, no chain)

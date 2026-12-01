@@ -676,10 +676,14 @@ class DataProvenanceContract:
         Get the full on-chain record for a data hash.
 
         The bundled ABI uses the v4 schema which includes ``storageRef``
-        and ``TransformationLink[]``.  On older contracts the ABI decoder
-        may fail.  On a contract without transformation links (contract
-        v1), we then fall back to ``dataRecords()`` (scalar fields only).
-        On contract v2 and later, the error is raised.
+        and ``TransformationLink[]``.  The record decodes on contract v3
+        and v4.  On contract v1 and v2 the decode fails (#281):
+        - On a contract with transformation links (v2), the error is
+          raised.
+        - On a contract without them (v1), the code tries a fallback to
+          ``dataRecords()`` (scalar fields only).  It currently fails too,
+          because the bundled ABI declares 6 outputs for ``dataRecords``
+          and v1 returns 5.
 
         Args:
             data_hash: 64-char hex hash.
@@ -691,8 +695,8 @@ class DataProvenanceContract:
             On v4 contracts, storageRef is ``bytes32`` and
             transformationLinks is ``TransformationLink[]``
             (list of tuples ``(bytes32, string)``).
-            On contract v1 the fallback returns bytes32(0) for
-            storageRef and empty lists for arrays.
+            The v1 fallback is meant to return bytes32(0) for storageRef
+            and empty lists for arrays; it currently fails (#281).
         """
         hash_bytes = _normalize_hash(data_hash)
         try:
@@ -706,16 +710,21 @@ class DataProvenanceContract:
             return self._get_data_record_v1_fallback(hash_bytes)
 
     def _get_data_record_v1_fallback(self, hash_bytes: bytes) -> Tuple:
-        """Reconstruct getDataRecord result for contract v1.
+        """Try to reconstruct the getDataRecord result for contract v1.
 
         The v4 ABI expects 8 fields. Unlike v4, contract v1 has no
         ``storageRef`` and stores transformations as ``string[]``.
-        Falls back to ``dataRecords()`` (scalar fields only — no arrays).
-        Accessors and transformations are returned as empty lists; storageRef
-        as zero bytes.
+        This reads ``dataRecords()`` (scalar fields only — no arrays) and
+        is meant to return accessors and transformations as empty lists,
+        and storageRef as zero bytes.
+
+        It currently fails on v1 (#281): the bundled ABI declares 6 outputs
+        for ``dataRecords``, v1 returns 5, and the call raises a decode
+        error before the length check below runs.
         """
         # dataRecords on v4 returns: (dataHash, owner, timestamp, dataType, storageRef, status)
-        # On a contract without storageRef it returns: (dataHash, owner, timestamp, dataType, status)
+        # On v1 it returns: (dataHash, owner, timestamp, dataType, status),
+        # which the bundled ABI cannot decode (#281)
         basic = self._contract.functions.dataRecords(hash_bytes).call()
         if len(basic) == 6:
             data_hash, owner, timestamp, data_type, storage_ref, status = basic
