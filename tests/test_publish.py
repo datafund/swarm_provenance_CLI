@@ -172,6 +172,55 @@ def test_the_sdist_distribution_name_must_be_swarm_provenance_cli(check_dist, tm
         f"the sdist's distribution name is {name!r}, expected 'swarm-provenance-cli'"]
 
 
+# The import package's name up to 0.13.0, built from parts so that this file
+# does not contain it (#112).
+OLD_PACKAGE = "swarm_provenance_" + "uploader"
+
+
+def test_the_wheels_top_level_package_is_swarm_provenance_cli(check_dist):
+    """The publish and CI package checks hold the wheel to the renamed package (#112)."""
+    assert check_dist.PACKAGE == "swarm_provenance_cli"
+    assert check_dist.ENTRY_POINT == "swarm-prov-upload = swarm_provenance_cli.cli:app"
+    assert all(required.startswith("swarm_provenance_cli/") for required in check_dist.REQUIRED)
+    pyproject = (ROOT / "pyproject.toml").read_text()
+    script = check_dist.ENTRY_POINT.split(" = ")
+    assert re.search(rf'(?m)^{re.escape(script[0])}\s*=\s*"{re.escape(script[1])}"\s*$', pyproject)
+
+
+@pytest.mark.parametrize("extra", [f"{OLD_PACKAGE}/__init__.py", f"{OLD_PACKAGE}/cli.py", f"{OLD_PACKAGE}.py"])
+def test_a_wheel_with_the_old_package_fails(check_dist, tmp_path, extra):
+    """A wheel that still ships the old import package (or an alias module) fails (#112)."""
+    _write_wheel(tmp_path, extra_files=(extra,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+def test_a_wheel_with_another_top_level_package_fails(check_dist, tmp_path):
+    _write_wheel(tmp_path, extra_files=("docs/__init__.py",))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level 'docs' is not the package "
+        "'swarm_provenance_cli'"]
+
+
+def test_an_sdist_with_the_old_package_fails(check_dist, tmp_path):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, extra_files=(f"{OLD_PACKAGE}/__init__.py",))
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0.tar.gz: top-level package {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+def test_the_command_must_target_swarm_provenance_cli(check_dist, tmp_path):
+    """An entry point that still names the old package fails (#112)."""
+    _write_wheel(tmp_path, entry_point=f"swarm-prov-upload = {OLD_PACKAGE}.cli:app")
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_cli.cli:app"]
+
+
 def test_the_command_must_be_declared(check_dist, tmp_path):
     _write_wheel(tmp_path, entry_point="other = swarm_provenance_cli.cli:app")
     _write_sdist(tmp_path)

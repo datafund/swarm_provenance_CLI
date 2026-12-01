@@ -67,6 +67,16 @@ def test_old_distribution_name_gives_no_hash(tmp_path):
     assert pkg._get_git_hash(tmp_path / "old") == ""
 
 
+def test_the_hash_is_looked_up_next_to_the_renamed_package(monkeypatch, tmp_path):
+    """By default _get_git_hash() looks in the directory that holds swarm_provenance_cli/ (#112)."""
+    seen = []
+    monkeypatch.setattr(pkg.Path, "read_text", lambda self, **_: seen.append(self) or "")
+    assert pkg._get_git_hash() == ""
+    package_dir = Path(pkg.__file__).resolve().parent
+    assert package_dir.name == "swarm_provenance_cli"
+    assert seen == [package_dir.parent / "pyproject.toml"]
+
+
 @needs_git
 def test_this_checkout_gives_its_hash():
     try:

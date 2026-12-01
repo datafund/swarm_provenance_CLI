@@ -27,6 +27,11 @@ NOT_ON_PYPI = re.compile(r"(?i)\bnot\s+(?:published\s+)?on\s+" + "Py" + "PI")
 
 
 def _tracked_files():
+    return [p for p in _all_tracked_files() if p.suffix in TEXT_SUFFIXES]
+
+
+def _all_tracked_files():
+    """Every tracked file, whatever its suffix (every file outside build and venv directories without git)."""
     try:
         out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         paths = [ROOT / line for line in out.splitlines()]
@@ -35,7 +40,7 @@ def _tracked_files():
         paths = [p for p in ROOT.rglob("*")
                  if not (set(p.relative_to(ROOT).parts) & skip)
                  and not any(part.endswith(".egg-info") for part in p.relative_to(ROOT).parts)]
-    return [p for p in paths if p.is_file() and p.suffix in TEXT_SUFFIXES]
+    return [p for p in paths if p.is_file()]
 
 
 def test_no_file_says_the_package_is_not_on_pypi():
@@ -100,18 +105,78 @@ def test_install_by_name_is_the_published_project():
     assert "swarm-provenance-" + "uploader" not in workflow
 
 
-def test_import_package_and_command_keep_their_names():
-    """Only the distribution name changed (#112)."""
+# The import package's name up to 0.13.0, built from parts so that this file
+# does not contain it (#112).
+OLD_PACKAGE = "swarm_provenance_" + "uploader"
+
+
+def test_the_import_package_is_swarm_provenance_cli():
+    """The import package was renamed without an alias; the command keeps its name (#112)."""
     _, pyproject = _project_table()
     assert re.search(r'(?m)^swarm-prov-upload\s*=\s*"swarm_provenance_cli\.cli:app"', pyproject)
+    assert re.search(r'(?m)^include\s*=\s*\["swarm_provenance_cli\*"\]\s*$', pyproject)
+    assert re.search(r'(?m)^"swarm_provenance_cli\.chain"\s*=\s*\["abi/\*\.json"\]\s*$', pyproject)
     assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
+    assert not (ROOT / OLD_PACKAGE).exists()
+    assert OLD_PACKAGE not in pyproject
+
+
+def test_the_checkout_provides_no_old_import_package():
+    """No compatibility alias: nothing in the checkout answers the old import (#112).
+
+    Looked up only in the checkout, so a different install of the old package
+    in the same environment does not count.
+    """
+    import importlib.machinery
+
+    assert importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(ROOT)]) is None
+    package = importlib.machinery.PathFinder.find_spec("swarm_provenance_cli", [str(ROOT)])
+    assert package is not None
+    assert importlib.machinery.PathFinder.find_spec(
+        OLD_PACKAGE, list(package.submodule_search_locations)) is None
+
+
+def _readme_rename_note():
+    readme = (ROOT / "README.md").read_text()
+    old = "swarm-provenance-" + "uploader"
+    notes = [line for line in readme.splitlines() if old in line]
+    assert len(notes) == 1
+    return notes[0]
 
 
 def test_readme_notes_the_old_distribution_name():
-    readme = (ROOT / "README.md").read_text()
-    old = "swarm-provenance-" + "uploader"
-    note = next(line for line in readme.splitlines() if old in line)
+    note = _readme_rename_note()
     assert "never" in note and "PyPI" in note
+
+
+def test_readme_notes_the_old_import_package():
+    """Up to 0.13.0 the import package had the old name; from the next release it is swarm_provenance_cli."""
+    note = _readme_rename_note()
+    assert f"Up to 0.13.0 the import package was `{OLD_PACKAGE}`" in note
+    assert "from the next release it is `swarm_provenance_cli`" in note
+    assert f"`import {OLD_PACKAGE}` no longer works" in note
+    assert "(`swarm-prov-upload`) is unchanged" in note
+
+
+def test_no_tracked_file_names_the_old_import_package():
+    """Only the changelog (history) and the README rename note keep the old import name (#112)."""
+    note = _readme_rename_note()
+    offenders = []
+    for path in _all_tracked_files():
+        if path.name == "CHANGELOG.md" and path.parent == ROOT:
+            continue
+        if OLD_PACKAGE in path.name or OLD_PACKAGE in str(path.relative_to(ROOT)):
+            offenders.append(str(path.relative_to(ROOT)))
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            text = path.read_bytes().decode("latin-1")
+        for number, line in enumerate(text.splitlines(), 1):
+            if OLD_PACKAGE in line and not (path == ROOT / "README.md" and line == note):
+                offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()[:120]}")
+    assert offenders == []
+
 
 
 def test_readme_install_by_name_follows_the_real_usdc_warning():
