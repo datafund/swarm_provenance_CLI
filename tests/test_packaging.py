@@ -110,6 +110,31 @@ def test_install_by_name_is_the_published_project():
 OLD_PACKAGE = "swarm_provenance_" + "uploader"
 
 
+def _has_python_sources(directory):
+    """True when the directory holds a .py file at any depth.
+
+    git does not delete the ignored __pycache__ directories of the old package
+    in an existing clone, so a directory with only bytecode does not count.
+    """
+    return Path(directory).is_dir() and any(Path(directory).rglob("*.py"))
+
+
+def _old_package_absent(locations):
+    """True when the old package cannot be imported from source in these directories.
+
+    A namespace spec (origin None) whose locations hold no .py file is the
+    leftover bytecode directory, not a package.
+    """
+    import importlib.machinery
+
+    spec = importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(p) for p in locations])
+    if spec is None:
+        return True
+    if spec.origin is not None:
+        return False
+    return not any(_has_python_sources(loc) for loc in spec.submodule_search_locations or ())
+
+
 def test_the_import_package_is_swarm_provenance_cli():
     """The import package was renamed without an alias; the command keeps its name (#112)."""
     _, pyproject = _project_table()
@@ -117,7 +142,7 @@ def test_the_import_package_is_swarm_provenance_cli():
     assert re.search(r'(?m)^include\s*=\s*\["swarm_provenance_cli\*"\]\s*$', pyproject)
     assert re.search(r'(?m)^"swarm_provenance_cli\.chain"\s*=\s*\["abi/\*\.json"\]\s*$', pyproject)
     assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
-    assert not (ROOT / OLD_PACKAGE).exists()
+    assert not _has_python_sources(ROOT / OLD_PACKAGE)
     assert OLD_PACKAGE not in pyproject
 
 
@@ -125,15 +150,14 @@ def test_the_checkout_provides_no_old_import_package():
     """No compatibility alias: nothing in the checkout answers the old import (#112).
 
     Looked up only in the checkout, so a different install of the old package
-    in the same environment does not count.
+    in the same environment does not count, and neither does leftover bytecode.
     """
     import importlib.machinery
 
-    assert importlib.machinery.PathFinder.find_spec(OLD_PACKAGE, [str(ROOT)]) is None
+    assert _old_package_absent([ROOT])
     package = importlib.machinery.PathFinder.find_spec("swarm_provenance_cli", [str(ROOT)])
     assert package is not None
-    assert importlib.machinery.PathFinder.find_spec(
-        OLD_PACKAGE, list(package.submodule_search_locations)) is None
+    assert _old_package_absent(package.submodule_search_locations)
 
 
 def test_leftover_bytecode_of_the_old_package_counts_as_absent(tmp_path):
