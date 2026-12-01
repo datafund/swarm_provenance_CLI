@@ -18,7 +18,10 @@
 # The CLI is also published on PyPI from 0.13.0. To install from there
 # instead, pin an exact version, for example
 #   pip install "swarm-provenance-uploader==0.13.0"
-# PyPI never replaces the files of a released version.
+# An exact version pin can still pick up files added to that release later
+# (for example a wheel with a build tag). For a job that holds secrets, use
+# the commit SHA pin above, or a requirements file with hashes installed with
+# `pip install --require-hashes -r requirements.txt`.
 
 name: Archive Build Artifacts to Swarm
 
