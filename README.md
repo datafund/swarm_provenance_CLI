@@ -346,14 +346,14 @@ swarm-prov-upload chain access <swarm_hash>
 swarm-prov-upload chain transform <original_hash> <new_hash> --description "Anonymized PII"
 swarm-prov-upload chain transform <orig> <new> --restrict-original  # restrict original after transform
 
-# Record an N-to-1 merge transformation (all sources must be anchored, v2 contract)
+# Record an N-to-1 merge transformation (all sources must be anchored; needs contract v2 or later)
 swarm-prov-upload chain merge <hash1> <hash2> [<hash3>...] <new_hash> --description "Merged datasets"
 
 # Get full provenance record
 swarm-prov-upload chain get <swarm_hash>
 swarm-prov-upload chain get <swarm_hash> --json
 swarm-prov-upload chain get <swarm_hash> --follow           # walk transformation chain
-swarm-prov-upload chain get <swarm_hash> --follow --depth 3 # limit traversal depth (1-50, default 10)
+swarm-prov-upload chain get <swarm_hash> --follow --depth 3 # limit traversal depth (1-50, default 10; new on development, not in v0.12.0)
 
 # Verify a hash is registered on-chain (exit code 0=yes, 1=no); prints its status and owner
 swarm-prov-upload chain verify <swarm_hash>
@@ -392,13 +392,15 @@ swarm-prov-upload chain get <hash> --follow --depth 2     # limit depth
 swarm-prov-upload chain get <hash> --follow --json        # JSON output
 ```
 
+For a step-by-step walkthrough of `chain transform` and `chain get --follow`, see [Transformation lineage](docs/chain-workflows.md#transformation-lineage) in docs/chain-workflows.md. The same file also covers `chain merge` and `chain protect`. Which lineage functions a contract has depends on its version, v1 to v4; see [Contract versions](docs/chain-setup.md#contract-versions).
+
 > **`--json`**: stdout carries exactly one JSON document, for a success or an error (`{"error": "<code>", "message": ...}`), so the output can be piped to `jq`. Progress, warnings, hints and `-v` debug lines go to stderr, and the exit codes do not change. See [docs/chain-setup.md](docs/chain-setup.md#json-output-for-scripting) for the error codes.
 
 > **Exit code 3: may still be mined**: when a write sent its transaction but no receipt arrived within 120 seconds, the command exits 3 and prints the transaction hash. It also exits 3 with "Outcome unknown" when the connection to the RPC fails while or after the transaction is sent; when the RPC answers the send with "already known", "Known transaction" or "nonce too low", which a node gives when it already has the transaction or a transaction with its nonce is mined; or when, after the send, the RPC answers the receipt lookup with a JSON-RPC error, such as a rate limit (-32005). Do not run the write again: wait with the printed `chain wait` command, or check the transaction in the explorer. A transaction that another one with the same nonce replaced is reported as "Replaced" (exit 1). See [docs/chain-workflows.md](docs/chain-workflows.md#exit-codes) for all exit codes.
 
-> **`chain get --follow` fails closed**: if any read fails during the walk, the command prints an error and exits with code 1 instead of printing a partial chain. This includes a chain that may be incomplete: on a v1 contract (no transformation links) whose deploy block is unknown, only the last 50,000 blocks can be scanned, so on a longer chain the command asks you to set `CHAIN_DEPLOY_BLOCK`. In `--json` output, each record has a `parents` list (`null` for records at the depth limit).
+> **`chain get --follow` fails closed**: if any read fails during the walk, the command prints an error and exits with code 1 instead of printing a partial chain. This includes a chain that may be incomplete: on a v1 contract (no transformation links) whose deploy block is unknown, only the last 50,000 blocks can be scanned, so on a longer chain the command asks you to set `CHAIN_DEPLOY_BLOCK`. In `--json` output, each record has a `parents` list (`null` for records at the depth limit). The fail-closed walk and the `parents` list are new on development, not in v0.12.0.
 
-> **`chain protect` vs separate commands**: `chain protect` combines verify + anchor + transform + restrict into one command. If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined. The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
+> **`chain protect` vs separate commands**: `chain protect` combines verify + anchor + transform + restrict into one command. If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined (exit code 3 is new on development, not in v0.12.0). The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
 
 ### Global flags
 
@@ -445,7 +447,7 @@ print(f"TX: {result.explorer_url}")
 - `anchor_for(swarm_hash, owner, data_type)` - Register on behalf of another owner
 - `batch_anchor(swarm_hashes, data_types)` - Batch register multiple hashes
 - `transform(original_hash, new_hash, description)` - Record data transformation
-- `merge_transform(source_hashes, new_hash, description)` - Record N-to-1 merge (v2 contract)
+- `merge_transform(source_hashes, new_hash, description)` - Record N-to-1 merge (contract v2 and later)
 - `access(swarm_hash)` - Record data access
 - `batch_access(swarm_hashes)` - Batch record access
 - `set_status(swarm_hash, status)` - Change data status (ACTIVE/RESTRICTED/DELETED)

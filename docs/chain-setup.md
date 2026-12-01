@@ -160,7 +160,7 @@ swarm-prov-upload chain balance
 #   Address:  0x742d...fE00
 #   Balance:  0.01 ETH
 #   Chain:    base-sepolia
-#   Contract: 0xD4a7...f80a
+#   Contract: 0x3945...0322
 #
 # Get testnet ETH: https://www.alchemy.com/faucets/base-sepolia
 ```
@@ -258,14 +258,14 @@ swarm-prov-upload chain get <hash>
 # Walk the full transformation chain (follows links to root)
 swarm-prov-upload chain get <hash> --follow
 
-# Limit traversal depth (1-50, default 10)
+# Limit traversal depth (1-50, default 10; new on development, not in v0.12.0)
 swarm-prov-upload chain get <hash> --follow --depth 2
 
 # JSON output for scripting
 swarm-prov-upload chain get <hash> --follow --json
 ```
 
-On a v2 contract, the walk reads the transformation links from the contract state. On a v1 contract, it scans the contract's events from its deploy block. The preset's deploy block is used only for the preset's own contract. With a custom `CHAIN_CONTRACT`, set `CHAIN_DEPLOY_BLOCK` to the block the contract was deployed in. The value must not be later than that block, because events before it are not read. A value above the latest block of the chain, for example one left over after a change of `CHAIN_NAME`, stops the command with an error. Without a deploy block, only the last 50,000 blocks can be scanned. If the chain is longer, the lineage may be incomplete, so the command stops with an error that asks you to set `CHAIN_DEPLOY_BLOCK`, and exits with code 1. `CHAIN_DEPLOY_BLOCK` also turns on the duplicate transformation check of `chain transform` and `chain protect` on a v1 contract. Without it, the check reads the events of the original hash when the chain has at most 50,000 blocks, and is skipped with a warning on a longer chain.
+On contract v2 and later, the walk reads the transformation links from the contract state. On contract v1, it scans the contract's events from its deploy block (see [Contract versions](#contract-versions)). The preset's deploy block is used only for the preset's own contract. With a custom `CHAIN_CONTRACT`, set `CHAIN_DEPLOY_BLOCK` to the block the contract was deployed in. The value must not be later than that block, because events before it are not read. A value above the latest block of the chain, for example one left over after a change of `CHAIN_NAME`, stops the command with an error. Without a deploy block, only the last 50,000 blocks can be scanned. If the chain is longer, the lineage may be incomplete, so the command stops with an error that asks you to set `CHAIN_DEPLOY_BLOCK`, and exits with code 1. `CHAIN_DEPLOY_BLOCK` also turns on the duplicate transformation check of `chain transform` and `chain protect` on a v1 contract. Without it, the check reads the events of the original hash when the chain has at most 50,000 blocks, and is skipped with a warning on a longer chain. New on development, not in v0.12.0: `CHAIN_DEPLOY_BLOCK`, the rule that a custom contract does not use the preset's deploy block, the error for a chain longer than 50,000 blocks, and the duplicate check of a v1 contract without a deploy block.
 
 ### Record data access
 
@@ -483,11 +483,26 @@ export CHAIN_CONTRACT=0x...your_contract_address...
 | RPC URL | https://sepolia.base.org |
 | Fallback RPCs | base-sepolia-rpc.publicnode.com, base-sepolia.drpc.org |
 | Block Explorer | https://base-sepolia.blockscout.com |
-| DataProvenance Contract | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` |
+| DataProvenance Contract | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` (v4) |
 | Contract creation block | 39,898,628 |
 | Preset deploy block (event scans start) | 39,905,249 |
 
 The preset's deploy block is the block of the contract's first data event, not the block it was created in. This is safe: the creation block holds only the constructor's `RoleGranted` log, and the contract emits no other events before block 39,905,249, so a scan that starts there reads every data event. A `CHAIN_DEPLOY_BLOCK` you set yourself must still not be later than the first event the contract emits; the contract's creation block is always a safe choice.
+
+### Contract versions
+
+The DataProvenance contract has four deployments on Base Sepolia. They are named v1 to v4, in deployment order, as in the [contract repository](https://github.com/datafund/ConsentsBasedDataProvenance#contract-versions). The `base-sepolia` preset uses v4. To use another version, set `CHAIN_CONTRACT` to its address. On v1, also set `CHAIN_DEPLOY_BLOCK`, because a custom contract does not use the preset's deploy block. `CHAIN_DEPLOY_BLOCK` and this rule are new on development, not in v0.12.0.
+
+| Version | Address | Lineage support |
+|---------|---------|-----------------|
+| v1 | `0x9a3c6F47B69211F05891CCb7aD33596290b9fE64` | `recordTransformation` only. It stores the description and links no records in contract state. The link is only in the `DataTransformed(originalDataHash, newDataHash, transformation)` event |
+| v2 | `0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a` | All five lineage functions |
+| v3 | `0xb309dDe00819668ac74075813108659d4332D2cC` | All five lineage functions |
+| v4 (current) | `0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322` | All five lineage functions |
+
+The five lineage functions are `recordTransformation`, `recordMergeTransformation`, `getTransformationParents`, `getChildHashes` and `getTransformationLinks`.
+
+The CLI checks which kind of contract it uses by calling `getTransformationLinks`. On a contract that has the function (v2 and later), `chain get --follow` reads the links from the contract state. On a contract without it (v1), `chain get --follow` and the duplicate check of `chain transform` and `chain protect` read the `DataTransformed` events instead. When the deploy block is known, the CLI scans the events from that block and keeps them in an in-memory cache (`chain/event_cache.py`) for the rest of the process. When it is unknown, the CLI reads the events only on a chain of at most 50,000 blocks (see [Walk the provenance chain](#walk-the-provenance-chain) for a longer chain). `chain merge` needs contract v2 or later, because v1 has no `recordMergeTransformation`.
 
 ### Base (mainnet)
 

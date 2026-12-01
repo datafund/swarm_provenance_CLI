@@ -677,7 +677,9 @@ class DataProvenanceContract:
 
         The bundled ABI uses the v4 schema which includes ``storageRef``
         and ``TransformationLink[]``.  On older contracts the ABI decoder
-        may fail; we fall back to ``dataRecords()`` (scalar fields only).
+        may fail.  On a contract without transformation links (contract
+        v1), we then fall back to ``dataRecords()`` (scalar fields only).
+        On contract v2 and later, the error is raised.
 
         Args:
             data_hash: 64-char hex hash.
@@ -689,7 +691,7 @@ class DataProvenanceContract:
             On v4 contracts, storageRef is ``bytes32`` and
             transformationLinks is ``TransformationLink[]``
             (list of tuples ``(bytes32, string)``).
-            On older contracts the fallback returns bytes32(0) for
+            On contract v1 the fallback returns bytes32(0) for
             storageRef and empty lists for arrays.
         """
         hash_bytes = _normalize_hash(data_hash)
@@ -700,19 +702,20 @@ class DataProvenanceContract:
             # Reconstruct the record from the scalar mapping.
             if self.supports_transformation_links():
                 raise  # genuine error on v2+ — re-raise
-            logger.debug("getDataRecord decode failed on older contract, using fallback: %s", redact_urls(str(e)))
+            logger.debug("getDataRecord decode failed on contract v1, using fallback: %s", redact_urls(str(e)))
             return self._get_data_record_v1_fallback(hash_bytes)
 
     def _get_data_record_v1_fallback(self, hash_bytes: bytes) -> Tuple:
-        """Reconstruct getDataRecord result for older contracts.
+        """Reconstruct getDataRecord result for contract v1.
 
-        The v4 ABI expects 8 fields but older contracts return fewer.
+        The v4 ABI expects 8 fields. Unlike v4, contract v1 has no
+        ``storageRef`` and stores transformations as ``string[]``.
         Falls back to ``dataRecords()`` (scalar fields only — no arrays).
         Accessors and transformations are returned as empty lists; storageRef
         as zero bytes.
         """
         # dataRecords on v4 returns: (dataHash, owner, timestamp, dataType, storageRef, status)
-        # On older contracts it returns: (dataHash, owner, timestamp, dataType, status)
+        # On a contract without storageRef it returns: (dataHash, owner, timestamp, dataType, status)
         basic = self._contract.functions.dataRecords(hash_bytes).call()
         if len(basic) == 6:
             data_hash, owner, timestamp, data_type, storage_ref, status = basic
@@ -807,12 +810,12 @@ class DataProvenanceContract:
             self._web3.to_checksum_address(delegate),
         ).call()
 
-    # --- V2 view methods (available on upgraded contracts only) ---
+    # --- Lineage view methods (contract v2 and later; v1 lacks them) ---
 
     _supports_v2: Optional[bool] = None
 
     def supports_transformation_links(self) -> bool:
-        """Check if the deployed contract supports v2 TransformationLink functions.
+        """Check if the deployed contract has getTransformationLinks (contract v2 and later).
 
         Performs a trial call on first invocation and caches the result.
         Returns False, and caches it, only when the contract answers that
