@@ -522,6 +522,10 @@ pytest -m "blockchain and slow"
 - Local Hardhat: Running at `http://localhost:8545` with DataProvenance deployed
 - Base Sepolia: `PROVENANCE_WALLET_KEY` set with funded wallet
 
+## Contributing and releases
+
+For the branch workflow, versioning and writing style, see [CLAUDE.md](CLAUDE.md). To publish a new version on PyPI, follow the release checklist in [docs/releasing.md](docs/releasing.md).
+
 ## Usage
 
 ### Data operations
@@ -1212,6 +1216,7 @@ swarm_provenance_CLI/
 ├── README.md
 ├── CLAUDE.md
 ├── docs/
+│   ├── releasing.md             # Release checklist (maintainers)
 │   └── x402-setup.md            # x402 payment setup guide
 ├── swarm_provenance_cli/
 │   ├── __init__.py

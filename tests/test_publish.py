@@ -372,3 +372,27 @@ def test_ci_examples_do_not_overstate_a_pypi_version_pin(name):
     assert "never replaces" not in text
     assert "can still pick up files added to that release later" in text
     assert "--require-hashes" in text
+
+
+# The release checklist (docs/releasing.md)
+
+def test_release_checklist_exists_and_is_linked():
+    """docs/releasing.md holds the release steps; CLAUDE.md and the README link it."""
+    checklist = ROOT / "docs" / "releasing.md"
+    assert checklist.is_file()
+    assert "](docs/releasing.md)" in (ROOT / "CLAUDE.md").read_text()
+    assert "](docs/releasing.md)" in (ROOT / "README.md").read_text()
+
+
+def test_release_checklist_names_the_tag_command_and_the_approval():
+    text = (ROOT / "docs" / "releasing.md").read_text()
+    assert 'git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z' in text
+    for step in ("**Review deployments**", "**pypi**", "**Approve and deploy**"):
+        assert step in text
+    # The version file it names is the single version source
+    assert "`swarm_provenance_cli/__init__.py`" in text
+    assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
+
+
+def test_publish_workflow_points_to_the_release_checklist(workflow):
+    assert "docs/releasing.md" in workflow.split("\nname:", 1)[0]

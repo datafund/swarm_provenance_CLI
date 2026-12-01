@@ -55,28 +55,11 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 3. The git hash suffix is added automatically at runtime, in a checkout only (see "Version format" above)
 
 ### Releasing
-1. On `development`, set `__version_base__` to the release version and move the `CHANGELOG.md` `[Unreleased]` entries under the new version.
-2. Merge `development` into `main`.
-3. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. The tag starts `.github/workflows/publish.yml`. Its build job fails, and nothing is published, when the tagged commit is not on `main`, when the tag without its `v` is not the built version, or when `twine check --strict` or `scripts/check_dist.py` finds a problem in the sdist or wheel. These checks catch mistakes; they are not a security boundary. PyPI binds only the workflow file name and the environment, so a person with write access could tag a commit on another branch whose `publish.yml` skips them.
-5. The publish job runs in the GitHub environment `pypi` and waits until a required reviewer approves the deployment in the workflow run. It then uploads to PyPI with trusted publishing (OIDC). No API token is stored anywhere. The required reviewers and the tag ruleset (setup steps 3 and 4) are the gates that control what is published.
-
-A version on PyPI cannot be replaced, so a wrong release needs a new version. To try the build first, run the workflow by hand (Actions > Publish > Run workflow): it builds and checks the packages, and with "testpypi" checked it also publishes them to TestPyPI. A manual run never publishes to PyPI.
-
-### Publishing to PyPI: one-time setup
-The workflow file name `publish.yml` and the environment names `pypi` and `testpypi` are part of the trust configuration: renaming any of them stops publishing until PyPI is updated.
-
-1. On PyPI, as the account that will own the project: Your account > Publishing > Add a new pending publisher > GitHub, with:
-   - PyPI Project Name: `swarm-provenance-cli`
-   - Owner: `datafund`
-   - Repository name: `swarm_provenance_CLI`
-   - Workflow name: `publish.yml`
-   - Environment name: `pypi`
-
-   The first successful publish creates the project. A pending publisher does not reserve the name until then.
-2. For dry runs, add the same pending publisher on TestPyPI (test.pypi.org, a separate account), with Environment name `testpypi`.
-3. On GitHub: Settings > Environments > New environment `pypi`. Required: add required reviewers (the maintainers who approve releases). With two or more maintainers, also check "Prevent self-review", so the person who pushed the tag cannot approve the release alone. Under Deployment branches and tags, allow only tags matching `v*.*.*`. Create `testpypi` too, without the tag rule (a manual run starts from a branch); reviewers are optional there. Neither environment needs secrets.
-4. Recommended: a tag ruleset (Settings > Rules > Rulesets > New tag ruleset) for tags matching `v*` that restricts creation, update and deletion, with only the maintainers in the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval.
+The full checklist, with the exact commands, is [docs/releasing.md](docs/releasing.md). It also covers the one-time PyPI and GitHub setup and troubleshooting. In short:
+1. A version PR into `development` sets `__version_base__` and dates the `CHANGELOG.md` section; then the release candidate is tested, including a free-tier smoke test on the production gateway.
+2. A release PR merges `development` into `main`; an admin tags `main` with `git tag -a vX.Y.Z origin/main -m "vX.Y.Z"` and pushes the tag.
+3. The tag starts `.github/workflows/publish.yml`. A required reviewer approves the upload in the workflow run (**Review deployments** > **pypi** > **Approve and deploy**), and the job uploads to PyPI with trusted publishing.
+4. Then verify the install from PyPI, create the GitHub release and close the fixed issues. A version on PyPI cannot be replaced, so a wrong release needs a new version.
 
 ## Project overview
 
