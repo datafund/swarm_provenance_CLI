@@ -30,10 +30,10 @@ The `pypi` environment and the **Release tags** ruleset are set up once. See [On
 
    ```bash
    gh run list --repo datafund/swarm_provenance_CLI --workflow ci.yml --branch development --event push \
-     --limit 1 --json status,conclusion,headSha
+     --limit 1 --json status,conclusion,headSha --jq '.[0] | "\(.status) \(.conclusion) \(.headSha)"'
    ```
 
-   The output must contain `"status":"completed","conclusion":"success"`. `headSha` is the commit that CI tested. It must be the latest commit of `development`: compare it with `git rev-parse origin/development` after `git fetch origin`.
+   The output must start with `completed success`. The last word is the commit that CI tested. It must be the latest commit of `development`: compare it with `git rev-parse origin/development` after `git fetch origin`.
 
 3. List the PRs merged into `development` since the last release. The search takes the date and time of the commit that the last tag points to.
 
@@ -329,10 +329,11 @@ gh api -X POST repos/datafund/swarm_provenance_CLI/actions/runs/<run ID>/pending
 
 ## 8. Verify the published package
 
-Install the release from PyPI in a new virtual environment, in a folder that is a git repository. The git repository checks that `--version` prints the plain version: an installed package must not take the commit of a surrounding repository.
+Install the release from PyPI in a new virtual environment, in a new, empty folder outside your checkout. The folder is made a git repository with one commit. This checks that `--version` prints the plain version: an installed package must not show the commit of a surrounding repository.
 
 ```bash
-mkdir verify-X.Y.Z && cd verify-X.Y.Z && git init -q
+cd "$(mktemp -d)"
+git init -q && git -c user.name=check -c user.email=check@example.invalid commit -q --allow-empty -m x
 python3 -m venv .venv
 .venv/bin/pip install --no-cache-dir "swarm-provenance-cli[x402,blockchain]==X.Y.Z"
 .venv/bin/swarm-prov-upload --version
@@ -417,7 +418,15 @@ A version that is on PyPI cannot be replaced with other files, and a file name t
 The **Publish to PyPI** job stays in **Waiting**. Nothing is uploaded until a required reviewer approves it (step 7).
 
 - If a reviewer clicked **Reject**, and the run started less than 30 days ago: open the run and click **Re-run jobs** > **Re-run all jobs** at the top right. Then approve it. GitHub can re-run a workflow run only within 30 days of its first run.
-- If the run has expired, it cannot be re-run. Ask an admin to delete the tag on GitHub with `git push origin :refs/tags/vX.Y.Z`, then do step 6 again with the same tag. The new push starts a new run.
+- If the run has expired, it cannot be re-run. An admin pushes the same tag again, which starts a new run:
+  1. Delete the tag on GitHub and in your checkout: `git push origin :refs/tags/vX.Y.Z` and `git tag -d vX.Y.Z`.
+  2. If `main` has not changed since the expired run, do step 6 again.
+  3. If `main` has moved on, tag the commit that the expired run built, not the latest `main`. Get that commit with `gh run view <run ID> --repo datafund/swarm_provenance_CLI --json headSha --jq .headSha`, using the expired run's ID from step 7. Then tag it and push the tag:
+
+     ```bash
+     git fetch origin
+     git tag -a vX.Y.Z <commit> -m "vX.Y.Z" && git push origin vX.Y.Z
+     ```
 - If nobody sees **Review deployments**, check the reviewers in **Settings** > **Environments** > **pypi** > **Required reviewers**.
 
 ### A pending publisher does not reserve the name on PyPI
