@@ -47,7 +47,7 @@ def test_no_file_says_the_package_is_not_on_pypi():
 
 
 def test_not_on_pypi_regex():
-    for line in ["It is not published on PyPI", "the package is NOT on pypi", "not  on PyPI"]:
+    for line in ["It is not published on " + "PyPI", "the package is NOT on " + "pypi", "not  on " + "PyPI"]:
         assert NOT_ON_PYPI.search(line), line
     assert not NOT_ON_PYPI.search("published on PyPI from 0.13.0")
 
