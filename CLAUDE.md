@@ -40,7 +40,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Version format
 Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_HASH]`
 
-- **Release versions**: `0.1.0`, `1.0.0` (clean semver, tagged `vX.Y.Z`; the package is installed from git tags, not PyPI)
+- **Release versions**: `0.1.0`, `1.0.0` (clean semver, tagged `vX.Y.Z`; published on PyPI from 0.13.0, see "Releasing" below)
 - **Development versions**: `0.1.1+git.abc1234` (includes git hash for traceability)
 
 ### When to increment
@@ -52,6 +52,30 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 1. Update `__version_base__` in `swarm_provenance_uploader/__init__.py`
 2. Add the release to `CHANGELOG.md`
 3. The git hash suffix is added automatically at runtime (see below)
+
+### Releasing
+1. On `development`, set `__version_base__` to the release version and move the `CHANGELOG.md` `[Unreleased]` entries under the new version.
+2. Merge `development` into `main`.
+3. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. The tag starts `.github/workflows/publish.yml`. Its build job fails, and nothing is published, when the tagged commit is not on `main`, when the tag without its `v` is not the built version, or when `twine check --strict` or `scripts/check_dist.py` finds a problem in the sdist or wheel.
+5. The publish job runs in the GitHub environment `pypi`. If the environment has required reviewers, a maintainer approves the deployment in the workflow run; the job then uploads to PyPI with trusted publishing (OIDC). No API token is stored anywhere.
+
+A version on PyPI cannot be replaced, so a wrong release needs a new version. To try the build first, run the workflow by hand (Actions > Publish > Run workflow): it builds and checks the packages, and with "testpypi" checked it also publishes them to TestPyPI. A manual run never publishes to PyPI.
+
+### Publishing to PyPI: one-time setup
+The workflow file name `publish.yml` and the environment names `pypi` and `testpypi` are part of the trust configuration: renaming any of them stops publishing until PyPI is updated.
+
+1. On PyPI, as the account that will own the project: Your account > Publishing > Add a new pending publisher > GitHub, with:
+   - PyPI Project Name: `swarm-provenance-uploader`
+   - Owner: `datafund`
+   - Repository name: `swarm_provenance_CLI`
+   - Workflow name: `publish.yml`
+   - Environment name: `pypi`
+
+   The first successful publish creates the project. A pending publisher does not reserve the name until then.
+2. For dry runs, add the same pending publisher on TestPyPI (test.pypi.org, a separate account), with Environment name `testpypi`.
+3. On GitHub: Settings > Environments > New environment `pypi`. Add required reviewers (the maintainers who approve releases) and, under Deployment branches and tags, allow only tags matching `v*.*.*`. Create `testpypi` too, without the tag rule (a manual run starts from a branch); reviewers are optional there. Neither environment needs secrets.
+4. Optional: a tag ruleset (Settings > Rules) that lets only maintainers create `v*` tags.
 
 ## Project overview
 

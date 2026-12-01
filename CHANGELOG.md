@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- The package is published on PyPI as `swarm-provenance-uploader` from 0.13.0: `pip install swarm-provenance-uploader`, with extras such as `"swarm-provenance-uploader[x402]"`. This reverses the 0.11.0 note (#133) that the package is not published there. A pushed `vX.Y.Z` tag on a commit on `main` publishes the sdist and wheel through `.github/workflows/publish.yml` with PyPI trusted publishing (OIDC); no API token is stored. Before the upload, the workflow fails when the tagged commit is not on `main`, when the tag without its `v` is not the built version, or when `twine check --strict` or `scripts/check_dist.py` finds a problem: a `.env*` file other than `.env.example`, a `*.key` file, `.claude/` or `tests/` in an archive, or a missing `swarm-prov-upload` command or `x402`, `blockchain` or `testing` extra. A manual run builds and checks the packages, and can publish them to TestPyPI. The sdist no longer includes `tests/` (`MANIFEST.in`) (#115)
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
