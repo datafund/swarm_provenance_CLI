@@ -10,7 +10,7 @@ Lists the contents of both archives and exits 1 when:
 - an archive holds a settings file (`.env*` other than `.env.example`), a
   `*.key` file, a `.claude/` directory or the `tests/` directory (some tests
   need wallet keys or a live gateway);
-- the wheel's distribution name is not `swarm-provenance-cli`;
+- the wheel's or the sdist's distribution name is not `swarm-provenance-cli`;
 - a file in REQUIRED is missing from the wheel or from the sdist's
   top-level directory;
 - the wheel does not declare the `swarm-prov-upload` command or the extras
@@ -112,9 +112,10 @@ def check(dist_dir, tag=None, out=print):
             if prefix + required not in present:
                 problems.append(f"{archive}: {prefix}{required} is missing")
 
-    name = wheel_meta.get("Name") or ""
-    if name != DIST_NAME:
-        problems.append(f"the wheel's distribution name is {name!r}, expected {DIST_NAME!r}")
+    for archive, meta in (("wheel", wheel_meta), ("sdist", sdist_meta)):
+        name = meta.get("Name") or ""
+        if name != DIST_NAME:
+            problems.append(f"the {archive}'s distribution name is {name!r}, expected {DIST_NAME!r}")
 
     version = wheel_meta.get("Version")
     if sdist_meta.get("Version") != version:
