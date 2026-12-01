@@ -62,6 +62,9 @@ blockchain = [
 [tool.setuptools.dynamic]
 version = {attr = "swarm_provenance_uploader.__version_base__"}
 
+[tool.setuptools.packages.find]
+include = ["swarm_provenance_uploader*"]
+
 [tool.pytest.ini_options]
 markers = [
     "integration: marks tests as integration tests (hit real backends)",

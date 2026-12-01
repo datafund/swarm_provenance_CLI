@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `download` reads raw records, as the SDK writes them with `upload(content, { raw: true })`: `data` is a JSON value (object, array, number, boolean or null) instead of base64. The content hash is checked against the SHA-256 of the canonical JSON of `data`, byte for byte as the gateway computes it (`json.dumps(data, sort_keys=True, separators=(",", ":"))`, so every character outside ASCII is a `\uXXXX` escape). The notary signature is checked as for a base64 record. `<hash>.data` holds that canonical JSON, so its SHA-256 is `content_hash`; on a mismatch it is saved as `<hash>.UNVERIFIED.data` and the command exits 1. `<hash>.meta.json` is the record as downloaded, as before. String `data` is a base64 record when its decoded bytes match `content_hash`, and a raw record holding a JSON string when the string's canonical JSON matches; when neither matches, the mismatch error says that both were checked. Base64 records are read as before. In the library, `notary_utils.canonical_json_bytes()` returns the canonical JSON and `models.RawProvenanceMetadata` describes a raw record (#171)
+
+### Fixed
+- `verify_notary_signature()` (and so `download` and `notary verify`) verifies a signed record whose `data` is `null`, which the gateway signs. Before, it reported the `data` field as missing; now only a record without a `data` key is reported so (#171)
+
 ## [0.13.0] - 2026-12-01
 
 ### Added

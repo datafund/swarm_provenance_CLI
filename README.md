@@ -9,6 +9,8 @@ and upload them to the Swarm decentralized storage network.
 
 > **Alpha software.** It comes with no guarantees, and refunds should not be expected. Spend small amounts, and test on the staging gateway or the free tier (`--free`) first. **The default gateway charges real USDC on Base mainnet** for paid requests (see [x402 payment mode](#x402-payment-mode-optional)). Send feedback to info@datafund.io.
 
+**For AI agents:** read [AGENTS.md](AGENTS.md) and the skill in [skills/swarm-provenance-cli/SKILL.md](skills/swarm-provenance-cli/SKILL.md).
+
 **Supports two backends:**
 - **Gateway** (default): Uses `provenance-gateway.datafund.io` - no local Bee node required
 - **Local**: Direct Bee node communication for development/self-hosted setups
@@ -836,6 +838,8 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ```
 
 What `download` checks: the decoded data against the document's own `content_hash`, and the notary signature when there is one.
+
+`download` reads both record formats. In a base64 record, `data` is a string holding the original bytes in base64; this is what the CLI uploads. In a raw record, `data` is a JSON value; this is what the SDK uploads with `raw: true`. For a raw record, `content_hash` is the SHA-256 of the canonical JSON of `data`: keys sorted at every level, `,` and `:` as separators with no spaces, and every character outside ASCII written as `\uXXXX`, the same form the gateway hashes for the notary signature. The CLI saves that canonical JSON as `<hash>.data`, so its SHA-256 is `content_hash`. String `data` is read as base64 when its decoded bytes match `content_hash`, and as a raw record holding a JSON string when the string's canonical JSON matches.
 
 Against the Swarm reference itself:
 - **Local backend (`--backend local`):** the content is checked against the reference, chunk by chunk. Every chunk fetched from your Bee node (`GET /chunks/{address}`) is checked against its address, the manifest is followed to the file entry, and the file is rebuilt from its verified chunks and compared with the download. A mismatch exits 1 and saves nothing; `--no-verify-reference` skips the check.

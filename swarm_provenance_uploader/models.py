@@ -15,6 +15,21 @@ class ProvenanceMetadata(BaseModel):
     encryption: Optional[str] = Field(default=None, description="Details about encryption scheme, if any, used on ORIGINAL data.")
 
 
+
+class RawProvenanceMetadata(BaseModel):
+    """
+     A raw record: `data` holds a JSON value (object, array, number, boolean,
+     null, or a string whose hash shows it is a JSON value) instead of base64.
+     Its content_hash is the SHA-256 of the canonical JSON of `data`
+     (see notary_utils.canonical_json_bytes), as the SDK writes it with
+     `upload(content, { raw: true })`.
+    """
+    data: Any = Field(description="The document as a JSON value.")
+    content_hash: str = Field(description="SHA256 hash of the canonical JSON of `data`.")
+    stamp_id: str = Field(description="Swarm Postage Stamp ID used for this upload.")
+    provenance_standard: Optional[str] = Field(default=None, description="Identifier for the provenance standard used (e.g., 'PROV-O').")
+    encryption: Optional[str] = Field(default=None, description="Details about encryption scheme, if any, used on ORIGINAL data.")
+
 # --- Gateway API Response Models ---
 
 class StampDetails(BaseModel):
