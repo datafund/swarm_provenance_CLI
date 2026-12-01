@@ -138,7 +138,7 @@ CHAIN_NAME=base-sepolia
 
 # Optional: Block the contract was deployed in, where event scans start.
 # A custom CHAIN_CONTRACT does not use the preset's deploy block.
-# New on development, not in v0.12.0.
+# New in v0.13.0.
 # It must not be later than the contract's real deploy block: events before
 # it are not read.
 # CHAIN_DEPLOY_BLOCK=12345678
@@ -257,7 +257,7 @@ swarm-prov-upload chain get <hash>
 # Walk the full transformation chain (follows links to root)
 swarm-prov-upload chain get <hash> --follow
 
-# Limit traversal depth (1-50, default 10; new on development, not in v0.12.0)
+# Limit traversal depth (1-50, default 10; new in v0.13.0)
 swarm-prov-upload chain get <hash> --follow --depth 2
 
 # JSON output for scripting

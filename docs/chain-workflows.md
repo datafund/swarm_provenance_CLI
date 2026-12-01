@@ -206,7 +206,7 @@ chain = client.get_provenance_chain("aaa...")  # max_depth: 0 to 50, default 10
 # Returns [record_aaa, record_bbb, record_ccc]
 # Raises ChainConnectionError or ChainError if a read fails during the walk
 # (the max_depth range, the default of 10 and the fail-closed walk are
-#  new on development, not in v0.12.0)
+#  new in v0.13.0)
 
 for record in chain:
     print(f"{record.data_hash[:12]}... ({record.data_type})")
@@ -596,19 +596,19 @@ The `--follow` flag on `chain get` walks the full transformation chain using bre
 
   Chain: A ──> B ──> C ──> D
 
-  --follow              Returns: [A, B, C, D]     (up to 10 levels; new on development, not in v0.12.0)
+  --follow              Returns: [A, B, C, D]     (up to 10 levels; new in v0.13.0)
   --follow --depth 2    Returns: [A, B, C]         (stops at depth 2)
   --follow --depth 1    Returns: [A, B]            (stops at depth 1)
   (no --follow)         Returns: A                 (single record, no chain)
 ```
 
 **Default behavior:**
-- `--depth` accepts 1 to 50. Other values are rejected with a usage error (exit code 2). New on development, not in v0.12.0.
-- Without `--depth`: traverses up to 10 levels. New on development, not in v0.12.0.
+- `--depth` accepts 1 to 50. Other values are rejected with a usage error (exit code 2). New in v0.13.0.
+- Without `--depth`: traverses up to 10 levels. New in v0.13.0.
 - `--depth` without `--follow`: warns and is ignored
 - Cycles are detected and skipped (visited set prevents infinite loops)
-- The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain. New on development, not in v0.12.0.
-- Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`. New on development, not in v0.12.0.
+- The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain. New in v0.13.0.
+- Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`. New in v0.13.0.
 
 **CLI commands:**
 ```bash
@@ -637,7 +637,7 @@ The `chain protect` command runs multiple operations sequentially. If a later st
 | Step 3 (transform) | New hash may be anchored | Record transform manually |
 | Step 4 (restrict) | Transform recorded, original still ACTIVE (or the restrict transaction may still be mined, exit 3) | Restrict manually; after exit 3, run the printed `chain wait` command first |
 
-If a step fails, the command lists the steps that were recorded before it, with their transaction hashes, and prints the error of the failed step. It exits 1, or 3 when the failed step's transaction may still be mined (see [Exit codes](#exit-codes)). Exit code 3, the `chain wait` command, and the `receipt_timeout` error with its `wait_command` field are new on development, not in v0.12.0.
+If a step fails, the command lists the steps that were recorded before it, with their transaction hashes, and prints the error of the failed step. It exits 1, or 3 when the failed step's transaction may still be mined (see [Exit codes](#exit-codes)). Exit code 3, the `chain wait` command, and the `receipt_timeout` error with its `wait_command` field are new in v0.13.0.
 
 **If restrict fails after transform (exit 1):**
 ```bash

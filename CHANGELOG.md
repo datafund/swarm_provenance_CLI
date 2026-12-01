@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Documentation
-- The docs name the DataProvenance contract versions v1 to v4, as the contract repository does. `docs/chain-setup.md` has a Contract versions table with each address and its lineage support, and says to use contract v3 or v4 with this CLI: on v1 and v2, the commands that read a record do not work (#281). The `chain balance` example output shows the v4 preset contract; it showed the v2 address. The README chain command list links to the lineage walkthrough in `docs/chain-workflows.md`, and the lineage sections mark behaviour that is new on development and not in v0.12.0 (#279)
+- The docs name the DataProvenance contract versions v1 to v4, as the contract repository does. `docs/chain-setup.md` has a Contract versions table with each address and its lineage support, and says to use contract v3 or v4 with this CLI: on v1 and v2, the commands that read a record do not work (#281). The `chain balance` example output shows the v4 preset contract; it showed the v2 address. The README chain command list links to the lineage walkthrough in `docs/chain-workflows.md`, and the lineage sections mark behaviour that is new in v0.13.0 (#279)
 
 ## [0.13.0] - 2026-12-01
 
