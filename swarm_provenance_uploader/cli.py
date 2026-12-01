@@ -21,7 +21,7 @@ from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_i
 from .core.gateway_client import _offers_mainnet
 from .core.gateway_client import _sanitize_gateway_text
 from .core.x402_client import gateway_default_network, normalize_network
-from .models import ProvenanceMetadata, ValidationError
+from .models import ProvenanceMetadata, RawProvenanceMetadata, ValidationError
 from . import exceptions
 from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
 
@@ -1833,6 +1833,12 @@ def download(
     checks it against the document's own content hash (and notary
     signature), and saves both files.
 
+    Both record formats are read. A base64 record (string `data`, what this
+    CLI uploads) is decoded and saved as its original bytes. A raw record
+    (`data` as a JSON value, what the SDK uploads with raw: true) is checked
+    and saved as the canonical JSON of `data`, the bytes its content_hash is
+    the SHA-256 of.
+
     On the local backend the content is also checked against the Swarm
     reference, chunk by chunk (--no-verify-reference skips it). The gateway
     backend cannot do that check: the gateway that serves the content is
@@ -1916,11 +1922,16 @@ def download(
     if not cannot and verify_reference is not False:
         reference_verified = _verify_against_reference(local_bee_url, swarm_hash, metadata_bytes, verbose)
 
-    # 3. Deserialize fetched data to "Provenance Metadata" JSON object
+    # 3. Deserialize fetched data to "Provenance Metadata" JSON object.
+    # String `data` is a base64 record (or a raw record holding a string, told
+    # apart by its hash below); any other JSON value is a raw record (#171).
     try:
         metadata_str = metadata_bytes.decode('utf-8')
-        # provenance_metadata_obj = ProvenanceMetadata(**json.loads(metadata_str)) # Old Pydantic v1 way
-        provenance_metadata_obj = ProvenanceMetadata.model_validate_json(metadata_str) # Pydantic v2 way
+        parsed_document = json.loads(metadata_str)
+        is_raw_value = (isinstance(parsed_document, dict) and "data" in parsed_document
+                        and not isinstance(parsed_document["data"], str))
+        metadata_model = RawProvenanceMetadata if is_raw_value else ProvenanceMetadata
+        provenance_metadata_obj = metadata_model.model_validate(parsed_document)
         if verbose:
             typer.echo("    Successfully parsed metadata JSON.")
             # typer.echo(f"    Parsed Metadata: {provenance_metadata_obj.model_dump(exclude={'data'})}") # Exclude large data field
@@ -1944,8 +1955,7 @@ def download(
     #    Pydantic model already ensures 'data' and 'content_hash' exist if parsing succeeds.
 
     # 4.5 Verify the notary signature. A failed check fails the download (#135).
-    # (The model has already parsed this string, so it is valid JSON.)
-    raw_document = json.loads(metadata_str)
+    raw_document = parsed_document
     signature_source = None
     if verify:
         signature_source = _verify_download_signature(
@@ -1956,27 +1966,48 @@ def download(
             verbose=verbose,
         )
 
-    # 5. Extract Base64 encoded data
-    b64_encoded_original_data = provenance_metadata_obj.data
-    if verbose:
-        typer.echo(f"    Extracted Base64 data (first 50 chars): {b64_encoded_original_data[:50]}...")
-
-    # 6. Base64 decode
-    try:
-        raw_provenance_bytes = file_utils.base64_decode_data(b64_encoded_original_data)
+    # 5-7. The content bytes and their SHA-256. A base64 record's content is
+    # its decoded data; a raw record's is the canonical JSON of `data` (#171).
+    from .core.notary_utils import canonical_json_bytes
+    expected_content_hash = provenance_metadata_obj.content_hash
+    record_format = "raw"
+    if not is_raw_value:
+        b64_encoded_original_data = provenance_metadata_obj.data
         if verbose:
-            typer.echo(f"    Successfully Base64 decoded {len(raw_provenance_bytes)} bytes of original data.")
-    except ValueError as e:
-        typer.secho(f"ERROR: Failed to Base64 decode data from metadata: {e}", fg=typer.colors.RED, err=True)
-        raise typer.Exit(code=1)
+            typer.echo(f"    Extracted Base64 data (first 50 chars): {b64_encoded_original_data[:50]}...")
+        try:
+            raw_provenance_bytes = file_utils.base64_decode_data(b64_encoded_original_data)
+            decode_error = None
+            if verbose:
+                typer.echo(f"    Successfully Base64 decoded {len(raw_provenance_bytes)} bytes of original data.")
+        except ValueError as e:
+            raw_provenance_bytes, decode_error = None, e
+        # A string is base64 when the decoded bytes match content_hash, and a
+        # raw record holding a JSON string when the string's canonical JSON
+        # does. Both cannot match: that would be a SHA-256 collision.
+        if (raw_provenance_bytes is not None
+                and file_utils.calculate_sha256(raw_provenance_bytes) == expected_content_hash):
+            record_format = "base64"
+        elif file_utils.calculate_sha256(canonical_json_bytes(b64_encoded_original_data)) != expected_content_hash:
+            record_format = "base64"
+            if decode_error is not None:
+                typer.secho(f"ERROR: Failed to Base64 decode data from metadata: {decode_error}", fg=typer.colors.RED, err=True)
+                raise typer.Exit(code=1)
+    if record_format == "raw":
+        try:
+            raw_provenance_bytes = canonical_json_bytes(provenance_metadata_obj.data)
+        except (RecursionError, ValueError) as e:
+            typer.secho(f"ERROR: The document's data cannot be written as canonical JSON: {e}",
+                        fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        if verbose:
+            typer.echo(f"    Raw JSON record: canonical JSON of data is {len(raw_provenance_bytes)} bytes.")
 
-    # 7. Calculate SHA256 hash of raw_provenance_bytes
     calculated_content_hash = file_utils.calculate_sha256(raw_provenance_bytes)
     if verbose:
-        typer.echo(f"    Calculated SHA256 of decoded data: {calculated_content_hash}")
+        typer.echo(f"    Calculated SHA256 of {'decoded data' if record_format == 'base64' else 'canonical JSON of data'}: {calculated_content_hash}")
 
-    # 8. Extract expected_hash
-    expected_content_hash = provenance_metadata_obj.content_hash
+    # 8. Expected hash
     if verbose:
         typer.echo(f"    Expected SHA256 from metadata:    {expected_content_hash}")
 
@@ -2031,6 +2062,9 @@ def download(
                     fg=typer.colors.RED, bold=True)
         typer.echo(f"  Calculated hash: {calculated_content_hash}")
         typer.echo(f"  Expected hash:   {expected_content_hash}")
+        if not is_raw_value:
+            typer.echo("  The string data was checked both as base64 and as a JSON string (a raw record); "
+                       "neither matches.")
         # Optionally save the (unverified) decoded data with a warning filename
         unverified_data_filename = f"{swarm_hash}.UNVERIFIED.data"
         unverified_data_filepath = output_dir / unverified_data_filename

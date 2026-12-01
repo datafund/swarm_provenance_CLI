@@ -10,6 +10,22 @@ import hashlib
 from typing import Optional, Tuple
 
 
+def canonical_json_bytes(value) -> bytes:
+    """
+    The canonical JSON of a value, as the gateway computes it.
+
+    The gateway hashes `json.dumps(value, sort_keys=True, separators=(",", ":"))`
+    (with the default ensure_ascii=True, so every character outside ASCII is
+    written as a \\uXXXX escape) for the notary `data_hash`, and raw records
+    use the same bytes for `content_hash`. Values parsed with json.loads give
+    byte-identical output, numbers included.
+
+    Raises:
+        RecursionError: For data nested too deeply to serialise.
+    """
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
 def verify_notary_signature(
     document: dict,
     expected_address: str,
@@ -48,12 +64,14 @@ def verify_notary_signature(
         return False, f"Signer mismatch: expected {expected_address}, got {signer}"
 
     # 3. Reconstruct data hash (canonical JSON - sorted keys, no whitespace)
-    data_field = document.get("data")
-    if data_field is None:
+    # `data: null` is a value the gateway signs; only a missing key is missing.
+    if "data" not in document:
         return False, "Document missing 'data' field"
 
-    data_json = json.dumps(data_field, sort_keys=True, separators=(",", ":"))
-    computed_hash = hashlib.sha256(data_json.encode("utf-8")).hexdigest()
+    try:
+        computed_hash = hashlib.sha256(canonical_json_bytes(document["data"])).hexdigest()
+    except (RecursionError, ValueError, TypeError) as e:
+        return False, f"Data cannot be serialised as canonical JSON: {e}"
 
     expected_hash = notary_sig.get("data_hash", "")
     if computed_hash != expected_hash:
