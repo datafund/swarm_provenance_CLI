@@ -10,6 +10,8 @@ Lists the contents of both archives and exits 1 when:
 - an archive holds a settings file (`.env*` other than `.env.example`), a
   `*.key` file, a `.claude/` directory or the `tests/` directory (some tests
   need wallet keys or a live gateway);
+- a file in REQUIRED is missing from the wheel or from the sdist's
+  top-level directory;
 - the wheel does not declare the `swarm-prov-upload` command or the extras
   `x402`, `blockchain` and `testing`.
 
@@ -25,6 +27,11 @@ from pathlib import Path, PurePosixPath
 
 ENTRY_POINT = "swarm-prov-upload = swarm_provenance_uploader.cli:app"
 EXTRAS = ("x402", "blockchain", "testing")
+# Files that every archive must hold (the sdist under its NAME-VERSION/ prefix)
+REQUIRED = (
+    "swarm_provenance_uploader/cli.py",
+    "swarm_provenance_uploader/chain/abi/DataProvenance.json",
+)
 
 
 def forbidden_reason(member):
@@ -93,6 +100,14 @@ def check(dist_dir, tag=None, out=print):
             reason = forbidden_reason(name)
             if reason:
                 problems.append(f"{archive}: {name}: {reason} must not ship")
+
+    sdist_prefix = sdists[0].name[: -len(".tar.gz")]
+    for archive, names, prefix in ((wheels[0].name, wheel_names, ""),
+                                   (sdists[0].name, sdist_names, sdist_prefix + "/")):
+        present = set(names)
+        for required in REQUIRED:
+            if prefix + required not in present:
+                problems.append(f"{archive}: {prefix}{required} is missing")
 
     version = wheel_meta.get("Version")
     if sdist_meta.get("Version") != version:
