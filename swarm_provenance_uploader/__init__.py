@@ -7,7 +7,10 @@ from typing import Optional
 
 __version_base__ = "0.13.0"
 
-_PROJECT_NAME = re.compile(r'(?m)^name\s*=\s*["\']swarm-provenance-uploader["\']\s*$')
+# The distribution name in this checkout's pyproject.toml (#112). The old name,
+# swarm-provenance-uploader, is not accepted: this file and pyproject.toml come
+# from the same commit, so an older checkout carries its own older check.
+_PROJECT_NAME = re.compile(r'(?m)^name\s*=\s*["\']swarm-provenance-cli["\']\s*$')
 
 
 def _get_git_hash(root: Optional[Path] = None) -> str:

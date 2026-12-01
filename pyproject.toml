@@ -4,7 +4,7 @@ requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "swarm-provenance-uploader"
+name = "swarm-provenance-cli"
 # The version is read from swarm_provenance_uploader/__init__.py (one source)
 dynamic = ["version"]
 description = "A CLI toolkit for wrapping data and uploading to Swarm."

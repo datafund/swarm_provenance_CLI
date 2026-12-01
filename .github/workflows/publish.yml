@@ -1,4 +1,4 @@
-# Publishes swarm-provenance-uploader to PyPI with trusted publishing (OIDC):
+# Publishes swarm-provenance-cli to PyPI with trusted publishing (OIDC):
 # no API token is stored anywhere. PyPI trusts this workflow file
 # (publish.yml) in the GitHub environment `pypi`; both names are entered on
 # PyPI, so renaming either breaks publishing. Setup steps: CLAUDE.md,
@@ -98,7 +98,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/project/swarm-provenance-uploader/
+      url: https://pypi.org/project/swarm-provenance-cli/
     permissions:
       id-token: write # trusted publishing; nothing else is needed
     steps:
@@ -116,7 +116,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: testpypi
-      url: https://test.pypi.org/project/swarm-provenance-uploader/
+      url: https://test.pypi.org/project/swarm-provenance-cli/
     permissions:
       id-token: write # trusted publishing; nothing else is needed
     steps:

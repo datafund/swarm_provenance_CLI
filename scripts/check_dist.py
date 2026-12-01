@@ -10,6 +10,7 @@ Lists the contents of both archives and exits 1 when:
 - an archive holds a settings file (`.env*` other than `.env.example`), a
   `*.key` file, a `.claude/` directory or the `tests/` directory (some tests
   need wallet keys or a live gateway);
+- the wheel's distribution name is not `swarm-provenance-cli`;
 - a file in REQUIRED is missing from the wheel or from the sdist's
   top-level directory;
 - the wheel does not declare the `swarm-prov-upload` command or the extras
@@ -25,6 +26,8 @@ import zipfile
 from email.parser import HeaderParser
 from pathlib import Path, PurePosixPath
 
+# The distribution name (#112); the import package and the command keep theirs
+DIST_NAME = "swarm-provenance-cli"
 ENTRY_POINT = "swarm-prov-upload = swarm_provenance_uploader.cli:app"
 EXTRAS = ("x402", "blockchain", "testing")
 # Files that every archive must hold (the sdist under its NAME-VERSION/ prefix)
@@ -108,6 +111,10 @@ def check(dist_dir, tag=None, out=print):
         for required in REQUIRED:
             if prefix + required not in present:
                 problems.append(f"{archive}: {prefix}{required} is missing")
+
+    name = wheel_meta.get("Name") or ""
+    if name != DIST_NAME:
+        problems.append(f"the wheel's distribution name is {name!r}, expected {DIST_NAME!r}")
 
     version = wheel_meta.get("Version")
     if sdist_meta.get("Version") != version:
