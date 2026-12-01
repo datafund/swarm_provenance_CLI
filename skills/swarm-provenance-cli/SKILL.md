@@ -7,11 +7,28 @@ description: Use the swarm-prov-upload command-line tool to verify a provenance 
 
 `swarm-prov-upload` wraps a file in a provenance metadata document (the file as Base64, its SHA-256 `content_hash` and the stamp ID), and uploads it to Swarm through the Datafund provenance gateway. A separate command, `download`, fetches a document and checks it. The CLI also records Swarm references in the DataProvenance contract on Base.
 
-## Read this first: real money
+## Status
 
-- **Production x402 payments are real USDC on Base mainnet.** The default gateway, `https://provenance-gateway.datafund.io`, charges on the `base` network.
-- The staging gateway, `https://provenance-gateway.dev.datafund.io`, takes test USDC on Base Sepolia. Use it, or the free tier, to try paid flows.
-- The software is alpha. Do not expect refunds.
+- This toolkit is **alpha** software. There are no guarantees, and refunds should not be expected. Spend small amounts, and test on the staging gateway or the free tier first.
+- Payments on the production gateway are **real USDC on Base mainnet**.
+- On-chain anchoring uses the DataProvenance contract on **Base Sepolia, a testnet**. Testnet gas has no monetary value, and a testnet has no guarantee that it or its records will last. No DataProvenance contract is deployed on Base mainnet yet, so do not present an anchor as a permanent mainnet record.
+- Swarm keeps data only while its postage stamp is valid. A new stamp bought with the default settings lasts about 25 hours. The expiry time is an estimate at the current storage price, and a stamp from the gateway's pool has whatever validity it has left. After the stamp expires, the data may no longer be retrievable.
+
+## Regulations
+
+Provenance records are evidence: a content hash, a time, a signer, and links between versions of the data. Such records can help an organization document where data came from and how it was prepared. Some EU rules ask for this kind of documentation. Examples:
+
+- The EU AI Act (Regulation (EU) 2024/1689). Article 10(2) asks for data governance practices for the training data of high-risk AI systems, including the origin of the data and how it was prepared. Article 53(1)(d) asks providers of general-purpose AI models to publish a sufficiently detailed summary of the content used for training.
+- The EU Data Act (Regulation (EU) 2023/2854), on fair access to and use of data, including data from connected products and related services. Article 33(1)(a) asks participants in data spaces to describe their datasets, including how the data was collected.
+
+Using this toolkit does not make anyone compliant with these or other laws, and this skill is not legal advice. Do not tell the user that it does.
+
+**Personal data.** Do not upload personal data without the user's explicit decision. Content on Swarm cannot be deleted on request. It stays retrievable until its stamp expires, and copies can remain after that. This makes it hard to meet the right to erasure in the GDPR (Regulation (EU) 2016/679, Article 17). An on-chain anchor stores only a hash, not the data, and the hash cannot be removed from the chain. Under the GDPR, a hash of personal data is generally still personal data, because anyone who holds the original data can link the hash to it (Article 4(5) and Recital 26; EDPB Guidelines 02/2025 on blockchain, paragraph 52).
+
+## Gateways
+
+- The default gateway, `https://provenance-gateway.datafund.io`, is the production gateway. It charges on the `base` network.
+- The staging gateway, `https://provenance-gateway.dev.datafund.io`, takes test USDC on Base Sepolia.
 
 ## Safe defaults
 
@@ -127,7 +144,7 @@ To try the flow with test USDC, add `--gateway-url https://provenance-gateway.de
 
 Anchoring sends a transaction to the DataProvenance contract and costs gas, so it needs the user's approval. `chain anchor` sends without a prompt.
 
-- Pass the chain explicitly with the global option `--chain base-sepolia` (testnet) on every `chain` command. Without it, the CLI uses `CHAIN_NAME` from the environment or a `.env` file, and it does not announce that setting: `CHAIN_NAME=base` anchors on Base mainnet with no notice.
+- Pass the chain explicitly with the global option `--chain base-sepolia` (testnet) on every `chain` command. Without it, the CLI uses `CHAIN_NAME` from the environment or a `.env` file, and it does not announce that setting. The `base` preset has no contract address, but `CHAIN_NAME=base` together with a `CHAIN_CONTRACT` would send on Base mainnet with no notice.
 - Run `chain balance --json` first and read its `chain`, `address` and `balance_eth` fields.
 - When you ask the user to approve the gas, name the chain, the wallet address and its balance. The CLI shows no gas estimate before it sends; it only stops before sending when the balance is too low for the estimated cost.
 
@@ -145,7 +162,25 @@ swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json
 - `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From the release after v0.12.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, `chain verify` has neither flag and prints only `Verified: ...` or `Not found: ...`. There, run `swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json` instead and read `status` (0 means ACTIVE) and `owner`.
 - When the outcome of a sent write is unknown, the command exits with code 3 (release after v0.12.0). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (release after v0.12.0). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. The printed command does not include the global `--chain` or `--chain-rpc` options: add the same `--chain` (and `--chain-rpc`, if the original command used one) before `chain wait`, for example `swarm-prov-upload --chain base-sepolia chain wait <tx_hash> --event DataRegistered`. Without it, the wait uses `CHAIN_NAME` and can look on the wrong chain. A reference that is already anchored exits 1; with `--json` the error is `already_registered`.
 
-See [docs/chain-setup.md](../../docs/chain-setup.md) and [docs/chain-workflows.md](../../docs/chain-workflows.md) for transformations, merges and status changes.
+See [docs/chain-setup.md](../../docs/chain-setup.md) for the chain wallet and contract settings.
+
+## Lineage
+
+Lineage records link a new data hash to the hashes it was made from: a transformation links one original to one new hash, and a merge links two or more sources to one new hash. Each lineage write is a transaction that spends gas, so it needs the same approval as anchoring.
+
+```bash
+PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain transform <original> <new> --description "<what changed>" --json
+PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain merge <source1> <source2> <new> --description "<what changed>" --json
+swarm-prov-upload --chain base-sepolia chain get <new> --follow --depth 10 --json
+```
+
+- `chain transform` needs the original to be anchored. `--restrict-original` also sets the original to RESTRICTED, in a second transaction.
+- `chain merge` needs every source to be anchored, and a contract with `recordMergeTransformation` (a v2 contract). The `base-sepolia` preset contract has it.
+- `chain protect <original> <new>` is a composite command: it checks that the original is ACTIVE, anchors the new hash with `--anchor-new`, records the transformation and restricts the original. It can send up to three transactions.
+- `chain get --follow` walks the lineage. Its JSON has `chain`, `depth` and `root`. Set `--depth` explicitly: the default is 10 from the release after v0.12.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
+- `chain transform`, `chain merge`, `chain protect` and `chain get --follow` are all in v0.12.0.
+
+See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-lineage) for the full workflows, merges and status changes.
 
 ## JSON output
 
