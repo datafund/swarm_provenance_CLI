@@ -197,6 +197,41 @@ def test_a_wheel_with_the_old_package_fails(check_dist, tmp_path, extra):
         "'swarm_provenance_cli'"]
 
 
+@pytest.mark.parametrize("scheme", ["purelib", "platlib"])
+@pytest.mark.parametrize("member", [f"{OLD_PACKAGE}/__init__.py", f"{OLD_PACKAGE}.py"])
+def test_a_wheel_with_the_old_package_in_its_data_directory_fails(check_dist, tmp_path, scheme, member):
+    """Installers put .data/purelib and .data/platlib at the top of site-packages too (#112)."""
+    _write_wheel(tmp_path, extra_files=(f"swarm_provenance_cli-0.13.0.data/{scheme}/{member}",))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+@pytest.mark.parametrize("member", [
+    "swarm_provenance_cli-0.13.0.data/purelib/swarm_provenance_cli/extra.py",
+    "swarm_provenance_cli-0.13.0.data/scripts/helper.sh",
+    "swarm_provenance_cli-0.13.0.data/data/share/doc.txt",
+])
+def test_a_wheel_data_directory_without_another_package_passes(check_dist, tmp_path, member):
+    _write_wheel(tmp_path, extra_files=(member,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == []
+
+
+@pytest.mark.parametrize("member", [
+    "alias.pth",
+    "swarm_provenance_cli-0.13.0.data/purelib/alias.pth",
+    "swarm_provenance_cli-0.13.0.data/platlib/alias.pth",
+])
+def test_a_wheel_with_a_pth_file_fails(check_dist, tmp_path, member):
+    """A .pth file runs code at every interpreter start and could alias the old name (#112)."""
+    _write_wheel(tmp_path, extra_files=(member,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: {member}: a .pth file must not ship"]
+
+
 def test_a_wheel_with_another_top_level_package_fails(check_dist, tmp_path):
     _write_wheel(tmp_path, extra_files=("docs/__init__.py",))
     _write_sdist(tmp_path)
