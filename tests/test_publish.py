@@ -34,12 +34,18 @@ def _metadata(version, extras):
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
+REQUIRED = ("swarm_provenance_uploader/cli.py", "swarm_provenance_uploader/chain/abi/DataProvenance.json")
+
+
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
-                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=()):
+                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=(), omit=()):
     info = f"swarm_provenance_uploader-{version}.dist-info"
     path = dist / f"swarm_provenance_uploader-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
         wheel.writestr("swarm_provenance_uploader/__init__.py", "")
+        for name in REQUIRED:
+            if name not in omit:
+                wheel.writestr(name, "")
         wheel.writestr(f"{info}/METADATA", _metadata(version, extras))
         wheel.writestr(f"{info}/entry_points.txt", f"[console_scripts]\n{entry_point}\n")
         for name in extra_files:
@@ -47,11 +53,12 @@ def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"
     return path
 
 
-def _write_sdist(dist, version="0.13.0", extra_files=()):
+def _write_sdist(dist, version="0.13.0", extra_files=(), omit=()):
     prefix = f"swarm_provenance_uploader-{version}"
     path = dist / f"{prefix}.tar.gz"
     files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",)),
              f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
+    files.update({f"{prefix}/{name}": "" for name in REQUIRED if name not in omit})
     files.update({f"{prefix}/{name}": "" for name in extra_files})
     with tarfile.open(path, "w:gz") as sdist:
         for name, text in files.items():
@@ -114,6 +121,36 @@ def test_every_extra_must_be_declared(check_dist, tmp_path, missing):
     _write_wheel(tmp_path, extras=tuple(e for e in ("testing", "x402", "blockchain") if e != missing))
     _write_sdist(tmp_path)
     assert _problems(check_dist, tmp_path) == [f"the wheel does not declare the extra [{missing}]"]
+
+
+@pytest.mark.parametrize("missing", REQUIRED)
+def test_required_files_must_be_in_the_wheel(check_dist, tmp_path, missing):
+    _write_wheel(tmp_path, omit=(missing,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_uploader-0.13.0-py3-none-any.whl: {missing} is missing"]
+
+
+@pytest.mark.parametrize("missing", REQUIRED)
+def test_required_files_must_be_in_the_sdist(check_dist, tmp_path, missing):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, omit=(missing,))
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_uploader-0.13.0.tar.gz: swarm_provenance_uploader-0.13.0/{missing} is missing"]
+
+
+def test_required_file_outside_the_sdist_prefix_does_not_count(check_dist, tmp_path):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, omit=("swarm_provenance_uploader/cli.py",))
+    with tarfile.open(next(tmp_path.glob("*.tar.gz")), "r:gz") as sdist:
+        members = [(m, sdist.extractfile(m).read() if m.isfile() else None) for m in sdist.getmembers()]
+    with tarfile.open(next(tmp_path.glob("*.tar.gz")), "w:gz") as sdist:
+        for member, data in members:
+            sdist.addfile(member, io.BytesIO(data) if data is not None else None)
+        stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_uploader/cli.py")
+        sdist.addfile(stray, io.BytesIO(b""))
+    assert any("swarm_provenance_uploader-0.13.0/swarm_provenance_uploader/cli.py is missing" in p
+               for p in _problems(check_dist, tmp_path))
 
 
 def test_the_command_must_be_declared(check_dist, tmp_path):
@@ -210,3 +247,47 @@ def test_build_job_checks_before_upload(workflow):
     assert order == sorted(order)
     assert "origin/main" in job
     assert "id-token" not in job
+
+
+def test_publish_comment_does_not_call_the_main_check_a_security_boundary(workflow):
+    header = workflow.split("\nname:", 1)[0]
+    assert "required reviewers" in header
+    assert "ruleset" in header
+    assert re.search(r"(?i)mistake", header)
+
+
+# The packaging check on every pull request (ci.yml)
+
+@pytest.fixture(scope="module")
+def ci_workflow():
+    return (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+
+
+def test_ci_checks_the_package_on_pull_requests(ci_workflow):
+    assert re.search(r"(?ms)^on:\n.*?^  pull_request:", ci_workflow)
+    job = _job(ci_workflow, "package")
+    permissions = re.search(r"(?ms)^    permissions:\n(.*?)(?=^    \S)", job).group(1)
+    assert [line.split("#")[0].strip() for line in permissions.splitlines() if line.strip()] == ["contents: read"]
+    assert "id-token" not in job
+    assert "python -m build" in job
+    assert "twine check --strict dist/*" in job
+    assert re.search(r"(?m)python scripts/check_dist\.py dist\s*$", job)
+    assert "--tag" not in job
+    for action in re.findall(r"(?m)^\s*-?\s*uses:\s*(\S+)", job):
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", action), action
+
+
+def test_ci_passed_requires_the_package_check(ci_workflow):
+    job = _job(ci_workflow, "ci-passed")
+    needs = re.search(r"(?m)^    needs:\s*\[(.*)\]", job).group(1)
+    assert "package" in [n.strip() for n in needs.split(",")]
+    assert 'test "${{ needs.package.result }}" = "success"' in job
+
+
+def test_changelog_lists_pypi_publishing_under_0_13_0():
+    """The first PyPI release is 0.13.0, so the entry is in that section, not [Unreleased]."""
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    sections = dict(re.findall(r"(?ms)^## \[([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog))
+    assert "published on PyPI" not in sections["Unreleased"]
+    added = re.search(r"(?ms)^### Added\n(.*?)(?=^### |\Z)", sections["0.13.0"]).group(1)
+    assert "published on PyPI as `swarm-provenance-uploader` from 0.13.0" in added

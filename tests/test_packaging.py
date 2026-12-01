@@ -17,6 +17,41 @@ INSTALL_BY_NAME = re.compile(
 )
 
 
+TEXT_SUFFIXES = {".py", ".md", ".yml", ".yaml", ".sh", ".toml", ".txt", ".cfg", ".ini"}
+# The phrase is built from parts so that this file does not contain it.
+NOT_ON_PYPI = re.compile(r"(?i)\bnot\s+(?:published\s+)?on\s+" + "Py" + "PI")
+
+
+def _tracked_files():
+    try:
+        out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        paths = [ROOT / line for line in out.splitlines()]
+    except (OSError, subprocess.CalledProcessError):
+        skip = {".git", ".venv", "venv", "env", ".tox", ".nox", "build", "dist", "node_modules"}
+        paths = [p for p in ROOT.rglob("*")
+                 if not (set(p.relative_to(ROOT).parts) & skip)
+                 and not any(part.endswith(".egg-info") for part in p.relative_to(ROOT).parts)]
+    return [p for p in paths if p.is_file() and p.suffix in TEXT_SUFFIXES]
+
+
+def test_no_file_says_the_package_is_not_on_pypi():
+    """Published on PyPI from 0.13.0; only the changelog keeps the old wording, as history."""
+    offenders = []
+    for path in _tracked_files():
+        if path.name == "CHANGELOG.md":
+            continue
+        for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            if NOT_ON_PYPI.search(line):
+                offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    assert offenders == []
+
+
+def test_not_on_pypi_regex():
+    for line in ["It is not published on PyPI", "the package is NOT on pypi", "not  on PyPI"]:
+        assert NOT_ON_PYPI.search(line), line
+    assert not NOT_ON_PYPI.search("published on PyPI from 0.13.0")
+
+
 def test_installer_regex_catches_common_forms():
     for line in ["pip install swarm-provenance-uploader", "pip install -U swarm-provenance-uploader",
                  "pip3 install --upgrade 'swarm-provenance-uploader[x402]'", "python -m pip install swarm_provenance_uploader",
