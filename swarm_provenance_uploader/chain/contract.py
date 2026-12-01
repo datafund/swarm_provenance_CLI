@@ -702,10 +702,10 @@ class DataProvenanceContract:
         try:
             return self._contract.functions.getDataRecord(hash_bytes).call()
         except (OverflowError, Exception) as e:
-            # Older contracts may not match the v4 ABI layout.
-            # Reconstruct the record from the scalar mapping.
+            # Contract v1 and v2 records do not match the v4 ABI layout (#281).
+            # On v1, try to rebuild the record from the scalar mapping.
             if self.supports_transformation_links():
-                raise  # genuine error on v2+ — re-raise
+                raise  # v2 and later: re-raise (on v2 this is the #281 decode error)
             logger.debug("getDataRecord decode failed on contract v1, using fallback: %s", redact_urls(str(e)))
             return self._get_data_record_v1_fallback(hash_bytes)
 

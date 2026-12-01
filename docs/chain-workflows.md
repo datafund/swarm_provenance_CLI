@@ -133,7 +133,7 @@ swarm-prov-upload chain get abc123... --json
 
 Track how data evolves through transformations. Each transformation links an original hash to a derived hash with a description.
 
-On contract v2 and later, the CLI reads the links from the contract state. The commands that read a record work on contract v3 and v4. The base-sepolia preset uses v4. On contract v1 and v2, the commands that read a record fail, including `chain get`, `chain get --follow`, `chain verify` and `chain protect` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). [Contract versions](chain-setup.md#contract-versions) lists all of them.
+On contract v2 and later, the CLI reads the links from the contract state. Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). See [Contract versions](chain-setup.md#contract-versions).
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
