@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Behaviour change:** the import package is now `swarm_provenance_cli`; the directory `swarm_provenance_uploader/` was renamed without a compatibility alias, so `import swarm_provenance_uploader` no longer works. Update imports, for example `from swarm_provenance_cli.core.gateway_client import GatewayClient`. The command `swarm-prov-upload` and the PyPI name `swarm-provenance-cli` are unchanged. `scripts/check_dist.py` now fails a wheel whose top-level package or module is not `swarm_provenance_cli`, an sdist with another top-level package, and a wheel whose `swarm-prov-upload` command does not point at `swarm_provenance_cli.cli:app` (#112)
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
