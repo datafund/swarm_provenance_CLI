@@ -9,6 +9,13 @@
 #   also publishes them to TestPyPI (environment `testpypi`); it never
 #   publishes to PyPI.
 #
+# The check that the tag is on main guards against mistakes, not against a
+# person with write access: PyPI binds only the workflow file name and the
+# environment, so a tag on another branch with an edited publish.yml would
+# skip the check. The release gates are the `pypi` environment's
+# required reviewers and a tag ruleset that lets only maintainers create
+# v* tags.
+#
 # Every action is pinned to a full commit SHA; the comment names its release.
 name: Publish
 
@@ -35,8 +42,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # PyPI only gets releases that are on main: the tagged commit must be
-      # main's head or an ancestor of it.
+      # Catches a tag pushed on the wrong commit: the tagged commit must be
+      # main's head or an ancestor of it. Not a security boundary (see the
+      # top of this file).
       - name: Check that the tagged commit is on main
         if: github.event_name == 'push'
         run: |
