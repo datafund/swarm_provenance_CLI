@@ -23,14 +23,14 @@ def check_dist():
 
 
 METADATA = """Metadata-Version: 2.4
-Name: swarm-provenance-uploader
+Name: {name}
 Version: {version}
 Provides-Extra: {extras}
 """
 
 
-def _metadata(version, extras):
-    text = METADATA.format(version=version, extras=extras[0])
+def _metadata(version, extras, name="swarm-provenance-cli"):
+    text = METADATA.format(name=name, version=version, extras=extras[0])
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
@@ -38,15 +38,16 @@ REQUIRED = ("swarm_provenance_uploader/cli.py", "swarm_provenance_uploader/chain
 
 
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
-                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=(), omit=()):
-    info = f"swarm_provenance_uploader-{version}.dist-info"
-    path = dist / f"swarm_provenance_uploader-{version}-py3-none-any.whl"
+                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=(), omit=(),
+                 name="swarm-provenance-cli"):
+    info = f"swarm_provenance_cli-{version}.dist-info"
+    path = dist / f"swarm_provenance_cli-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
         wheel.writestr("swarm_provenance_uploader/__init__.py", "")
         for name in REQUIRED:
             if name not in omit:
                 wheel.writestr(name, "")
-        wheel.writestr(f"{info}/METADATA", _metadata(version, extras))
+        wheel.writestr(f"{info}/METADATA", _metadata(version, extras, name))
         wheel.writestr(f"{info}/entry_points.txt", f"[console_scripts]\n{entry_point}\n")
         for name in extra_files:
             wheel.writestr(name, "")
@@ -54,7 +55,7 @@ def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"
 
 
 def _write_sdist(dist, version="0.13.0", extra_files=(), omit=()):
-    prefix = f"swarm_provenance_uploader-{version}"
+    prefix = f"swarm_provenance_cli-{version}"
     path = dist / f"{prefix}.tar.gz"
     files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",)),
              f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
@@ -128,7 +129,7 @@ def test_required_files_must_be_in_the_wheel(check_dist, tmp_path, missing):
     _write_wheel(tmp_path, omit=(missing,))
     _write_sdist(tmp_path)
     assert _problems(check_dist, tmp_path) == [
-        f"swarm_provenance_uploader-0.13.0-py3-none-any.whl: {missing} is missing"]
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: {missing} is missing"]
 
 
 @pytest.mark.parametrize("missing", REQUIRED)
@@ -136,7 +137,7 @@ def test_required_files_must_be_in_the_sdist(check_dist, tmp_path, missing):
     _write_wheel(tmp_path)
     _write_sdist(tmp_path, omit=(missing,))
     assert _problems(check_dist, tmp_path) == [
-        f"swarm_provenance_uploader-0.13.0.tar.gz: swarm_provenance_uploader-0.13.0/{missing} is missing"]
+        f"swarm_provenance_cli-0.13.0.tar.gz: swarm_provenance_cli-0.13.0/{missing} is missing"]
 
 
 def test_required_file_outside_the_sdist_prefix_does_not_count(check_dist, tmp_path):
@@ -149,8 +150,17 @@ def test_required_file_outside_the_sdist_prefix_does_not_count(check_dist, tmp_p
             sdist.addfile(member, io.BytesIO(data) if data is not None else None)
         stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_uploader/cli.py")
         sdist.addfile(stray, io.BytesIO(b""))
-    assert any("swarm_provenance_uploader-0.13.0/swarm_provenance_uploader/cli.py is missing" in p
+    assert any("swarm_provenance_cli-0.13.0/swarm_provenance_uploader/cli.py is missing" in p
                for p in _problems(check_dist, tmp_path))
+
+
+@pytest.mark.parametrize("name", ["swarm-provenance-uploader", "swarm-provenance", ""])
+def test_the_distribution_name_must_be_swarm_provenance_cli(check_dist, tmp_path, name):
+    """A revert of the rename (#112) fails the build."""
+    _write_wheel(tmp_path, name=name)
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"the wheel's distribution name is {name!r}, expected 'swarm-provenance-cli'"]
 
 
 def test_the_command_must_be_declared(check_dist, tmp_path):
@@ -290,7 +300,11 @@ def test_changelog_lists_pypi_publishing_under_0_13_0():
     sections = dict(re.findall(r"(?ms)^## \[([^\]]+)\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog))
     assert "published on PyPI" not in sections["Unreleased"]
     added = re.search(r"(?ms)^### Added\n(.*?)(?=^### |\Z)", sections["0.13.0"]).group(1)
-    assert "published on PyPI as `swarm-provenance-uploader` from 0.13.0" in added
+    assert "published on PyPI as `swarm-provenance-cli` from 0.13.0" in added
+    rename = [line for line in sections["0.13.0"].splitlines() if "(#112)" in line]
+    assert len(rename) == 1
+    assert "**Behaviour change**" in rename[0]
+    assert "`swarm-provenance-uploader` to `swarm-provenance-cli`" in rename[0]
 
 
 @pytest.mark.parametrize("name", ["github-action.yml", "gitlab-ci.yml"])

@@ -9,12 +9,16 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# An install of the package by name from an index, with any installer and flags.
+_INSTALLER = r"(?:\b(?:pip3?|pipx|uv\s+(?:pip|tool)|python3?\s+-m\s+pip)\s+install|\b(?:uv|poetry)\s+add)\b[^\n]*?"
+
+# An install of the published distribution (swarm-provenance-cli, #112) by
+# name from an index, with any installer and flags; a git URL install is not,
+# and the repository name in a URL (swarm_provenance_CLI) does not count.
 INSTALL_BY_NAME = re.compile(
-    r"(?i)\b(?:pip3?|pipx|uv\s+(?:pip|tool)|python3?\s+-m\s+pip)\s+install\b[^\n]*?"
-    r"[\"']?swarm[-_]provenance[-_]uploader\b(?![^\n]*?@\s*git\+)"
-    r"|\b(?:uv|poetry)\s+add\b[^\n]*?swarm[-_]provenance[-_]uploader\b(?![^\n]*?@\s*git\+)"
+    r"(?i)" + _INSTALLER + r"[\"']?(?<![/\w.-])swarm[-_.]provenance[-_.]cli\b(?![^\n]*?@\s*git\+)"
 )
+# Any install of the old distribution name, from an index or from git.
+INSTALL_OLD_NAME = re.compile(r"(?i)" + _INSTALLER + r"[\"']?swarm[-_.]provenance[-_.]uploader\b")
 
 
 TEXT_SUFFIXES = {".py", ".md", ".yml", ".yaml", ".sh", ".toml", ".txt", ".cfg", ".ini"}
@@ -53,21 +57,61 @@ def test_not_on_pypi_regex():
 
 
 def test_installer_regex_catches_common_forms():
-    for line in ["pip install swarm-provenance-uploader", "pip install -U swarm-provenance-uploader",
-                 "pip3 install --upgrade 'swarm-provenance-uploader[x402]'", "python -m pip install swarm_provenance_uploader",
-                 "uv pip install swarm-provenance-uploader", "pipx install swarm-provenance-uploader",
-                 "uv add swarm-provenance-uploader", "poetry add Swarm-Provenance-Uploader"]:
+    for line in ["pip install swarm-provenance-cli", "pip install -U swarm-provenance-cli",
+                 "pip3 install --upgrade 'swarm-provenance-cli[x402]'", "python -m pip install swarm_provenance_cli",
+                 "uv pip install swarm-provenance-cli", "pipx install swarm-provenance-cli",
+                 "uv add swarm-provenance-cli", "poetry add Swarm-Provenance-CLI",
+                 'pip install "swarm-provenance-cli==0.13.0"']:
         assert INSTALL_BY_NAME.search(line), line
     assert not INSTALL_BY_NAME.search(
-        'pip install "swarm-provenance-uploader[x402] @ git+https://github.com/datafund/swarm_provenance_CLI@v1"')
+        'pip install "swarm-provenance-cli[x402] @ git+https://github.com/datafund/swarm_provenance_CLI@v1"')
+    assert not INSTALL_BY_NAME.search("pip install swarm-provenance-uploader")
+    assert not INSTALL_BY_NAME.search("pip install git+https://github.com/datafund/swarm_provenance_CLI@v1")
+
+
+def test_old_name_regex_catches_index_and_git_installs():
+    old = "swarm-provenance-" + "uploader"
+    for line in [f"pip install {old}", f'pip install "{old}[x402]==0.13.0"', f"uv add {old}",
+                 f'pip install "{old} @ git+https://github.com/datafund/swarm_provenance_CLI@v1"']:
+        assert INSTALL_OLD_NAME.search(line), line
+    assert not INSTALL_OLD_NAME.search("pip install swarm-provenance-cli")
+    assert not INSTALL_OLD_NAME.search("import swarm_provenance_uploader")
+
+
+def test_no_install_command_names_the_old_distribution():
+    """The distribution is swarm-provenance-cli (#112); only the changelog keeps the old name."""
+    offenders = []
+    for path in _tracked_files():
+        if path.name in ("CHANGELOG.md", "test_packaging.py"):
+            continue
+        for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            if INSTALL_OLD_NAME.search(line):
+                offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    assert offenders == []
 
 
 def test_install_by_name_is_the_published_project():
-    """The package is published on PyPI from 0.13.0 (publish.yml) under the project name."""
+    """The package is published on PyPI from 0.13.0 (publish.yml) as swarm-provenance-cli (#112)."""
     project, _ = _project_table()
-    assert re.search(r'(?m)^name\s*=\s*"swarm-provenance-uploader"\s*$', project)
+    assert re.search(r'(?m)^name\s*=\s*"swarm-provenance-cli"\s*$', project)
     workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text()
-    assert "https://pypi.org/project/swarm-provenance-uploader/" in workflow
+    assert "https://pypi.org/project/swarm-provenance-cli/" in workflow
+    assert "https://test.pypi.org/project/swarm-provenance-cli/" in workflow
+    assert "swarm-provenance-" + "uploader" not in workflow
+
+
+def test_import_package_and_command_keep_their_names():
+    """Only the distribution name changed (#112)."""
+    _, pyproject = _project_table()
+    assert re.search(r'(?m)^swarm-prov-upload\s*=\s*"swarm_provenance_uploader\.cli:app"', pyproject)
+    assert (ROOT / "swarm_provenance_uploader" / "__init__.py").is_file()
+
+
+def test_readme_notes_the_old_distribution_name():
+    readme = (ROOT / "README.md").read_text()
+    old = "swarm-provenance-" + "uploader"
+    note = next(line for line in readme.splitlines() if old in line)
+    assert "never" in note and "PyPI" in note
 
 
 def test_readme_install_by_name_follows_the_real_usdc_warning():

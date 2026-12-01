@@ -10,7 +10,7 @@ import pytest
 import swarm_provenance_uploader as pkg
 
 ROOT = Path(__file__).resolve().parent.parent
-PYPROJECT = '[project]\nname = "swarm-provenance-uploader"\n'
+PYPROJECT = '[project]\nname = "swarm-provenance-cli"\n'
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
@@ -58,6 +58,13 @@ def test_another_project_at_the_top_of_its_repo_gives_no_hash(tmp_path):
 def test_own_checkout_gives_the_hash(tmp_path):
     expected = _repo(tmp_path / "checkout", {"pyproject.toml": PYPROJECT, "swarm_provenance_uploader/__init__.py": ""})
     assert pkg._get_git_hash(tmp_path / "checkout") == expected
+
+
+@needs_git
+def test_old_distribution_name_gives_no_hash(tmp_path):
+    """Only the current name counts: a checkout's __init__.py and pyproject.toml come from the same commit."""
+    _repo(tmp_path / "old", {"pyproject.toml": '[project]\nname = "swarm-provenance-uploader"\n'})
+    assert pkg._get_git_hash(tmp_path / "old") == ""
 
 
 @needs_git
