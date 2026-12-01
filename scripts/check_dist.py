@@ -11,10 +11,15 @@ Lists the contents of both archives and exits 1 when:
   `*.key` file, a `.claude/` directory or the `tests/` directory (some tests
   need wallet keys or a live gateway);
 - the wheel's or the sdist's distribution name is not `swarm-provenance-cli`;
+- the wheel holds a top-level package or module other than
+  `swarm_provenance_cli`, or the sdist holds another top-level package (a
+  directory with an `__init__.py`), for example the package's name before the
+  rename (#112);
 - a file in REQUIRED is missing from the wheel or from the sdist's
   top-level directory;
-- the wheel does not declare the `swarm-prov-upload` command or the extras
-  `x402`, `blockchain` and `testing`.
+- the wheel does not declare the `swarm-prov-upload` command, pointing at
+  `swarm_provenance_cli.cli:app`, or the extras `x402`, `blockchain` and
+  `testing`.
 
 The publish workflow (.github/workflows/publish.yml) runs it on every build.
 """
@@ -26,8 +31,9 @@ import zipfile
 from email.parser import HeaderParser
 from pathlib import Path, PurePosixPath
 
-# The distribution name (#112); the import package and the command keep theirs
+# The distribution name and the import package (#112); the command keeps its name
 DIST_NAME = "swarm-provenance-cli"
+PACKAGE = "swarm_provenance_cli"
 ENTRY_POINT = "swarm-prov-upload = swarm_provenance_cli.cli:app"
 EXTRAS = ("x402", "blockchain", "testing")
 # Files that every archive must hold (the sdist under its NAME-VERSION/ prefix)
@@ -50,6 +56,34 @@ def forbidden_reason(member):
     if parts and parts[-1].endswith(".key"):
         return "key file (*.key)"
     return None
+
+
+def wheel_top_level(names):
+    """The top-level packages and modules of a wheel, without its .dist-info and .data.
+
+    Members that forbidden_reason() already reports are left out.
+    """
+    top = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if not parts or parts[0].endswith((".dist-info", ".data")) or forbidden_reason(name):
+            continue
+        if len(parts) == 1:
+            if parts[0].endswith(".py"):
+                top.add(parts[0][: -len(".py")])
+            continue
+        top.add(parts[0])
+    return top
+
+
+def sdist_top_level_packages(names, prefix):
+    """Directories directly under the sdist's top-level directory that hold an __init__.py."""
+    top = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if len(parts) == 3 and parts[0] == prefix and parts[2] == "__init__.py":
+            top.add(parts[1])
+    return top
 
 
 def _metadata(text):
@@ -111,6 +145,11 @@ def check(dist_dir, tag=None, out=print):
         for required in REQUIRED:
             if prefix + required not in present:
                 problems.append(f"{archive}: {prefix}{required} is missing")
+
+    for package in sorted(wheel_top_level(wheel_names) - {PACKAGE}):
+        problems.append(f"{wheels[0].name}: top-level {package!r} is not the package {PACKAGE!r}")
+    for package in sorted(sdist_top_level_packages(sdist_names, sdist_prefix) - {PACKAGE}):
+        problems.append(f"{sdists[0].name}: top-level package {package!r} is not the package {PACKAGE!r}")
 
     for archive, meta in (("wheel", wheel_meta), ("sdist", sdist_meta)):
         name = meta.get("Name") or ""
