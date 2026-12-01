@@ -95,6 +95,8 @@ cp .env.example .env
 pip install -e .[testing]
 ```
 
+After pulling the package rename (#112), clean up an existing checkout: run `rm -rf swarm_provenance_uploader` (git leaves its ignored `__pycache__` bytecode directories behind), run `pip uninstall swarm-provenance-uploader` if the environment has an install from before 0.13.0, and run `pip install -e ".[x402,blockchain,testing]"` again. An editable install made before the rename keeps an import finder and a `swarm-prov-upload` script that point at the old package.
+
 ### Testing
 ```bash
 # Run all tests (unit + integration)
