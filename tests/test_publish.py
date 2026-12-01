@@ -1,0 +1,212 @@
+"""PyPI publishing: the archive check script and the publish workflow."""
+
+import importlib.util
+import io
+import re
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "check_dist.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "publish.yml"
+
+
+@pytest.fixture(scope="module")
+def check_dist():
+    spec = importlib.util.spec_from_file_location("check_dist", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+METADATA = """Metadata-Version: 2.4
+Name: swarm-provenance-uploader
+Version: {version}
+Provides-Extra: {extras}
+"""
+
+
+def _metadata(version, extras):
+    text = METADATA.format(version=version, extras=extras[0])
+    return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
+
+
+def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
+                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=()):
+    info = f"swarm_provenance_uploader-{version}.dist-info"
+    path = dist / f"swarm_provenance_uploader-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr("swarm_provenance_uploader/__init__.py", "")
+        wheel.writestr(f"{info}/METADATA", _metadata(version, extras))
+        wheel.writestr(f"{info}/entry_points.txt", f"[console_scripts]\n{entry_point}\n")
+        for name in extra_files:
+            wheel.writestr(name, "")
+    return path
+
+
+def _write_sdist(dist, version="0.13.0", extra_files=()):
+    prefix = f"swarm_provenance_uploader-{version}"
+    path = dist / f"{prefix}.tar.gz"
+    files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",)),
+             f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
+    files.update({f"{prefix}/{name}": "" for name in extra_files})
+    with tarfile.open(path, "w:gz") as sdist:
+        for name, text in files.items():
+            data = text.encode()
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            sdist.addfile(member, io.BytesIO(data))
+    return path
+
+
+def _problems(check_dist, dist, tag=None):
+    return check_dist.check(dist, tag, out=lambda *_: None)
+
+
+def test_clean_build_passes(check_dist, tmp_path):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, extra_files=(".env.example", "README.md"))
+    assert _problems(check_dist, tmp_path, "v0.13.0") == []
+
+
+def test_tag_must_equal_the_built_version(check_dist, tmp_path):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path, "v0.13.1") == ["tag v0.13.1 does not match the built version 0.13.0"]
+    assert _problems(check_dist, tmp_path, "0.13.0") == ["tag '0.13.0' does not start with 'v'"]
+
+
+def test_wheel_and_sdist_versions_must_agree(check_dist, tmp_path):
+    _write_wheel(tmp_path, version="0.13.0")
+    _write_sdist(tmp_path, version="0.12.0")
+    assert any("differs from sdist version 0.12.0" in p for p in _problems(check_dist, tmp_path))
+
+
+@pytest.mark.parametrize("name", [
+    ".env", ".env.local", ".env.production", "config/.env.test",
+    "wallet.key", "swarm_provenance_uploader/signer.key",
+    ".claude/settings.json", ".claude/settings.local.json",
+    "tests/test_integration.py", "tests/conftest.py",
+])
+def test_forbidden_files_fail_in_either_archive(check_dist, tmp_path, name):
+    for archive in ("sdist", "wheel"):
+        dist = tmp_path / archive
+        dist.mkdir()
+        _write_wheel(dist, extra_files=(name,) if archive == "wheel" else ())
+        _write_sdist(dist, extra_files=(name,) if archive == "sdist" else ())
+        problems = _problems(check_dist, dist)
+        assert len(problems) >= 1, (archive, name)
+        assert all("must not ship" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("name", [".env.example", "swarm_provenance_uploader/keys.py", "docs/testing.md"])
+def test_allowed_files_pass(check_dist, tmp_path, name):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, extra_files=(name,))
+    assert _problems(check_dist, tmp_path) == []
+
+
+@pytest.mark.parametrize("missing", ["x402", "blockchain", "testing"])
+def test_every_extra_must_be_declared(check_dist, tmp_path, missing):
+    _write_wheel(tmp_path, extras=tuple(e for e in ("testing", "x402", "blockchain") if e != missing))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [f"the wheel does not declare the extra [{missing}]"]
+
+
+def test_the_command_must_be_declared(check_dist, tmp_path):
+    _write_wheel(tmp_path, entry_point="other = swarm_provenance_uploader.cli:app")
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_uploader.cli:app"]
+
+
+def test_needs_exactly_one_wheel_and_one_sdist(check_dist, tmp_path):
+    assert "found 0 wheel(s) and 0 sdist(s)" in _problems(check_dist, tmp_path)[0]
+    _write_wheel(tmp_path, version="0.13.0")
+    _write_wheel(tmp_path, version="0.13.1")
+    _write_sdist(tmp_path)
+    assert "found 2 wheel(s) and 1 sdist(s)" in _problems(check_dist, tmp_path)[0]
+
+
+def test_main_exit_code(check_dist, tmp_path, capsys):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path)
+    assert check_dist.main([str(tmp_path), "--tag", "v0.13.0"]) == 0
+    assert check_dist.main([str(tmp_path), "--tag", "v9.9.9"]) == 1
+    assert "does not match" in capsys.readouterr().err
+
+
+def test_sdist_leaves_out_tests_and_settings():
+    """setuptools adds tests/test*.py to an sdist unless MANIFEST.in prunes it."""
+    lines = (ROOT / "MANIFEST.in").read_text().splitlines()
+    assert "prune tests" in lines
+    assert "prune .claude" in lines
+
+
+# The publish workflow. PyPI's trusted publisher is configured with the file
+# name and the environment name, so both are fixed.
+
+@pytest.fixture(scope="module")
+def workflow():
+    return WORKFLOW.read_text()
+
+
+def _job(workflow, name):
+    match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  \S|\Z)", workflow)
+    assert match, name
+    return match.group(1)
+
+
+def test_every_action_is_pinned_to_a_commit_sha(workflow):
+    uses = re.findall(r"(?m)^\s*-?\s*uses:\s*(\S+)(.*)$", workflow)
+    assert uses
+    for action, rest in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", action), action
+        assert re.fullmatch(r"\s*# v\d+(\.\d+)*", rest), (action, rest)
+
+
+def test_triggers_are_version_tags_and_manual_runs(workflow):
+    on = re.search(r"(?ms)^on:\n(.*?)(?=^\S)", workflow).group(1)
+    assert re.search(r'tags:\s*\["v\*\.\*\.\*"\]', on)
+    assert "branches" not in on
+    assert "workflow_dispatch" in on
+
+
+def test_default_token_is_read_only(workflow):
+    assert re.search(r"(?m)^permissions:\n  contents: read\n", workflow)
+
+
+def test_pypi_job_uses_the_pypi_environment_and_oidc_only(workflow):
+    job = _job(workflow, "publish")
+    assert re.search(r"(?m)^    environment:\n      name: pypi\n", job)
+    assert re.search(r"(?m)^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)", job)
+    permissions = re.search(r"(?ms)^    permissions:\n(.*?)(?=^    \S)", job).group(1)
+    assert [line.split("#")[0].strip() for line in permissions.splitlines()] == ["id-token: write"]
+    assert "needs: build" in job
+    assert "pypa/gh-action-pypi-publish@" in job
+    assert "repository-url" not in job
+    assert "password" not in workflow and "secrets." not in workflow
+
+
+def test_testpypi_job_runs_only_on_manual_request(workflow):
+    job = _job(workflow, "publish-testpypi")
+    assert re.search(r"(?m)^    if: github\.event_name == 'workflow_dispatch' && inputs\.testpypi$", job)
+    assert re.search(r"(?m)^      name: testpypi$", job)
+    assert "repository-url: https://test.pypi.org/legacy/" in job
+
+
+def test_build_job_checks_before_upload(workflow):
+    job = _job(workflow, "build")
+    order = [job.index(step) for step in (
+        "merge-base --is-ancestor",
+        "python -m build",
+        "twine check --strict dist/*",
+        'scripts/check_dist.py dist --tag "$GITHUB_REF_NAME"',
+        "actions/upload-artifact@",
+    )]
+    assert order == sorted(order)
+    assert "origin/main" in job
+    assert "id-token" not in job

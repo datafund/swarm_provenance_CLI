@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-TEXT_SUFFIXES = {".py", ".md", ".yml", ".yaml", ".sh", ".toml", ".txt", ".cfg", ".ini"}
 
 # An install of the package by name from an index, with any installer and flags.
 INSTALL_BY_NAME = re.compile(
@@ -16,20 +15,6 @@ INSTALL_BY_NAME = re.compile(
     r"[\"']?swarm[-_]provenance[-_]uploader\b(?![^\n]*?@\s*git\+)"
     r"|\b(?:uv|poetry)\s+add\b[^\n]*?swarm[-_]provenance[-_]uploader\b(?![^\n]*?@\s*git\+)"
 )
-# Lines that warn about exactly this are allowed
-WARNING = re.compile(r"(?i)not (?:published )?on PyPI|\bnever\b")
-
-
-def _tracked_files():
-    try:
-        out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-        paths = [ROOT / line for line in out.splitlines()]
-    except (OSError, subprocess.CalledProcessError):
-        skip = {".git", ".venv", "venv", "env", ".tox", ".nox", "build", "dist", "node_modules"}
-        paths = [p for p in ROOT.rglob("*")
-                 if not (set(p.relative_to(ROOT).parts) & skip)
-                 and not any(part.endswith(".egg-info") for part in p.relative_to(ROOT).parts)]
-    return [p for p in paths if p.is_file() and p.suffix in TEXT_SUFFIXES]
 
 
 def test_installer_regex_catches_common_forms():
@@ -42,17 +27,20 @@ def test_installer_regex_catches_common_forms():
         'pip install "swarm-provenance-uploader[x402] @ git+https://github.com/datafund/swarm_provenance_CLI@v1"')
 
 
-def test_no_instruction_installs_the_unregistered_pypi_name():
-    """The package is not on PyPI: installing it by name would fetch someone else's."""
-    offenders = []
-    for path in _tracked_files():
-        # This file's own examples, and the changelog's description of the issue
-        if path.name in ("test_packaging.py", "CHANGELOG.md"):
-            continue
-        for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
-            if INSTALL_BY_NAME.search(line) and not WARNING.search(line):
-                offenders.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
-    assert offenders == []
+def test_install_by_name_is_the_published_project():
+    """The package is published on PyPI from 0.13.0 (publish.yml) under the project name."""
+    project, _ = _project_table()
+    assert re.search(r'(?m)^name\s*=\s*"swarm-provenance-uploader"\s*$', project)
+    workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text()
+    assert "https://pypi.org/project/swarm-provenance-uploader/" in workflow
+
+
+def test_readme_install_by_name_follows_the_real_usdc_warning():
+    """The first install command in the README comes after the alpha / real-USDC warning."""
+    lines = (ROOT / "README.md").read_text().splitlines()
+    install = next(i for i, line in enumerate(lines) if INSTALL_BY_NAME.search(line))
+    warning = next(i for i, line in enumerate(lines) if "Alpha software" in line and "real USDC" in line)
+    assert warning < install < warning + 30
 
 
 def _project_table():
