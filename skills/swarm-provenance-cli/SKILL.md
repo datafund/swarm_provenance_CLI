@@ -45,10 +45,12 @@ Follow these rules in every session:
 
 ## Install
 
-The package is not on PyPI. Never run `pip install swarm-provenance-uploader` from the index: install from a release tag of this repository. Python 3.9 or later is required.
+The package is published on PyPI as `swarm-provenance-cli`, from version 0.13.0, the release after v0.12.0. Install it from PyPI, or from a release tag of this repository, v0.13.0 or later (earlier tags have the old distribution name). The import package is `swarm_provenance_uploader` and the command is `swarm-prov-upload`. Python 3.9 or later is required.
 
 ```bash
-pip install "swarm-provenance-uploader[x402,blockchain] @ git+https://github.com/datafund/swarm_provenance_CLI@<release-tag>"
+pip install "swarm-provenance-cli[x402,blockchain]"
+# or, from a release tag of this repository:
+pip install "swarm-provenance-cli[x402,blockchain] @ git+https://github.com/datafund/swarm_provenance_CLI@<v0.13.0 or later>"
 swarm-prov-upload --version
 swarm-prov-upload health
 ```
