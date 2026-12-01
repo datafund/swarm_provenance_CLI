@@ -265,7 +265,7 @@ swarm-prov-upload chain get <hash> --follow --depth 2
 swarm-prov-upload chain get <hash> --follow --json
 ```
 
-The walk reads the transformation links from the contract state. It works on contract v3 and v4. On v1 and v2, it fails, because reading a record fails ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281); see [Contract versions](#contract-versions)).
+The walk reads the transformation links from the contract state. It works on contract v3 and v4. On v1 and v2, the walk fails ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281); see [Contract versions](#contract-versions)).
 
 On a v1 contract, `chain transform` checks for a duplicate transformation in the contract's `DataTransformed` events, scanned from its deploy block. The preset's deploy block is used only for the preset's own contract. With a custom `CHAIN_CONTRACT`, set `CHAIN_DEPLOY_BLOCK` to the block the contract was deployed in. The value must not be later than that block, because events before it are not read. A value above the latest block of the chain, for example one left over after a change of `CHAIN_NAME`, stops the command with an error. Without a deploy block, the check reads the events of the original hash when the chain has at most 50,000 blocks, and is skipped with a warning on a longer chain. New on development, not in v0.12.0: `CHAIN_DEPLOY_BLOCK`, the rule that a custom contract does not use the preset's deploy block, and the duplicate check of a v1 contract without a deploy block.
 
@@ -493,7 +493,7 @@ The preset's deploy block is the block of the contract's first data event, not t
 
 ### Contract versions
 
-The DataProvenance contract has four deployments on Base Sepolia. They are named v1 to v4, in deployment order, as in the [contract repository](https://github.com/datafund/ConsentsBasedDataProvenance#contract-versions). The `base-sepolia` preset uses v4.
+The DataProvenance contract has four deployments on Base Sepolia. They are named v1 to v4, in deployment order, as in the [contract repository](https://github.com/datafund/ConsentsBasedDataProvenance). The `base-sepolia` preset uses v4.
 
 | Version | Address | Lineage support |
 |---------|---------|-----------------|
@@ -504,7 +504,7 @@ The DataProvenance contract has four deployments on Base Sepolia. They are named
 
 The five lineage functions are `recordTransformation`, `recordMergeTransformation`, `getTransformationParents`, `getChildHashes` and `getTransformationLinks`.
 
-With this CLI version, `chain get`, `chain get --follow` and `chain protect` work on contract v3 and v4. On v1 and v2, reading a record fails with a decode error, because the CLI decodes records with the v4 ABI ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). The code has an event-based lineage path for v1, which cannot work until #281 is fixed.
+With this CLI version, the commands that read a record work on contract v3 and v4. On v1 and v2, every command that reads a record fails ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). These are `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect`, and the already-registered check of `chain anchor`. Reading a single record fails with a decode error, because the CLI decodes records with the v4 ABI. On v1, `chain get --follow` fails before it reads a record. Without `CHAIN_DEPLOY_BLOCK`, it exits 1 with an error that asks you to set `CHAIN_DEPLOY_BLOCK`. With it set, the preset's public RPCs reject the event scan of the old block range, so setting it does not make the walk work on those RPCs.
 
 ### Base (mainnet)
 
