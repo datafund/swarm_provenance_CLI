@@ -54,10 +54,10 @@ def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"
     return path
 
 
-def _write_sdist(dist, version="0.13.0", extra_files=(), omit=()):
+def _write_sdist(dist, version="0.13.0", extra_files=(), omit=(), name="swarm-provenance-cli"):
     prefix = f"swarm_provenance_cli-{version}"
     path = dist / f"{prefix}.tar.gz"
-    files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",)),
+    files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",), name),
              f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
     files.update({f"{prefix}/{name}": "" for name in REQUIRED if name not in omit})
     files.update({f"{prefix}/{name}": "" for name in extra_files})
@@ -161,6 +161,15 @@ def test_the_distribution_name_must_be_swarm_provenance_cli(check_dist, tmp_path
     _write_sdist(tmp_path)
     assert _problems(check_dist, tmp_path) == [
         f"the wheel's distribution name is {name!r}, expected 'swarm-provenance-cli'"]
+
+
+@pytest.mark.parametrize("name", ["swarm-provenance-uploader", ""])
+def test_the_sdist_distribution_name_must_be_swarm_provenance_cli(check_dist, tmp_path, name):
+    """The sdist's PKG-INFO is checked too, not only the wheel's METADATA."""
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, name=name)
+    assert _problems(check_dist, tmp_path) == [
+        f"the sdist's distribution name is {name!r}, expected 'swarm-provenance-cli'"]
 
 
 def test_the_command_must_be_declared(check_dist, tmp_path):
