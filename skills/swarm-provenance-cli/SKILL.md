@@ -39,13 +39,13 @@ Follow these rules in every session:
 3. Never spend without the user's explicit approval of the amount. Spending means an x402 payment, a stamp purchase or extension, or an on-chain transaction.
 4. When you pay, always set the payment cap with `--max-pay`. It is a cap per payment, not per command, and one `upload` without `--stamp-id` sends two payments (the stamp, then the upload). Before you pay, read the quotes from `GET /api/v1/pricing`, ask the user to approve the expected total and the number of payments, and set `--max-pay` to the largest single payment they approved. Prefer `--stamp-id` with an existing stamp, so that one command sends one payment.
 5. Never ask for, receive, type or print a private key. Keys never go in a command line, a file in the repository, or the conversation. The CLI reads them from environment variables (`X402_PRIVATE_KEY` for payments and owner proofs, `PROVENANCE_WALLET_KEY` for chain writes). Use one of these ways:
-   - The user sets the variable in your environment outside the conversation. Check it with a command that does not print the key: `swarm-prov-upload x402 status` shows `Private key:` followed by `Configured` or `Not set` (from the release after v0.12.0, `Configured` also names the variable, for example `(from X402_PRIVATE_KEY)`).
+   - The user sets the variable in your environment outside the conversation. Check it with a command that does not print the key: `swarm-prov-upload x402 status` shows `Private key:` followed by `Configured` or `Not set` (from v0.13.0, `Configured` also names the variable, for example `(from X402_PRIVATE_KEY)`).
    - The command reads the key from the user's password manager through a secret reference that the shell resolves, for example `X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')"` (see [docs/x402-setup.md](../../docs/x402-setup.md#private-key)). The user gives you the reference, never the value.
    - The user runs the paying command themselves.
 
 ## Install
 
-The package is published on PyPI as `swarm-provenance-cli`, from version 0.13.0, the release after v0.12.0. Install it from PyPI, or from a release tag of this repository, v0.13.0 or later (earlier tags have the old distribution name). The import package is `swarm_provenance_uploader` and the command is `swarm-prov-upload`. Python 3.9 or later is required.
+The package is published on PyPI as `swarm-provenance-cli`, from version 0.13.0. Install it from PyPI, or from a release tag of this repository, v0.13.0 or later (earlier tags have the old distribution name). The import package is `swarm_provenance_uploader` and the command is `swarm-prov-upload`. Python 3.9 or later is required.
 
 ```bash
 pip install "swarm-provenance-cli[x402,blockchain]"
@@ -60,9 +60,9 @@ swarm-prov-upload health
 
 ### Version requirements
 
-Tag `v0.12.0` is the latest release. Some steps in this skill need **the release after tag v0.12.0**:
+Tag `v0.13.0` is the latest release. Some steps in this skill need **v0.13.0 or later**:
 
-| Works in v0.12.0 | Needs the release after v0.12.0 |
+| Works in v0.12.0 | Needs v0.13.0 or later |
 |---|---|
 | `download` with notary signature checks | x402 payments on the default gateway (in v0.12.0 the network defaults to `base-sepolia`, so the first payment fails) |
 | `--free --no-x402` uploads | x402 v2 (`PAYMENT-SIGNATURE`) and `--x402-protocol` |
@@ -111,8 +111,8 @@ swarm-prov-upload --free --no-x402 upload --file data.txt --sign notary
 ```
 
 - Without `--stamp-id` or `--usePool`, `upload` buys a new stamp. The default validity is 25 hours (`--duration` sets hours, minimum 24; `--size` takes `small`, `medium` or `large`).
-- `--usePool` takes a ready stamp from the gateway pool. The gateway can refuse it when a daily allowance is spent (a `DAILY_STAMP_ALLOWANCE_*` code); then run without `--usePool`. From the release after v0.12.0, the CLI also handles the 429 form of this refusal and lists the alternatives.
-- `--stamp-id <id>` reuses a stamp. Take the ID from the `Postage stamp purchased (ID: ...)`, `Stamp acquired from pool (ID: ...)` or `Using existing stamp:` line of an earlier upload, or list the stamps your x402 wallet bought with `swarm-prov-upload stamps list --full --wallet <payer address>` (`x402 status --verbose` shows the payer address on its `Wallet:` line). For a stamp your x402 wallet bought, add `--owner-proof` to upload on the free tier without paying again (release after v0.12.0; it signs with the x402 key, so it needs `X402_PRIVATE_KEY`).
+- `--usePool` takes a ready stamp from the gateway pool. The gateway can refuse it when a daily allowance is spent (a `DAILY_STAMP_ALLOWANCE_*` code); then run without `--usePool`. From v0.13.0, the CLI also handles the 429 form of this refusal and lists the alternatives.
+- `--stamp-id <id>` reuses a stamp. Take the ID from the `Postage stamp purchased (ID: ...)`, `Stamp acquired from pool (ID: ...)` or `Using existing stamp:` line of an earlier upload, or list the stamps your x402 wallet bought with `swarm-prov-upload stamps list --full --wallet <payer address>` (`x402 status --verbose` shows the payer address on its `Wallet:` line). For a stamp your x402 wallet bought, add `--owner-proof` to upload on the free tier without paying again (v0.13.0 or later; it signs with the x402 key, so it needs `X402_PRIVATE_KEY`).
 - `--sign notary` asks the gateway notary to sign the document, so step 1 can check it.
 
 `upload` has no `--json` option. On success it prints `SUCCESS! Upload complete.`, then the line `Swarm Reference Hash:`, then the reference on its own line. Read the reference from the line after `Swarm Reference Hash:`. If the gateway asks for payment and x402 is off, the command exits 1 and nothing is paid.
@@ -136,7 +136,7 @@ X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
 - `--max-pay` is the limit per payment in USD, compared exactly as written (`0.05` allows a payment of exactly 0.05 USDC). A payment above it is not auto-paid: the CLI prompts, and without input it pays nothing.
 - On Base mainnet, auto-pay is refused before anything is signed unless `--max-pay` or `X402_MAX_AUTO_PAY_USD` is set above 0. The built-in default of 1.00 does not count.
 - One command can send more than one payment: without `--stamp-id`, `upload` pays for the stamp and then for the upload, each up to `--max-pay`. With `--stamp-id`, it sends one payment. The CLI prints the total as `Payments sent: <amount> USDC (<n> payment(s))`; compare it with what the user approved.
-- The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network (and, from the release after v0.12.0, where it came from); `x402 balance` shows the USDC balance.
+- The network follows the gateway: `base` for the default gateway, `base-sepolia` for the staging gateway and any other URL. `--x402-network` or `X402_NETWORK` overrides it. `swarm-prov-upload x402 status` shows the network (and, from v0.13.0, where it came from); `x402 balance` shows the USDC balance.
 - `X402_EXPECTED_PAY_TO` makes the CLI sign only payments to that address. Before a paid run, set it to the `pay_to` address from `GET /api/v1/pricing` of the same gateway. The CLI then refuses a payment request that names any other recipient, for example from a misconfigured gateway.
 - If the outcome of a payment is unknown, the CLI prints the command to run again with `--idempotency-key <key>` (a global option, before the subcommand). Use that command, so the gateway answers from the first result instead of charging again. When the CLI does not run through the installed `swarm-prov-upload` entry point (for example with `python -m`), it prints `swarm-prov-upload --idempotency-key <key> <same command and options>` instead; then rebuild the original command with that key. The printed command does not include the key: run it with the same key source as the original command (the variable the user set, or the same `$(op read ...)` assignment). The printed command also replaces the values of `--gateway-url`, `--chain-rpc` and `--bee-url` with the text `<url>`. Put back the same URL that the original command used. Never drop the option: without `--gateway-url`, the rerun goes to `PROVENANCE_GATEWAY_URL` from the environment or a `.env` file, or to the production gateway when that is not set.
 
@@ -161,8 +161,8 @@ swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json
 ```
 
 - `chain anchor` takes `--type` (default `swarm-provenance`), `--storage-ref` and `--owner` (register for another address as its delegate).
-- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From the release after v0.12.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, `chain verify` has neither flag and prints only `Verified: ...` or `Not found: ...`. There, run `swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json` instead and read `status` (0 means ACTIVE) and `owner`.
-- When the outcome of a sent write is unknown, the command exits with code 3 (release after v0.12.0). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (release after v0.12.0). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. The printed command does not include the global `--chain` or `--chain-rpc` options: add the same `--chain` (and `--chain-rpc`, if the original command used one) before `chain wait`, for example `swarm-prov-upload --chain base-sepolia chain wait <tx_hash> --event DataRegistered`. Without it, the wait uses `CHAIN_NAME` and can look on the wrong chain. A reference that is already anchored exits 1; with `--json` the error is `already_registered`.
+- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From v0.13.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, `chain verify` has neither flag and prints only `Verified: ...` or `Not found: ...`. There, run `swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json` instead and read `status` (0 means ACTIVE) and `owner`.
+- When the outcome of a sent write is unknown, the command exits with code 3 (v0.13.0 or later). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (v0.13.0 or later). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. The printed command does not include the global `--chain` or `--chain-rpc` options: add the same `--chain` (and `--chain-rpc`, if the original command used one) before `chain wait`, for example `swarm-prov-upload --chain base-sepolia chain wait <tx_hash> --event DataRegistered`. Without it, the wait uses `CHAIN_NAME` and can look on the wrong chain. A reference that is already anchored exits 1; with `--json` the error is `already_registered`.
 
 See [docs/chain-setup.md](../../docs/chain-setup.md) for the chain wallet and contract settings.
 
@@ -183,7 +183,7 @@ swarm-prov-upload --chain base-sepolia chain get <new> --follow --depth 10 --jso
 - `chain merge` needs a contract with `recordMergeTransformation` (contract v2 or later). The `base-sepolia` preset contract has it.
 - `chain protect <original> <new> --description "<what changed>"` is a composite command: it checks that the original is ACTIVE, records the transformation and restricts the original, in two transactions. Do not use its `--anchor-new` option: it anchors the new hash before the transformation, so the transformation is then refused for the reason above.
 - If the restrict transaction of `chain protect` or `chain transform --restrict-original` fails after the transform succeeded, the transform is already recorded: do not send it again. The CLI prints `Restrict manually: swarm-prov-upload chain status <original> --set restricted`. After the user approves, run it with the same `--chain`: `swarm-prov-upload --chain base-sepolia chain status <original> --set restricted`.
-- `chain get --follow` walks the lineage. Its JSON has `chain`, `depth` and `root`. Set `--depth` explicitly: the default is 10 from the release after v0.12.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
+- `chain get --follow` walks the lineage. Its JSON has `chain`, `depth` and `root`. Set `--depth` explicitly: the default is 10 from v0.13.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
 - `chain transform`, `chain merge`, `chain protect` and `chain get --follow` are all in v0.12.0.
 - Record reads (`chain get`, `chain get --follow`, `chain verify`) decode with the bundled ABI of the current contract, which the `base-sepolia` preset is. If `CHAIN_CONTRACT` points at an older contract (v1 or v2), these reads fail with a decode error; use the preset contract.
 
@@ -193,18 +193,18 @@ See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-linea
 
 These commands take `--json`: `upload-collection` and the `chain` commands `balance`, `get`, `anchor`, `set-storage-ref`, `wait`, `lookup`, `access`, `status`, `transfer`, `delegate`, `transform`, `protect` and `merge`. `upload`, `download`, `chain verify`, `stamps`, `wallet` and `x402` commands print text only.
 
-With `--json`, stdout carries one JSON document and progress text goes to stderr (release after v0.12.0). Parse stdout, and check the exit code.
+With `--json`, stdout carries one JSON document and progress text goes to stderr (v0.13.0 or later). Parse stdout, and check the exit code.
 
 | Command | Fields on success |
 |---|---|
 | `chain anchor` | `tx_hash`, `block_number`, `gas_used`, `explorer_url`, `swarm_hash`, `data_type`, `owner`, `storage_ref` |
-| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (release after v0.12.0) |
+| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (v0.13.0 or later) |
 | `chain get --follow` | `chain` (a list of records), `depth`, `root` |
 | `chain balance` | `address`, `balance_wei`, `balance_eth`, `chain`, `contract_address` |
 | `chain wait` | `tx_hash`, `block_number`, `gas_used`, `status`, `explorer_url`, `event`, `emitted_count` |
 | `upload-collection` | `collection_hash`, `files` (each with `path`, `size`, `content_hash`), `total_size`, `file_count`, `stamp_id`, `swarm_reference`, `provenance_standard` |
 
-An error document has `error` (a code such as `upload_failed`, `payment_required`, `not_registered`, `already_registered` or `invalid_input`) and `message`, and can have more fields. If the command bought or took a stamp it did not use, the document has `unused_stamp_id` (release after v0.12.0): reuse it with `--stamp-id` instead of buying another.
+An error document has `error` (a code such as `upload_failed`, `payment_required`, `not_registered`, `already_registered` or `invalid_input`) and `message`, and can have more fields. If the command bought or took a stamp it did not use, the document has `unused_stamp_id` (v0.13.0 or later): reuse it with `--stamp-id` instead of buying another.
 
 ## More information
 
