@@ -18,14 +18,14 @@ and upload them to the Swarm decentralized storage network.
 ```bash
 # Install from PyPI (published from 0.13.0). Alpha software: for paid requests,
 # the default gateway charges real USDC on Base mainnet (see the note above).
-pip install swarm-provenance-uploader
+pip install swarm-provenance-cli
 
 # With extras: [x402] for payments, [blockchain] for on-chain anchoring
-pip install "swarm-provenance-uploader[x402,blockchain]"
+pip install "swarm-provenance-cli[x402,blockchain]"
 
-# Or from a release tag (v0.11.0 or later; older tags do not build) or a
-# commit SHA, without PyPI
-pip install "swarm-provenance-uploader[x402] @ git+https://github.com/datafund/swarm_provenance_CLI@<release-tag>"
+# Or from a release tag (v0.13.0 or later; earlier tags have the old
+# distribution name) or a commit SHA, without PyPI
+pip install "swarm-provenance-cli[x402] @ git+https://github.com/datafund/swarm_provenance_CLI@<release-tag>"
 
 # Or, for development, from a clone of this repository
 pip install -e .
@@ -77,6 +77,8 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --require-signa
 # Download without signature verification
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ```
+
+The distribution was named `swarm-provenance-uploader` before 0.13.0 and was never published on PyPI under that name. The import package (`swarm_provenance_uploader`) and the command (`swarm-prov-upload`) are unchanged.
 
 ## Setup
 

@@ -11,13 +11,13 @@
 #   Copy relevant sections to your .gitlab-ci.yml file.
 #
 # The CLI is installed from this GitHub repository at a pinned reference.
-# Set SWARM_PROV_CLI_REF to a full commit SHA, or to a release tag (v0.11.0
-# or later; older tags do not build). A commit SHA is the stricter choice for
+# Set SWARM_PROV_CLI_REF to a full commit SHA, or to a release tag (v0.13.0
+# or later; earlier tags have the old distribution name). A commit SHA is the stricter choice for
 # a job that holds secrets: a tag can be moved, a SHA cannot.
 #
 # The CLI is also published on PyPI from 0.13.0. To install from there
 # instead, pin an exact version, for example
-#   pip install "swarm-provenance-uploader==0.13.0"
+#   pip install "swarm-provenance-cli==0.13.0"
 # An exact version pin can still pick up files added to that release later
 # (for example a wheel with a build tag). For a job that holds secrets, use
 # the commit SHA pin above, or a requirements file with hashes installed with
@@ -48,7 +48,7 @@ archive-to-swarm:
   needs:
     - build
   script:
-    - pip install "swarm-provenance-uploader @ git+https://github.com/datafund/swarm_provenance_CLI@${SWARM_PROV_CLI_REF}"
+    - pip install "swarm-provenance-cli @ git+https://github.com/datafund/swarm_provenance_CLI@${SWARM_PROV_CLI_REF}"
     - swarm-prov-upload health
     # --free uploads are rate limited (about 3 requests per minute per IP), and --usePool stamps come from the gateway pool's daily allowance; use --x402 for production.
     - swarm-prov-upload --free upload
