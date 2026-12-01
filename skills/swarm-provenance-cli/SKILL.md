@@ -174,13 +174,16 @@ PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-uplo
 swarm-prov-upload --chain base-sepolia chain get <new> --follow --depth 10 --json
 ```
 
-- `chain transform` needs the original to be anchored. `--restrict-original` also sets the original to RESTRICTED, in a second transaction.
-- `chain merge` needs every source to be anchored, and a contract with `recordMergeTransformation` (a v2 contract). The `base-sepolia` preset contract has it.
-- `chain protect <original> <new>` is a composite command: it checks that the original is ACTIVE, anchors the new hash with `--anchor-new`, records the transformation and restricts the original. It can send up to three transactions.
+- The original of a transformation, and every source of a merge, must already be anchored, owned by the signing wallet and ACTIVE.
+- `chain transform` and `chain merge` register the new hash themselves, as owned by the signing wallet. Do not anchor the new hash first: the contract refuses a new hash that is already registered ("New data hash already exists").
+- `chain transform --restrict-original` also sets the original to RESTRICTED, in a second transaction.
+- `chain merge` needs a contract with `recordMergeTransformation` (contract v2 or later). The `base-sepolia` preset contract has it.
+- `chain protect <original> <new>` is a composite command: it checks that the original is ACTIVE, records the transformation and restricts the original, in two transactions. Do not use its `--anchor-new` option: it anchors the new hash before the transformation, so the transformation is then refused for the reason above.
 - `chain get --follow` walks the lineage. Its JSON has `chain`, `depth` and `root`. Set `--depth` explicitly: the default is 10 from the release after v0.12.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
 - `chain transform`, `chain merge`, `chain protect` and `chain get --follow` are all in v0.12.0.
+- Record reads (`chain get`, `chain get --follow`, `chain verify`) decode with the bundled ABI of the current contract, which the `base-sepolia` preset is. If `CHAIN_CONTRACT` points at an older contract, a read can fail to decode or return a record without transformations and accessors. That is a contract version mismatch, not a lineage error.
 
-See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-lineage) for the full workflows, merges and status changes.
+See [docs/chain-workflows.md](../../docs/chain-workflows.md#transformation-lineage) for the full workflows, merges and status changes. Its examples that anchor the new hash before `transform`, `merge` or `protect --anchor-new` do not work on the current contract; follow the rules above.
 
 ## JSON output
 
