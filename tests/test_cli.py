@@ -13560,3 +13560,92 @@ class TestMainnetCapWithV2OffersCli:
         sign.assert_called_once()
         assert sign.call_args.args[0].network == "eip155:8453"
         assert sign.call_args.args[0].x402_version == 2
+
+
+# --- A redirected paid request is reported, not followed (#265) ---
+
+class TestPaidRedirectCli:
+    """A real GatewayClient against mocked HTTP: a 3xx to the signed request is an unknown outcome."""
+
+    GW = "https://test.gateway.io"
+    ELSEWHERE = "https://elsewhere.example"
+    PAYMENT_REQUIRED = {"status_code": 402, "json": {"accepts": []}}
+
+    @pytest.fixture(autouse=True)
+    def _approve_without_signing(self, mocker):
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from tests.test_gateway_client import _signed_header
+
+        mocker.patch.object(GatewayClient, "_approve_payment",
+                            return_value=(_signed_header(), "$0.050000", None))
+
+    def _redirect(self, status):
+        return {"status_code": status,
+                "headers": {"Location": f"{self.ELSEWHERE}/hidden/path?token=s3cr3t"}}
+
+    def _target(self, requests_mock):
+        import re
+        from requests_mock import ANY
+
+        return requests_mock.register_uri(ANY, re.compile(re.escape(self.ELSEWHERE) + "/.*"), json={})
+
+    @pytest.mark.parametrize("status", [302, 307])
+    def test_upload_reports_unknown_outcome(self, requests_mock, status):
+        target = self._target(requests_mock)
+        requests_mock.post(f"{self.GW}/api/v1/stamps/", [self.PAYMENT_REQUIRED, self._redirect(status)])
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", "--gateway-url", self.GW, "upload", "--file", "d.txt"])
+
+        assert result.exit_code == 1
+        assert not target.called
+        output = " ".join(result.output.split())
+        assert "The payment may have been taken" in output
+        assert f"HTTP {status}" in output
+        assert "not followed" in output
+        assert "Do not re-run yet" in output
+        assert "--idempotency-key" in output
+        assert "s3cr3t" not in output and "hidden/path" not in output
+
+    def test_collection_json_reports_unknown_outcome(self, requests_mock):
+        target = self._target(requests_mock)
+        requests_mock.post(f"{self.GW}/api/v1/stamps/", [self.PAYMENT_REQUIRED, self._redirect(307)])
+        try:
+            cli_runner = CliRunner(mix_stderr=False)  # stdout without stderr (Click 8.1)
+        except TypeError:  # Click 8.2+ always keeps them apart
+            cli_runner = CliRunner()
+        with cli_runner.isolated_filesystem():
+            import os
+            os.mkdir("mydir")
+            with open("mydir/a.txt", "w") as f:
+                f.write("d")
+            result = cli_runner.invoke(app, ["--x402", "--gateway-url", self.GW, "upload-collection", "mydir",
+                                             "--json"])
+
+        assert result.exit_code == 1
+        assert not target.called
+        document, end = json.JSONDecoder().raw_decode(result.stdout.strip())
+        assert result.stdout.strip()[end:].strip() == ""
+        assert document["error"] == "payment_outcome_unknown"
+        assert "HTTP 307" in document["message"] and "not followed" in document["message"]
+        assert document["idempotency_key"]
+        assert "s3cr3t" not in result.stdout
+
+    def test_redirected_first_request_is_not_paid(self, requests_mock):
+        """The unpaid first request is not followed either, so another host cannot ask for payment."""
+        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+
+        target = self._target(requests_mock)
+        requests_mock.post(f"{self.GW}/api/v1/stamps/", **self._redirect(307))
+        with runner.isolated_filesystem():
+            with open("d.txt", "w") as f:
+                f.write("d")
+            result = runner.invoke(app, ["--x402", "--gateway-url", self.GW, "upload", "--file", "d.txt"])
+
+        assert result.exit_code == 1
+        assert not target.called
+        GatewayClient._approve_payment.assert_not_called()
+        output = " ".join(result.output.split())
+        assert "HTTP 307" in output and "not followed" in output
+        assert "may have been taken" not in output
