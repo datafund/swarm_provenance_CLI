@@ -421,7 +421,11 @@ def test_release_checklist_exists_and_is_linked():
 
 def test_release_checklist_names_the_tag_command_and_the_approval():
     text = (ROOT / "docs" / "releasing.md").read_text()
-    assert 'git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z' in text
+    # Fetch, check the commit, then tag: the check comes before the push
+    fetch = text.index("git fetch origin\n", text.index("## 6. Tag the release"))
+    check = text.index("git log -1 origin/main", fetch)
+    tag = text.index('git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z', check)
+    assert fetch < check < tag
     for step in ("**Review deployments**", "**pypi**", "**Approve and deploy**"):
         assert step in text
     # The version file it names is the single version source

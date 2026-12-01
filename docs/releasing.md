@@ -18,7 +18,7 @@ Every `gh` command names the repository with `--repo datafund/swarm_provenance_C
 |---|---|---|
 | Merge pull requests into `development` and `main` | Anyone with write access | Repository settings |
 | Create, move or delete a `v*` tag | Repository admins only | GitHub > the repository > **Settings** > **Rules** > **Rulesets** > **Release tags** |
-| Approve the upload to PyPI | The required reviewers of the `pypi` environment | GitHub > the repository > **Settings** > **Environments** > **pypi** |
+| Approve the upload to PyPI | The required reviewers of the `pypi` environment. Repository admins can also bypass the approval, because the environment allows it | GitHub > the repository > **Settings** > **Environments** > **pypi** |
 
 The `pypi` environment and the **Release tags** ruleset are set up once. See [One-time setup](#one-time-setup) at the end of this file.
 
@@ -29,10 +29,11 @@ The `pypi` environment and the **Release tags** ruleset are set up once. See [On
 2. Check that CI passed on the latest commit of `development`. CI is the workflow `.github/workflows/ci.yml`. It runs the unit tests on Python 3.9 to 3.13, the secret scan and the package check.
 
    ```bash
-   gh run list --repo datafund/swarm_provenance_CLI --workflow ci.yml --branch development --limit 1
+   gh run list --repo datafund/swarm_provenance_CLI --workflow ci.yml --branch development --event push \
+     --limit 1 --json status,conclusion,headSha
    ```
 
-   The first column must say `completed` and the second `success`.
+   The output must contain `"status":"completed","conclusion":"success"`. `headSha` is the commit that CI tested. It must be the latest commit of `development`: compare it with `git rev-parse origin/development` after `git fetch origin`.
 
 3. List the PRs merged into `development` since the last release. The search takes the date and time of the commit that the last tag points to.
 
@@ -60,7 +61,7 @@ The project uses semantic versioning: `MAJOR.MINOR.PATCH`. Before version 1.0:
 - A new feature also bumps the minor version.
 - A release with only bug fixes and documentation bumps the patch version, for example `0.14.0` to `0.14.1`.
 
-A version that is on PyPI can never be uploaded again, not even after you delete it there. Pick a version that PyPI has never had: see the release history at `https://pypi.org/project/swarm-provenance-cli/#history`.
+A version that is on PyPI cannot be replaced with other files, and a file name that was deleted on PyPI can never be used again. Pick a version that PyPI has never had: see the release history at `https://pypi.org/project/swarm-provenance-cli/#history`.
 
 ## 3. Open the version PR
 
@@ -106,18 +107,26 @@ Run these checks on `development` after the version PR is merged. Record the res
 
 ### 4.1 Unit tests on Python 3.9 and 3.13
 
-CI tests every Python version, but run the oldest and the newest supported version locally too. Use the test command from `CLAUDE.md`, with all extras installed:
+CI tests every Python version, but run the oldest and the newest supported version locally too. Use the test command from `CLAUDE.md`, with all extras installed.
+
+Run these commands in the top folder of your checkout of the repository. Use the same terminal for steps 4.1 to 4.3: the later commands use the variables `repo` and `venvs` that these commands set. The virtual environments go into a new folder outside the checkout, so that git does not see them.
 
 ```bash
+git fetch origin
 git switch --detach origin/development
-python3.9 -m venv .venv39
-.venv39/bin/pip install -e ".[x402,blockchain,testing]"
-.venv39/bin/python -m pytest --ignore=tests/test_integration.py -m "not integration"
+repo=$PWD
+venvs=$(mktemp -d)
 
-python3.13 -m venv .venv313
-.venv313/bin/pip install -e ".[x402,blockchain,testing]"
-.venv313/bin/python -m pytest --ignore=tests/test_integration.py -m "not integration"
+python3.9 -m venv "$venvs/py39"
+"$venvs/py39/bin/pip" install -e ".[x402,blockchain,testing]"
+"$venvs/py39/bin/python" -m pytest --ignore=tests/test_integration.py -m "not integration"
+
+python3.13 -m venv "$venvs/py313"
+"$venvs/py313/bin/pip" install -e ".[x402,blockchain,testing]"
+"$venvs/py313/bin/python" -m pytest --ignore=tests/test_integration.py -m "not integration"
 ```
+
+`git fetch origin` is needed: without it, `origin/development` can still be the commit before the version PR.
 
 Every run must end with `passed` and no `failed` or `error`. For 0.13.0, the 3.13 tests were also run with `GITHUB_ACTIONS=true` in front of the command. GitHub Actions sets this variable, so the tests run as they do in CI.
 
@@ -125,11 +134,10 @@ Every run must end with `passed` and no `failed` or `error`. For 0.13.0, the 3.1
 
 This test runs the release candidate against the production gateway, `https://provenance-gateway.datafund.io`, on the free tier. It uses no wallet key and pays nothing. The free tier is rate-limited to about 3 requests per minute. If a command is refused with a rate limit, wait a minute and run it again.
 
-Run it in a new, empty folder, so that no `.env` file is loaded. The CLI loads the first `.env` file it finds in the current folder or a parent folder. Use the `.venv313` from step 4.1, which runs the checkout of `development`. Start in the top folder of the checkout, and use the same terminal for steps 4.2 and 4.3: the commands use the variables `repo` and `cli`.
+Run it in a new, empty folder, so that no `.env` file is loaded. The CLI loads the first `.env` file it finds in the current folder or a parent folder. Use the Python 3.13 environment from step 4.1, which runs the checkout of `development`, in the same terminal.
 
 ```bash
-repo=$PWD
-cli=$repo/.venv313/bin/swarm-prov-upload
+cli=$venvs/py313/bin/swarm-prov-upload
 cd "$(mktemp -d)"
 unset X402_PRIVATE_KEY SWARM_X402_PRIVATE_KEY PROVENANCE_WALLET_KEY X402_PRIVATE_KEY_ENV \
   CHAIN_WALLET_KEY_ENV X402_ENABLED X402_AUTO_PAY X402_MAX_AUTO_PAY_USD X402_NETWORK \
@@ -199,7 +207,7 @@ You need a test wallet that holds test USDC on Base Sepolia. Test USDC is availa
 2. Run the live check script from the checkout. It makes one x402 v2 and one x402 v1 request on staging, and pays at most 0.10 USDC each. It refuses the production gateway.
 
    ```bash
-   "$repo/.venv313/bin/python" "$repo/scripts/x402_live_check.py" <key file>
+   "$venvs/py313/bin/python" "$repo/scripts/x402_live_check.py" <key file>
    ```
 
    **Limitation (#283):** the script's v2 step (a pool acquire) does not pay on staging. Staging is on a test network, so it hands out pool stamps for free. The script still reports `paid` with `transactions: none` for that step. Until #283 is fixed, treat only the v1 step as a tested payment.
@@ -238,28 +246,43 @@ Write the description in a file outside the repository. Use PR #287 as the model
 
 Merge the PR with a merge commit, not a squash, so that `main` and `development` keep the same history.
 
-**When more PRs are merged into `development` before the release PR is merged:**
+**When more PRs are merged into `development` while the release PR is open:**
 
-1. Move their changelog entries from `[Unreleased]` into the `[X.Y.Z]` section, in a small PR into `development`. PR #298 did this for 0.13.0.
-2. Add a comment to the release PR that lists the new PRs and the new behaviour changes. Do not edit the PR description: the comment keeps a record of what changed after the PR was opened.
+1. Add a comment to the release PR that lists the new PRs and the new behaviour changes. Do not edit the PR description: the comment keeps a record of what changed after the PR was opened. For 0.13.0, see the comment on #287.
+2. Move their changelog entries from `[Unreleased]` into the `[X.Y.Z]` section, in a small PR into `development`. Merge it before the release PR if you can, so that the release PR carries it.
 
-**When `development` changes after the release PR is merged:** open another `development` → `main` PR before you tag, for example "Release vX.Y.Z: changelog fix". PR #299 did this for 0.13.0. The tag must point to a commit on `main` that has everything in the release.
+**When `development` changes after the release PR is merged:** open another `development` → `main` PR before you tag, for example "Release vX.Y.Z: changelog fix". The tag must point to a commit on `main` that has everything in the release. For 0.13.0, the changelog PR #298 was merged into `development` just after the release PR #287, so PR #299 brought it to `main`.
 
 ## 6. Tag the release
 
 Only a repository admin can push the tag. The **Release tags** ruleset blocks everyone else.
 
-```bash
-git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z
-```
+1. Go back to the top folder of your checkout, for example with `cd "$repo"` in the terminal of step 4.
+2. Get the latest state of GitHub:
 
-- `origin/main` is the latest commit of `main` on GitHub, after `git fetch`. Check with `git log -1 origin/main` that it is the merge of your release PR.
-- `-a` makes an annotated tag, which records who tagged it and when.
-- The tag starts the **Publish** workflow.
+   ```bash
+   git fetch origin
+   ```
+
+3. Check the commit you are about to tag:
+
+   ```bash
+   git log -1 origin/main
+   ```
+
+   It must show `Merge pull request #<release PR>`, the last `development` → `main` PR from step 5. If it does not, stop: the release PR is not merged, or a later commit is on `main`.
+
+4. Create the tag and push it:
+
+   ```bash
+   git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z
+   ```
+
+   `-a` makes an annotated tag, which records who tagged it and when. The pushed tag starts the **Publish** workflow.
 
 ## 7. Approve the upload to PyPI
 
-The **Publish** workflow has two jobs that run for a tag:
+The **Publish** workflow has three jobs. For a tag, two of them run. The third, **Publish to TestPyPI**, shows as skipped in the run graph. That is expected: it runs only for a manual dry run.
 
 1. **Build and check** runs at once. It stops the release, and nothing is uploaded, when any of these checks fails:
    - The tagged commit is on `main`: it is the latest commit of `main` or an earlier one.
@@ -270,19 +293,24 @@ The **Publish** workflow has two jobs that run for a tag:
      - the wheel holds only the `swarm_provenance_cli` package;
      - the required files are there, such as `swarm_provenance_cli/cli.py` and the contract ABI file;
      - the command `swarm-prov-upload` and the extras `x402`, `blockchain` and `testing` are declared;
-     - no forbidden file is there: a `.env` file (other than `.env.example`), a `*.key` file, `.claude/` or `tests/`.
+     - no forbidden file is there: any path with a part that starts with `.env` (only `.env.example` is allowed), a file whose name ends in `.key`, or any path with a `.claude` or `tests` part.
 2. **Publish to PyPI** then waits for approval. It runs in the GitHub environment `pypi`, which has required reviewers.
+
+The `pypi` environment also allows administrators to bypass its protection rules (on 2026-12-01). So a repository admin can start the upload without a reviewer's approval, with **Start all waiting jobs** on the run page. Use the normal approval. To remove this option, see [One-time setup](#one-time-setup), step 3.
 
 **To approve the upload:**
 
 1. Open the workflow run. Either:
-   - On GitHub, open the repository `datafund/swarm_provenance_CLI`. Click the **Actions** tab in the row of tabs at the top of the page, to the right of **Pull requests**. In the list on the left, click **Publish**. Click the run whose name is the tag, `vX.Y.Z`, or the title of the merge commit.
+   - On GitHub, open the repository `datafund/swarm_provenance_CLI`. Click the **Actions** tab in the row of tabs at the top of the page, to the right of **Pull requests**. In the list on the left, click **Publish**. The run is listed under the title of the merge commit, for example `Merge pull request #299 from datafund/development`, with the tag `vX.Y.Z` as its branch label. Click it.
    - Or, in a terminal, find the run ID and open the run in your browser:
 
      ```bash
-     gh run list --repo datafund/swarm_provenance_CLI --workflow publish.yml --limit 3
+     gh run list --repo datafund/swarm_provenance_CLI --workflow publish.yml --limit 3 \
+       --json databaseId,headBranch,status
      gh run view <run ID> --repo datafund/swarm_provenance_CLI --web
      ```
+
+     `databaseId` is the run ID, and `headBranch` is the tag. You can also run `gh run view --repo datafund/swarm_provenance_CLI --web` without an ID and choose the run from the list.
 
 2. Wait until **Build and check** has a green check mark. For 0.13.0 it took 20 seconds.
 3. At the top of the run page, a box says **Waiting for review: pypi needs approval to start deploying changes**. The **Publish to PyPI** job in the graph below shows **Waiting**. Click **Review deployments** on the right side of that box. If you don't see the button, you are not a required reviewer of the `pypi` environment.
@@ -318,15 +346,16 @@ If `pip` cannot find the version, wait a few minutes: PyPI can take a short time
 
 ## 9. Create the GitHub release
 
-1. Write the release notes to a file outside the repository. Start with the install line and the alpha notice, then the changelog section. This command writes both:
+1. Go back to the top folder of your checkout, for example with `cd "$repo"`. Write the release notes to a file outside the repository. Start with the install line and the alpha notice, then the changelog section from `main`. These commands write both:
 
    ```bash
+   git fetch origin
    notes=$(mktemp)
    {
      printf 'Install from PyPI:\n\n```\npip install "swarm-provenance-cli[x402,blockchain]==X.Y.Z"\n```\n\n'
      printf '**Alpha software.** The default gateway charges real USDC on Base mainnet. '
      printf 'Test on the staging gateway or the free tier first, and keep auto-pay limits small.\n\n'
-     awk '/^## \[X\.Y\.Z\]/{f=1; next} /^## \[/{f=0} f' CHANGELOG.md
+     git show origin/main:CHANGELOG.md | awk '/^## \[X\.Y\.Z\]/{f=1; next} /^## \[/{f=0} f'
    } > "$notes"
    ```
 
@@ -373,7 +402,7 @@ Search each repository for the previous version, `A.B.C`, and for `swarm-provena
 2. If the version in `swarm_provenance_cli/__init__.py` is right, tag that version instead (step 6).
 3. If the version in the code is wrong, fix it with a version PR (step 3) and a release PR (step 5), then tag again.
 
-A version that is on PyPI can never be uploaded a second time, even after you delete it on PyPI. If a wrong build was published, do not try to replace it. Release a new patch version, for example `X.Y.(Z+1)`. On PyPI you can also yank the wrong version: on `https://pypi.org/manage/project/swarm-provenance-cli/releases/`, click **Options** next to the version, then **Yank**. A yanked version stays on PyPI, but `pip` installs it only when it is asked for that exact version.
+A version that is on PyPI cannot be replaced with other files, and a file name that was deleted on PyPI can never be used again. If a wrong build was published, do not try to replace it. Release a new patch version, for example `X.Y.(Z+1)`. On PyPI you can also yank the wrong version: on `https://pypi.org/manage/project/swarm-provenance-cli/releases/`, click **Options** next to the version, then **Yank**. A yanked version stays on PyPI, but `pip` installs it only when it is asked for that exact version.
 
 ### The tag is not on main
 
@@ -385,9 +414,10 @@ A version that is on PyPI can never be uploaded a second time, even after you de
 
 ### Nobody approved the upload
 
-The **Publish to PyPI** job stays in **Waiting**. Nothing is uploaded until a required reviewer approves it (step 7). GitHub fails a job that waits for approval for 30 days.
+The **Publish to PyPI** job stays in **Waiting**. Nothing is uploaded until a required reviewer approves it (step 7).
 
-- If the job failed because nobody approved it in time, or a reviewer clicked **Reject**, open the run and click **Re-run jobs** > **Re-run all jobs** at the top right. Then approve it.
+- If a reviewer clicked **Reject**, and the run started less than 30 days ago: open the run and click **Re-run jobs** > **Re-run all jobs** at the top right. Then approve it. GitHub can re-run a workflow run only within 30 days of its first run.
+- If the run has expired, it cannot be re-run. Ask an admin to delete the tag on GitHub with `git push origin :refs/tags/vX.Y.Z`, then do step 6 again with the same tag. The new push starts a new run.
 - If nobody sees **Review deployments**, check the reviewers in **Settings** > **Environments** > **pypi** > **Required reviewers**.
 
 ### A pending publisher does not reserve the name on PyPI
@@ -400,7 +430,8 @@ The upload sends the wheel and the sdist one after the other. If the job fails a
 
 1. Check which files PyPI has: `https://pypi.org/project/swarm-provenance-cli/X.Y.Z/#files`.
 2. If both files are there, the release is complete. Continue with step 8.
-3. If one file is missing, do not re-run the job. PyPI rejects a file that it already has, so the re-run fails on the file that was uploaded. Release a new patch version instead, with a full upload. If the published file is the sdist only, `pip` builds the package from source, which still works. Consider yanking the incomplete version (see [The tag and the version differ](#the-tag-and-the-version-differ)).
+3. If one file is missing and the run is less than 7 days old, open the run and click **Re-run jobs** > **Re-run failed jobs** at the top right. Do not use **Re-run all jobs**: it builds the packages again, and a new build can differ from the file that is already on PyPI. **Re-run failed jobs** uploads the same two files again. PyPI accepts a file that is identical to the one it has and adds the missing one. After you approve the re-run (step 7), check the files again.
+4. After 7 days, the built files are gone: the build job keeps them as a workflow artifact for 7 days (`retention-days: 7` in `publish.yml`). Release a new patch version instead, with a full upload. Consider yanking the incomplete version (see [The tag and the version differ](#the-tag-and-the-version-differ)).
 
 ### A dry run on TestPyPI
 
@@ -447,9 +478,10 @@ The workflow file name `publish.yml` and the environment names `pypi` and `testp
 3. On GitHub: **Settings** > **Environments** > **New environment** `pypi`.
    - Add required reviewers: the maintainers who approve releases.
    - With two or more maintainers, also select **Prevent self-review**, so the person who pushed the tag cannot approve the release alone.
+   - Optional: clear **Allow administrators to bypass configured protection rules**. While it is selected, as it was on 2026-12-01, a repository admin can start the upload without an approval.
    - Under **Deployment branches and tags**, select **Selected branches and tags**, then add a tag rule for `v*`. This is the environment's rule: only a run for a tag that matches `v*` can deploy to `pypi`. It is separate from the workflow's own trigger in `publish.yml`, `tags: ["v*.*.*"]`, which decides which pushed tags start the workflow at all.
    - Create `testpypi` too, without the tag rule, because a manual run starts from a branch. Reviewers are optional there.
    - Neither environment needs secrets. Trusted publishing uses OIDC (OpenID Connect): GitHub gives the job a short-lived identity token, and PyPI accepts it in place of an API token.
 4. Recommended: a tag ruleset. **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New tag ruleset**, for tags that match `v*`. Restrict creation, update and deletion, and add only the maintainers to the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval. The ruleset in use is named **Release tags**, and its bypass list is the repository admin role.
 
-The check that the tag is on `main` catches mistakes. It is not a security boundary: PyPI trusts only the workflow file name and the environment, so a person with write access could tag a commit on another branch whose `publish.yml` skips the check. The required reviewers and the tag ruleset are what control a release.
+The check that the tag is on `main` catches mistakes. It is not a security boundary: PyPI trusts only the workflow file name and the environment, so a person with write access could tag a commit on another branch whose `publish.yml` skips the check. The required reviewers and the tag ruleset are what control a release. While the `pypi` environment allows administrators to bypass its rules, a repository admin can also start the upload without a reviewer.

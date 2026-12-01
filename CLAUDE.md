@@ -57,7 +57,7 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 ### Releasing
 The full checklist, with the exact commands, is [docs/releasing.md](docs/releasing.md). It also covers the one-time PyPI and GitHub setup and troubleshooting. In short:
 1. A version PR into `development` sets `__version_base__` and dates the `CHANGELOG.md` section; then the release candidate is tested, including a free-tier smoke test on the production gateway.
-2. A release PR merges `development` into `main`; an admin tags `main` with `git tag -a vX.Y.Z origin/main -m "vX.Y.Z"` and pushes the tag.
+2. A release PR merges `development` into `main`. An admin runs `git fetch origin`, checks with `git log -1 origin/main` that it is the release PR's merge commit, then tags it with `git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`.
 3. The tag starts `.github/workflows/publish.yml`. A required reviewer approves the upload in the workflow run (**Review deployments** > **pypi** > **Approve and deploy**), and the job uploads to PyPI with trusted publishing.
 4. Then verify the install from PyPI, create the GitHub release and close the fixed issues. A version on PyPI cannot be replaced, so a wrong release needs a new version.
 
