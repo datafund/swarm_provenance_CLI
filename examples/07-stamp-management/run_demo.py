@@ -101,10 +101,10 @@ def main():
         sys.exit(1)
 
     print(f"Uploading: {args.file}")
-    result = run_cli("upload", "--file", file_path, "-v", "--usePool")
+    result = run_cli("--free", "upload", "--file", file_path, "-v", "--usePool")
     if result.returncode != 0:
         print("  Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", file_path, "-v")
+        result = run_cli("--free", "upload", "--file", file_path, "-v")
         if result.returncode != 0:
             print(f"  Upload failed: {result.stderr or result.stdout}")
             sys.exit(1)

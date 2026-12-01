@@ -1,6 +1,6 @@
 from enum import IntEnum
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_validator
 from typing import Any, Dict, Optional, List
 
 class ProvenanceMetadata(BaseModel):
@@ -15,26 +15,44 @@ class ProvenanceMetadata(BaseModel):
     encryption: Optional[str] = Field(default=None, description="Details about encryption scheme, if any, used on ORIGINAL data.")
 
 
+
+class RawProvenanceMetadata(BaseModel):
+    """
+     A raw record: `data` holds a JSON value (object, array, number, boolean,
+     null, or a string whose hash shows it is a JSON value) instead of base64.
+     Its content_hash is the SHA-256 of the canonical JSON of `data`
+     (see notary_utils.canonical_json_bytes), as the SDK writes it with
+     `upload(content, { raw: true })`.
+    """
+    data: Any = Field(description="The document as a JSON value.")
+    content_hash: str = Field(description="SHA256 hash of the canonical JSON of `data`.")
+    stamp_id: str = Field(description="Swarm Postage Stamp ID used for this upload.")
+    provenance_standard: Optional[str] = Field(default=None, description="Identifier for the provenance standard used (e.g., 'PROV-O').")
+    encryption: Optional[str] = Field(default=None, description="Details about encryption scheme, if any, used on ORIGINAL data.")
+
 # --- Gateway API Response Models ---
 
 class StampDetails(BaseModel):
     """Details of a postage stamp batch."""
     batchID: str = Field(description="The batch ID (stamp ID)")
-    utilization: Optional[int] = Field(default=None, description="Utilization percentage (may be null)")
-    usable: bool = Field(description="Whether the stamp is usable for uploads")
+    utilization: Optional[int] = Field(default=None, description="Raw bucket fill level (not a percentage; may be null)")
+    utilizationPercent: Optional[float] = Field(default=None, description="Utilization as a percentage (0-100), from the gateway; null when unknown")
+    usable: Optional[bool] = Field(default=None, description="Whether the stamp is usable for uploads (null when the gateway cannot tell)")
     label: Optional[str] = Field(default=None, description="Optional label for the stamp")
     depth: int = Field(description="Stamp depth")
     amount: str = Field(description="Stamp amount (as string for large numbers)")
     bucketDepth: int = Field(description="Bucket depth")
-    immutableFlag: bool = Field(description="Whether the stamp is immutable")
+    immutableFlag: Optional[bool] = Field(default=None, description="Whether the stamp is immutable (null when not available)")
     batchTTL: int = Field(description="Time to live in seconds")
     # Optional fields that may or may not be present depending on API version
     blockNumber: Optional[int] = Field(default=None, description="Block number when stamp was created")
-    exists: Optional[bool] = Field(default=None, description="Whether the stamp exists")
+    # Not sent by the gateway (its StampDetails has no `exists`); kept so code
+    # that reads it keeps working. It is always None from the gateway.
+    exists: Optional[bool] = Field(default=None, description="Not sent by the gateway; always None from it")
     start: Optional[int] = Field(default=None, description="Start block number")
     owner: Optional[str] = Field(default=None, description="Owner address")
     expectedExpiration: Optional[str] = Field(default=None, description="Expected expiration date")
-    local: Optional[bool] = Field(default=None, description="Whether stamp is local")
+    local: Optional[bool] = Field(default=None, description="Whether the batch is on this gateway's own Bee node")
 
 
 class StampListResponse(BaseModel):
@@ -67,6 +85,19 @@ class StampExtensionResponse(BaseModel):
     """Response from extending a stamp."""
     batchID: str = Field(description="The extended batch ID")
     message: Optional[str] = Field(default=None, description="Status message")
+    expires_at: Optional[str] = Field(
+        default=None,
+        description="The expiry the gateway reported after the extension (UTC, ISO 8601): an "
+                    "estimate from the stamp's TTL on the node at today's price, read right after "
+                    "the top-up, so it may not include the extension yet; None if the gateway did "
+                    "not report one",
+    )
+
+    @field_validator("expires_at", mode="before")
+    @classmethod
+    def _expires_at_text_only(cls, value):
+        """A value that is not text is treated as not reported, so the extension still succeeds."""
+        return value if isinstance(value, str) else None
 
 
 class DataUploadResponse(BaseModel):
@@ -78,7 +109,7 @@ class DataUploadResponse(BaseModel):
 class DataDownloadResponse(BaseModel):
     """Response from downloading data as JSON."""
     data: str = Field(description="Base64 encoded data")
-    content_type: str = Field(description="Content type of the data")
+    content_type: Optional[str] = Field(default=None, description="Content type of the data, if available")
     size: int = Field(description="Size of the data in bytes")
     reference: str = Field(description="Swarm reference hash")
 
@@ -86,20 +117,24 @@ class DataDownloadResponse(BaseModel):
 class WalletResponse(BaseModel):
     """Response from wallet endpoint."""
     walletAddress: str = Field(description="Ethereum wallet address")
-    bzzBalance: str = Field(description="BZZ balance (as string for precision)")
+    bzzBalance: Optional[str] = Field(default=None, description="BZZ balance (as string for precision); null when the node does not report it")
 
 
 class ChequebookResponse(BaseModel):
     """Response from chequebook endpoint."""
     chequebookAddress: str = Field(description="Chequebook contract address")
-    availableBalance: str = Field(description="Available balance")
-    totalBalance: str = Field(description="Total balance")
+    availableBalance: Optional[str] = Field(default=None, description="Available balance; null when the node does not report it")
+    totalBalance: Optional[str] = Field(default=None, description="Total balance; null when the node does not report it")
 
 
 # --- x402 Payment Models ---
 
 class X402PaymentOption(BaseModel):
-    """A single payment option from the 402 response accepts array."""
+    """A single payment option from the 402 response accepts array.
+
+    An x402 v2 offer names its price `amount`; it is read into
+    maxAmountRequired, so both shapes are paid and shown the same way (#248).
+    """
     scheme: str = Field(description="Payment scheme (e.g., 'exact')")
     network: str = Field(description="Network identifier (e.g., 'base-sepolia', 'base')")
     maxAmountRequired: str = Field(description="Maximum payment amount in smallest units")
@@ -111,12 +146,92 @@ class X402PaymentOption(BaseModel):
     asset: Optional[str] = Field(default=None, description="Asset/token contract address")
     extra: Optional[dict] = Field(default=None, description="Additional provider-specific data")
 
+    # How this offer is paid (#249): the x402 version of the 402 it came from,
+    # and for v2 the 402's top-level resource. Private, so model_dump() and
+    # the JSON outputs that list payment options do not change. Set by
+    # X402PaymentRequirements; an option built on its own is an x402 v1 offer.
+    _x402_version: int = PrivateAttr(default=1)
+    _v2_resource: Optional[dict] = PrivateAttr(default=None)
+
+    @property
+    def x402_version(self) -> int:
+        """The x402 version this offer is paid with: 1 (X-PAYMENT) or 2 (PAYMENT-SIGNATURE)."""
+        return self._x402_version
+
+    @property
+    def v2_resource(self) -> Optional[dict]:
+        """For an x402 v2 offer, the 402's top-level resource (url, description, mimeType)."""
+        return dict(self._v2_resource) if self._v2_resource is not None else None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_amount(cls, data):
+        # x402 v2 calls the price `amount`. An offer that names two different
+        # prices is refused: the prompt and the signer could read different ones.
+        if isinstance(data, dict) and "amount" in data:
+            if "maxAmountRequired" not in data:
+                data = {**data, "maxAmountRequired": data["amount"]}
+            elif data["maxAmountRequired"] != data["amount"]:
+                raise ValueError("amount and maxAmountRequired differ")
+        return data
+
+
+class X402ResourceInfo(BaseModel):
+    """The resource an x402 v2 payment is for: the top-level `resource` of a v2 402."""
+    url: str = Field(description="URL of the resource")
+    description: Optional[str] = Field(default=None, description="Human-readable description")
+    mimeType: Optional[str] = Field(default=None, description="MIME type of the resource")
+
 
 class X402PaymentRequirements(BaseModel):
-    """Parsed from HTTP 402 response."""
+    """Parsed from HTTP 402 response: the v1 body or the v2 PAYMENT-REQUIRED header (#248)."""
     accepts: List[X402PaymentOption] = Field(description="List of accepted payment options")
     error: Optional[str] = Field(default=None, description="Error message if present")
     x402Version: int = Field(default=1, description="x402 protocol version")
+    resource: Optional[X402ResourceInfo] = Field(
+        default=None, description="x402 v2: the resource every offer is for")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_resource(cls, data):
+        # A v2 offer has no resource of its own: it takes the top-level one.
+        # A v1 offer keeps its own resource, description and mimeType.
+        if not (isinstance(data, dict) and isinstance(data.get("accepts"), list)):
+            return data
+        resource = data.get("resource") if isinstance(data.get("resource"), dict) else {}
+        shared = {key: resource.get(name) for key, name in
+                  (("resource", "url"), ("description", "description"), ("mimeType", "mimeType"))
+                  if resource.get(name) is not None}
+        if data.get("x402Version") == 2:
+            # Read as the gateway's PaymentRequirementsV2 reads it (#249): it
+            # drops an offer's own resource, description and mimeType, so the
+            # top-level resource is used. The price is `amount` only: a
+            # maxAmountRequired never stands in for it, and one that differs
+            # is refused (X402PaymentOption).
+            accepts = []
+            for offer in data["accepts"]:
+                if isinstance(offer, dict):
+                    if "amount" not in offer:
+                        raise ValueError("an x402 v2 offer has no amount")
+                    offer = {**{k: v for k, v in offer.items()
+                                if k not in ("resource", "description", "mimeType")}, **shared}
+                accepts.append(offer)
+            return {**data, "accepts": accepts}
+        if shared:
+            data = {**data, "accepts": [{**shared, **offer} if isinstance(offer, dict) else offer
+                                        for offer in data["accepts"]]}
+        return data
+
+    @model_validator(mode="after")
+    def _mark_offers(self):
+        # Each offer knows how it is paid (#249): a v2 offer is signed into
+        # PAYMENT-SIGNATURE with the 402's resource, a v1 offer into X-PAYMENT.
+        resource = (self.resource.model_dump(exclude_none=True)
+                    if self.x402Version == 2 and self.resource is not None else None)
+        for offer in self.accepts:
+            offer._x402_version = self.x402Version
+            offer._v2_resource = resource
+        return self
 
 
 class X402PaymentAuthorization(BaseModel):
@@ -137,8 +252,21 @@ class X402PaymentPayload(BaseModel):
     payload: dict = Field(description="Contains signature and authorization data")
 
 
+class X402PaymentPayloadV2(BaseModel):
+    """Payload for the x402 v2 PAYMENT-SIGNATURE header (#249).
+
+    `accepted` is the offer as the gateway sent it (scheme, network, asset,
+    amount, payTo, maxTimeoutSeconds, extra); `resource` is the 402's
+    top-level resource. v2 has no top-level scheme or network.
+    """
+    x402Version: int = Field(default=2, description="x402 protocol version (2)")
+    payload: dict = Field(description="Contains signature and authorization data")
+    accepted: dict = Field(description="The accepted offer, copied from the 402")
+    resource: Optional[dict] = Field(default=None, description="The resource paid for")
+
+
 class X402PaymentResponse(BaseModel):
-    """Response from x-payment-response header after payment attempt."""
+    """The payment receipt: the X-PAYMENT-RESPONSE (v1) or PAYMENT-RESPONSE (v2) header."""
     success: bool = Field(description="Whether the payment was successful")
     errorReason: Optional[str] = Field(default=None, description="Error reason if payment failed")
     transaction: Optional[str] = Field(default=None, description="Transaction hash if successful")
@@ -190,6 +318,7 @@ class StampHealthIssue(BaseModel):
     """A health issue (error or warning) for a stamp."""
     code: str = Field(description="Issue code (e.g., 'EXPIRED', 'LOW_TTL')")
     message: str = Field(description="Human-readable message")
+    suggestion: Optional[str] = Field(default=None, description="The gateway's suggestion to fix the issue")
     details: Optional[Dict] = Field(default=None, description="Additional details")
 
 
@@ -233,12 +362,17 @@ class NotarySignature(BaseModel):
 class SignedDocumentResponse(BaseModel):
     """Response when uploading with sign=notary parameter.
 
-    Contains both the Swarm reference and the full signed document.
+    Contains the Swarm reference. The gateway does not return the signed
+    document: download the reference to read the stored record and its signature.
+
+    signed_document is kept for library compatibility and is always None:
+    GatewayClient.upload_data_with_signing() does not read it from the
+    gateway's answer.
     """
     reference: str = Field(description="Swarm reference hash")
     signed_document: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="The full signed document including data and signatures array"
+        description="Always None; kept for compatibility (the upload answer is not read for it)"
     )
     message: Optional[str] = Field(default=None, description="Status message")
 
@@ -269,6 +403,13 @@ class ChainProvenanceRecord(BaseModel):
     accessors: List[str] = Field(default_factory=list, description="Addresses that accessed this data")
     transformations: List[ChainTransformation] = Field(
         default_factory=list, description="Transformations derived from this data"
+    )
+    parents: Optional[List[str]] = Field(
+        default=None,
+        description=(
+            "Hashes this data was derived from, filled by a provenance chain walk. "
+            "None when the node was not expanded (at the depth limit, or a single record read)"
+        ),
     )
 
 
@@ -317,6 +458,17 @@ class AccessResult(BaseModel):
     accessor: str = Field(description="Address of the accessor")
 
 
+class TransactionWaitResult(BaseModel):
+    """Result from waiting for a sent transaction (``chain wait``, #167)."""
+    tx_hash: str = Field(description="Transaction hash")
+    block_number: int = Field(description="Block number containing the transaction")
+    gas_used: int = Field(description="Gas consumed by the transaction")
+    status: int = Field(description="Receipt status (1: success)")
+    explorer_url: Optional[str] = Field(default=None, description="Block explorer URL for the transaction")
+    event: Optional[str] = Field(default=None, description="Event that was checked, or None when no event check ran")
+    emitted_count: Optional[int] = Field(default=None, description="Number of events of that kind the contract emitted, or None when no event check ran")
+
+
 class ChainWalletInfo(BaseModel):
     """Wallet information for chain operations."""
     address: str = Field(description="Ethereum wallet address")
@@ -329,10 +481,23 @@ class ChainWalletInfo(BaseModel):
 # --- Collection / Manifest Upload Models ---
 
 class ManifestUploadTiming(BaseModel):
-    """Optional timing breakdown from manifest upload."""
-    stamp_check_ms: Optional[int] = Field(default=None, description="Time spent checking stamp in milliseconds")
-    upload_ms: Optional[int] = Field(default=None, description="Time spent uploading in milliseconds")
-    total_ms: Optional[int] = Field(default=None, description="Total request time in milliseconds")
+    """Optional timing breakdown from manifest upload.
+
+    The gateway sends milliseconds as floats, under the names below
+    (swarm_connect `ManifestUploadTiming`). `stamp_check_ms` and `upload_ms`
+    are older names, kept for gateways that still send them.
+    """
+    stamp_validate_ms: Optional[float] = Field(default=None, description="Time spent validating the stamp, in milliseconds")
+    file_read_ms: Optional[float] = Field(default=None, description="Time spent reading the uploaded file, in milliseconds")
+    bee_upload_ms: Optional[float] = Field(default=None, description="Time spent uploading to Bee, in milliseconds")
+    total_ms: Optional[float] = Field(default=None, description="Total request time in milliseconds")
+    tar_validate_ms: Optional[float] = Field(default=None, description="Time spent validating the TAR archive, in milliseconds")
+    tar_count_ms: Optional[float] = Field(default=None, description="Time spent counting files in the TAR archive, in milliseconds")
+    file_count: Optional[int] = Field(default=None, description="Number of files in the TAR archive")
+    ms_per_file: Optional[float] = Field(default=None, description="Average milliseconds per file")
+    files_per_second: Optional[float] = Field(default=None, description="Upload throughput in files per second")
+    stamp_check_ms: Optional[float] = Field(default=None, description="Older name: time spent checking the stamp, in milliseconds")
+    upload_ms: Optional[float] = Field(default=None, description="Older name: time spent uploading, in milliseconds")
 
 
 class ManifestUploadResponse(BaseModel):

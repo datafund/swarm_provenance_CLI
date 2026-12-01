@@ -52,7 +52,7 @@ def archive_file(file_path: str, std: str = None) -> dict:
 
     Returns dict with reference, hash, filename, and timestamp.
     """
-    args = ["upload", "--file", file_path]
+    args = ["--free", "upload", "--file", file_path]
     if std:
         args.extend(["--std", std])
 

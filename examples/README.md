@@ -10,8 +10,25 @@ Real-world usage examples for the Swarm Provenance CLI toolkit.
    pip install -e ".[blockchain]"        # With on-chain anchoring
    ```
 
-2. **Gateway access** (default, no setup needed):
+2. **Gateway access** (default):
    The CLI uses the public provenance gateway by default. No local Bee node required.
+   That gateway charges for stamps and uploads in real USDC on Base mainnet. To run
+   the examples without paying, use the free tier (rate-limited) and leave
+   `X402_AUTO_PAY` unset:
+   ```bash
+   export FREE_TIER=true
+   ```
+   The free tier alone does not prevent a payment: when the gateway answers a
+   free-tier request with a payment request (for example when its free tier is
+   off) and x402 is enabled, that request is handled like any other. The CLI
+   asks, or with auto-pay pays it without a prompt when the amount is within
+   your auto-pay limit (on Base mainnet, a limit set with `--max-pay` or
+   `X402_MAX_AUTO_PAY_USD`).
+   Or use the staging gateway, which takes test USDC on Base Sepolia (with
+   `X402_ENABLED=true`, see [docs/x402-setup.md](../docs/x402-setup.md)):
+   ```bash
+   export PROVENANCE_GATEWAY_URL=https://provenance-gateway.dev.datafund.io
+   ```
 
 3. **Environment** (optional):
    ```bash
@@ -24,10 +41,10 @@ Real-world usage examples for the Swarm Provenance CLI toolkit.
 | # | Example | Description |
 |---|---------|-------------|
 | [01](01-basic-upload-download/) | **Basic Upload/Download** | Upload a file, download it back, verify integrity |
-| [02](02-audit-trail/) | **Audit Trail** | Immutable compliance records with `--std "AUDIT-LOG-V1"` |
+| [02](02-audit-trail/) | **Audit Trail** | Tamper-evident compliance records with `--std "AUDIT-LOG-V1"` |
 | [03](03-scientific-data/) | **Scientific Data** | Research archival with `--std "PROV-O"` and `--duration 720` |
 | [04](04-batch-processing/) | **Batch Processing** | Stamp reuse across multiple uploads with `--stamp-id` |
-| [05](05-encrypted-data/) | **Encrypted Data** | Pre-encrypt, upload with `--enc "AES-256-GCM"`, decrypt |
+| [05](05-encrypted-data/) | **Encrypted Data** | Pre-encrypt, upload with `--enc "AES-256-CBC-PBKDF2"`, decrypt |
 | [06](06-market-memory/) | **Market Memory** | Canonical hashing, prediction→outcome linking |
 | [07](07-stamp-management/) | **Stamp Management** | Full stamp lifecycle: list, info, check, extend, pool-status |
 | [08](08-ci-cd-integration/) | **CI/CD Integration** | Archive build artifacts with GitHub Actions / GitLab CI |
@@ -44,7 +61,7 @@ examples/
     verify.py                  # Verification helpers
   01-basic-upload-download/    # Core upload/download workflow
     README.md, demo.sh, run_demo.py, sample.txt
-  02-audit-trail/              # Immutable compliance records
+  02-audit-trail/              # Tamper-evident compliance records
     README.md, demo.sh, run_demo.py, audit_record_*.json
   03-scientific-data/          # Research data archival
     README.md, demo.sh, run_demo.py, dataset_metadata.json, experiment_results.csv
@@ -92,6 +109,8 @@ cd examples/01-basic-upload-download
 chmod +x demo.sh
 ./demo.sh
 ```
+
+Do not run the demos (`demo.sh` or `run_demo.py`) against the default gateway with x402 and auto-pay turned on in your environment or `.env` (`X402_ENABLED=true` and `X402_AUTO_PAY=true`): they make several requests, and each one that needs payment would be paid in real USDC on Base mainnet without a prompt, up to your `X402_MAX_AUTO_PAY_USD` limit per payment (on Base mainnet, auto-pay is refused unless `X402_MAX_AUTO_PAY_USD` is set above 0). `FREE_TIER=true` does not prevent this. Use the free tier and leave `X402_AUTO_PAY` unset, or use the staging gateway (see [Prerequisites](#prerequisites)).
 
 ### Python demos
 

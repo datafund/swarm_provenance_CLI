@@ -98,10 +98,10 @@ def main():
     print(f"SHA256: {pred_hash}")
 
     print("\nUploading (trying pool first)...")
-    result = run_cli("upload", "--file", args.prediction, "--std", "MARKET-MEMORY-V1", "--usePool")
+    result = run_cli("--free", "upload", "--file", args.prediction, "--std", "MARKET-MEMORY-V1", "--usePool")
     if result.returncode != 0:
         print("Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", args.prediction, "--std", "MARKET-MEMORY-V1")
+        result = run_cli("--free", "upload", "--file", args.prediction, "--std", "MARKET-MEMORY-V1")
         if result.returncode != 0:
             print(f"Upload failed: {result.stderr or result.stdout}")
             sys.exit(1)
@@ -136,10 +136,10 @@ def main():
     print(f"SHA256: {obs_hash}")
 
     print("\nUploading (trying pool first)...")
-    result = run_cli("upload", "--file", temp_obs, "--std", "MARKET-MEMORY-V1", "--usePool")
+    result = run_cli("--free", "upload", "--file", temp_obs, "--std", "MARKET-MEMORY-V1", "--usePool")
     if result.returncode != 0:
         print("Pool not available, falling back to regular stamp purchase...")
-        result = run_cli("upload", "--file", temp_obs, "--std", "MARKET-MEMORY-V1")
+        result = run_cli("--free", "upload", "--file", temp_obs, "--std", "MARKET-MEMORY-V1")
         if result.returncode != 0:
             print(f"Upload failed: {result.stderr or result.stdout}")
             os.remove(temp_obs)

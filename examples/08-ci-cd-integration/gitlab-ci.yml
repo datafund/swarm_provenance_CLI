@@ -1,7 +1,8 @@
 # Sample GitLab CI/CD configuration for archiving build artifacts to Swarm
 #
 # This pipeline uploads build artifacts to the Swarm network after a
-# successful build, creating an immutable provenance record.
+# successful build, creating a tamper-evident provenance record
+# (kept on Swarm while its postage stamp is valid).
 #
 # Required CI/CD variables:
 #   PROVENANCE_GATEWAY_URL - Gateway URL (optional, uses default if not set)
@@ -10,12 +11,17 @@
 #   Copy relevant sections to your .gitlab-ci.yml file.
 #
 # The CLI is installed from this GitHub repository at a pinned reference.
-# It is not published on PyPI: a `pip install swarm-provenance-uploader`
-# would fetch whatever package someone registers under that name, inside a
-# job that holds your secrets.
+# Set SWARM_PROV_CLI_REF to a full commit SHA, or to a release tag (v0.13.0
+# or later; earlier tags have the old distribution name). A commit SHA is the stricter choice for
+# a job that holds secrets: a tag can be moved, a SHA cannot.
 #
-# Set SWARM_PROV_CLI_REF to a release tag (v0.11.0 or later; older tags do
-# not build) or, better for a job that holds secrets, a full commit SHA.
+# The CLI is also published on PyPI from 0.13.0. To install from there
+# instead, pin an exact version, for example
+#   pip install "swarm-provenance-cli==0.13.0"
+# An exact version pin can still pick up files added to that release later
+# (for example a wheel with a build tag). For a job that holds secrets, use
+# the commit SHA pin above, or a requirements file with hashes installed with
+# `pip install --require-hashes -r requirements.txt`.
 
 variables:
   SWARM_PROV_CLI_REF: "<release tag or commit SHA>"  # see the note above
@@ -42,9 +48,10 @@ archive-to-swarm:
   needs:
     - build
   script:
-    - pip install "swarm-provenance-uploader @ git+https://github.com/datafund/swarm_provenance_CLI@${SWARM_PROV_CLI_REF}"
+    - pip install "swarm-provenance-cli @ git+https://github.com/datafund/swarm_provenance_CLI@${SWARM_PROV_CLI_REF}"
     - swarm-prov-upload health
-    - swarm-prov-upload upload
+    # --free uploads are rate limited (about 3 requests per minute per IP), and --usePool stamps come from the gateway pool's daily allowance; use --x402 for production.
+    - swarm-prov-upload --free upload
         --file dist/build_info.json
         --std "CI-ARTIFACT-V1"
         --usePool

@@ -23,7 +23,7 @@ Note: with the gateway backend (the default), `swarm-prov-upload download` does 
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
@@ -45,7 +45,7 @@ python run_demo.py
 ### 1. Upload original document
 
 ```bash
-swarm-prov-upload upload --file sample_document.txt --usePool
+swarm-prov-upload --free upload --file sample_document.txt --usePool
 ```
 
 ### 2. Download and verify

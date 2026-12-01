@@ -1,16 +1,16 @@
 # Example 02: Audit trail
 
-Demonstrates using Swarm as an immutable audit log for compliance records.
+Demonstrates using Swarm as a tamper-evident audit log for compliance records.
 
 ## What this demonstrates
 
 - Uploading multiple audit records with a provenance standard (`--std "AUDIT-LOG-V1"`)
-- Immutable storage of compliance-critical events
+- Content-addressed storage of compliance-critical events
 - Downloading and verifying record integrity via SHA-256
 
 ## Use case
 
-Organizations subject to SOX, GDPR, or ISO 27001 need tamper-proof audit trails. By uploading audit events to Swarm with a provenance standard tag, each record gets:
+Audit trails must show that a record was not changed after it was written. By uploading audit events to Swarm with a provenance standard tag, each record gets:
 
 - An immutable content-addressed reference (Swarm hash)
 - A SHA-256 integrity fingerprint
@@ -18,10 +18,12 @@ Organizations subject to SOX, GDPR, or ISO 27001 need tamper-proof audit trails.
 
 No one — not even the data owner — can alter a record after upload without changing its hash.
 
+**Retention:** a record stays on Swarm only while its postage stamp is valid. Without `--duration`, the gateway buys a 25-hour stamp, so the record can expire about a day after upload. For records you must keep, buy a longer stamp with `--duration <hours>` or extend it with `stamps extend --duration-hours <hours>` (paid; a stamp you bought needs `--x402` from the same wallet), and keep your own copy. Swarm storage alone does not make an audit trail compliant with a regulation.
+
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
@@ -45,9 +47,9 @@ python run_demo.py
 Each record is uploaded with the `AUDIT-LOG-V1` provenance standard:
 
 ```bash
-swarm-prov-upload upload --file audit_record_001.json --std "AUDIT-LOG-V1" --usePool
-swarm-prov-upload upload --file audit_record_002.json --std "AUDIT-LOG-V1" --usePool
-swarm-prov-upload upload --file audit_record_003.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_001.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_002.json --std "AUDIT-LOG-V1" --usePool
+swarm-prov-upload --free upload --file audit_record_003.json --std "AUDIT-LOG-V1" --usePool
 ```
 
 The `--std` flag tags the metadata envelope with the provenance standard, identifying these as audit log entries.

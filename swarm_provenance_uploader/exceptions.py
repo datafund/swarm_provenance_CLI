@@ -71,6 +71,8 @@ class PaymentRequiredError(X402Error):
     hold it, and `resets_at` the time a spent free allowance resets (#139).
     `free_tier_used` is True when the request was sent on the free tier;
     `gateway_message` then holds the gateway's reason even without a code.
+    `offers_mainnet` is True when an offer in the 402 is on Base mainnet
+    (real USDC), so paying instead would spend real money (#254).
     """
 
     # Codes for which the free tier is no way forward: the pool allowance is
@@ -84,7 +86,7 @@ class PaymentRequiredError(X402Error):
 
     def __init__(self, message: str, payment_options: list = None, code: str = None,
                  gateway_message: str = None, resets_at: str = None,
-                 free_tier_used: bool = False):
+                 free_tier_used: bool = False, offers_mainnet: bool = False):
         super().__init__(message)
         self.payment_options = payment_options or []
         self.code = code
@@ -92,11 +94,31 @@ class PaymentRequiredError(X402Error):
         self.resets_at = resets_at
         # The request already asked for the free tier and still got a 402
         self.free_tier_used = free_tier_used
+        self.offers_mainnet = offers_mainnet
 
     @property
     def free_tier_helps(self) -> bool:
         """False when --free would not get past this 402: it was already used, or the code says so."""
         return not self.free_tier_used and self.code not in self.FREE_TIER_DOES_NOT_HELP
+
+
+class X402VersionUnsupportedError(PaymentRequiredError):
+    """The 402 does not offer the x402 version the protocol setting requires (#248, #249).
+
+    `offered_version` is the one version the 402 offers (1 or 2), and
+    `protocol` the setting that refused it ("v1" or "v2"). Nothing was
+    signed. Auto-pay or a higher --max-pay cannot help; the other protocol
+    setting (auto, or the offered version) or the free tier can.
+    `summary` is the message without that advice, or None.
+    """
+
+    summary = None
+
+    def __init__(self, message: str, payment_options: list = None,
+                 offered_version: int = None, protocol: str = None, **kwargs):
+        super().__init__(message, payment_options=payment_options, **kwargs)
+        self.offered_version = offered_version
+        self.protocol = protocol
 
 
 class InsufficientBalanceError(X402Error):
@@ -131,11 +153,12 @@ class X402NetworkError(X402Error):
 
 
 class PaymentTransactionFailedError(X402Error):
-    """Payment was signed but the on-chain transaction failed.
+    """No longer raised; kept so existing imports keep working (#143).
 
-    This occurs when the x402 facilitator could not execute the
-    TransferWithAuthorization on-chain. The gateway may have fallen
-    back to free tier.
+    It was raised for a success whose X-PAYMENT-RESPONSE receipt said
+    the payment failed. The gateway sends that receipt only after a
+    successful settlement and never falls back to the free tier, so such
+    an answer is now reported as PaymentOutcomeUnknownError.
     """
 
     def __init__(self, message: str, error_reason: str = None, payer: str = None):
@@ -218,10 +241,26 @@ class PaymentSettledNotDeliveredError(PaymentOutcomeUnknownError):
 
     The gateway reports this with `X-Payment-Status: settled_not_delivered`
     or the `DELIVERY_FAILED_AFTER_PAYMENT` code. The operator needs the
-    `transaction` to deliver the result or refund it.
+    `transaction` to deliver the result.
     """
 
     settled = True
+
+
+class PaymentResultUnreadableError(PaymentSettledNotDeliveredError):
+    """A paid request was answered 2xx, but the answer could not be read (#216).
+
+    The gateway answers 2xx only after it has settled the payment and done
+    the work, so the request most likely succeeded; only its result (for
+    example the batch ID or Swarm reference) is missing. Check the result
+    before contacting the operator. Re-running pays again.
+
+    After a stamp purchase, `label_prefix` is how the new batch's label
+    starts (the gateway adds a random suffix to the label of a paid
+    purchase); None otherwise.
+    """
+
+    label_prefix = None
 
 
 class PaymentDeliveredNotStoredError(PaymentSettledNotDeliveredError):
@@ -350,6 +389,22 @@ class SignatureVerificationError(NotaryError):
         self.reason = reason
 
 
+# --- Owner Proof Exceptions ---
+
+class OwnerProofError(ProvenanceError):
+    """An owner proof (#202) cannot be signed or sent.
+
+    Raised before anything is sent: no key is configured, the key is not
+    valid, eth-account is not installed (`install` then holds the pip
+    command), or the proof is stale, for another stamp, or would go to a
+    plain-http gateway. The message never contains the key.
+    """
+
+    def __init__(self, message: str, install: str = None):
+        super().__init__(message)
+        self.install = install
+
+
 # --- Chain / Blockchain Exceptions ---
 # Canonical definitions live in chain/exceptions.py; re-exported here
 # for backward compatibility. The re-export is lazy: chain/exceptions.py
@@ -360,6 +415,9 @@ class SignatureVerificationError(NotaryError):
 _CHAIN_EXCEPTIONS = frozenset({
     "ChainError",
     "ChainConfigurationError",
+    "ChainIdMismatchError",
+    "ContractCodeNotFoundError",
+    "DeployBlockError",
     "ChainConnectionError",
     "ChainTransactionError",
     "ChainValidationError",
@@ -367,6 +425,10 @@ _CHAIN_EXCEPTIONS = frozenset({
     "TransactionUnconfirmedError",
     "TransactionNotRecordedError",
     "TransactionNotVerifiedError",
+    "TransactionOutcomeUnknownError",
+    "ReceiptTimeoutError",
+    "TransactionReplacedError",
+    "TransactionNotFoundError",
     "DataNotRegisteredError",
     "DataAlreadyRegisteredError",
     "TransformationAlreadyExistsError",

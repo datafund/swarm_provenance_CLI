@@ -11,9 +11,11 @@ The fundamental Swarm Provenance workflow: upload a file, get a Swarm reference,
 
 ## Prerequisites
 
-```bash
-pip install -e "."
-```
+1. Install the CLI:
+   ```bash
+   pip install -e "."
+   ```
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
@@ -36,10 +38,10 @@ python run_demo.py
 
 ```bash
 # Uses stamp pool if available, otherwise purchases a new stamp
-swarm-prov-upload upload --file sample.txt --usePool
+swarm-prov-upload --free upload --file sample.txt --usePool
 
 # Or without pool (regular stamp purchase, slower ~1-2min):
-swarm-prov-upload upload --file sample.txt
+swarm-prov-upload --free upload --file sample.txt
 ```
 
 Output:
@@ -80,7 +82,7 @@ If the hashes match, the data is intact — no tampering occurred between upload
 Tag uploads with a provenance standard identifier:
 
 ```bash
-swarm-prov-upload upload --file sample.txt --std "PROV-STD-V1" --usePool
+swarm-prov-upload --free upload --file sample.txt --std "PROV-STD-V1" --usePool
 ```
 
 This adds `"provenance_standard": "PROV-STD-V1"` to the metadata envelope, useful for categorizing data by compliance framework or data standard.

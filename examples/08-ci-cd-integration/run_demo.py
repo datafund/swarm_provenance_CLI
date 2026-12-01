@@ -99,10 +99,10 @@ def main():
         print(f"\nUploading: {artifact_name}")
         print(f"  SHA256: {content_hash}")
 
-        result = run_cli("upload", "--file", artifact_path, "--std", "CI-ARTIFACT-V1", "--usePool")
+        result = run_cli("--free", "upload", "--file", artifact_path, "--std", "CI-ARTIFACT-V1", "--usePool")
         if result.returncode != 0:
             print("  Pool not available, falling back to regular stamp purchase...")
-            result = run_cli("upload", "--file", artifact_path, "--std", "CI-ARTIFACT-V1")
+            result = run_cli("--free", "upload", "--file", artifact_path, "--std", "CI-ARTIFACT-V1")
             if result.returncode != 0:
                 print(f"  Upload failed: {result.stderr or result.stdout}")
                 sys.exit(1)

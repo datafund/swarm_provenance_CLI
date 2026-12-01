@@ -2,7 +2,8 @@
 """
 Audit Trail Demo - Python Version
 
-Demonstrates immutable compliance audit records on Swarm:
+Demonstrates tamper-evident compliance audit records on Swarm
+(kept while their postage stamp is valid):
 1. Upload multiple audit records with --std "AUDIT-LOG-V1"
 2. Download and verify one record
 3. Prove data integrity via SHA-256
@@ -91,10 +92,10 @@ def main():
         print(f"\nUploading: {record_name}")
         print(f"  SHA256: {original_hash}")
 
-        result = run_cli("upload", "--file", record_path, "--std", "AUDIT-LOG-V1", "--usePool")
+        result = run_cli("--free", "upload", "--file", record_path, "--std", "AUDIT-LOG-V1", "--usePool")
         if result.returncode != 0:
             print("  Pool not available, falling back to regular stamp purchase...")
-            result = run_cli("upload", "--file", record_path, "--std", "AUDIT-LOG-V1")
+            result = run_cli("--free", "upload", "--file", record_path, "--std", "AUDIT-LOG-V1")
             if result.returncode != 0:
                 print(f"  Upload failed: {result.stderr or result.stdout}")
                 sys.exit(1)
@@ -156,7 +157,7 @@ def main():
     print("Swarm References:")
     for name, ref in refs.items():
         print(f"  {name}: {ref}")
-    print("These immutable records can be retrieved from any Swarm gateway.")
+    print("These records can be retrieved from any Swarm gateway while their stamp is valid.")
 
 
 if __name__ == "__main__":

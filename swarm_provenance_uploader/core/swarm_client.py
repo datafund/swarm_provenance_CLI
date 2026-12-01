@@ -3,6 +3,12 @@ from urllib.parse import urljoin
 import json
 from typing import Optional
 
+
+def _clean_bee_text(text) -> str:
+    """Bee-sent text for a debug line, without control characters."""
+    from .gateway_client import _sanitize_gateway_text
+    return _sanitize_gateway_text(text, limit=500) or ""
+
 def purchase_postage_stamp(gateway_url: str, amount: int, depth: int, verbose: bool = False) -> str: # Added verbose
     headers = {"Content-Type": "application/json"}
     api_path = f"/stamps/{amount}/{depth}"
@@ -24,6 +30,10 @@ def purchase_postage_stamp(gateway_url: str, amount: int, depth: int, verbose: b
         stamp_id = response_json.get("batchID")
         if not stamp_id:
              raise ValueError("API Response missing 'batchID' from purchase")
+        from .file_utils import is_stamp_id
+        if not is_stamp_id(stamp_id):
+            # Never echoed: Bee-sent text that may hold terminal controls
+            raise ValueError("API Response 'batchID' is not a stamp ID (64 hex characters)")
         if verbose:
             print(f"DEBUG: Successfully purchased Stamp ID: {stamp_id}")
         return stamp_id
@@ -31,12 +41,15 @@ def purchase_postage_stamp(gateway_url: str, amount: int, depth: int, verbose: b
         if verbose: print(f"ERROR_DETAIL: Stamp purchase request failed. URL: {url}, Error: {e}")
         raise ConnectionError(f"Stamp purchase failed for URL {url}: {e}") from e
     except (ValueError, KeyError) as e:
-        response_text_debug = response.text if 'response' in locals() else 'N/A'
+        response_text_debug = _clean_bee_text(response.text) if 'response' in locals() else 'N/A'
         if verbose: print(f"ERROR_DETAIL: Could not parse stamp purchase response. URL: {url}, Response Text: {response_text_debug}, Error: {e}")
         raise ValueError(f"Could not parse stamp purchase response from URL {url}: {e}") from e
 
 
 def get_stamp_info(gateway_url: str, stamp_id: str, verbose: bool = False) -> Optional[dict]: # Added verbose
+    from .file_utils import is_stamp_id
+    if not is_stamp_id(stamp_id):
+        raise ValueError(f"Not a stamp ID (64 hex characters): {stamp_id!r}")
     api_path = f"/stamps/{stamp_id.lower()}"
     url = urljoin(gateway_url, api_path)
 
@@ -62,7 +75,7 @@ def get_stamp_info(gateway_url: str, stamp_id: str, verbose: bool = False) -> Op
         if verbose: print(f"ERROR_DETAIL: Request to get stamp info failed. URL: {url}, Error: {e}")
         raise ConnectionError(f"Failed to get stamp info for {stamp_id} from URL {url}: {e}") from e
     except (ValueError, KeyError, json.JSONDecodeError) as e:
-        response_text_debug = response.text if 'response' in locals() else 'N/A'
+        response_text_debug = _clean_bee_text(response.text) if 'response' in locals() else 'N/A'
         if verbose: print(f"ERROR_DETAIL: Could not parse stamp info response. URL: {url}, Response Text: {response_text_debug}, Error: {e}")
         raise ValueError(f"Could not parse stamp info for {stamp_id} from URL {url}: {e}") from e
 
@@ -94,6 +107,10 @@ def upload_data(gateway_url: str, data_to_upload: bytes, stamp_id: str, verbose:
         swarm_hash = response_json.get("reference")
         if not swarm_hash:
              raise ValueError("API Response missing 'reference' from upload")
+        from .file_utils import is_swarm_reference
+        if not is_swarm_reference(swarm_hash):
+            # Never echoed: Bee-sent text that may hold terminal controls
+            raise ValueError("API Response 'reference' is not a Swarm reference (64 or 128 hex characters)")
         if verbose:
             print(f"DEBUG: Successfully uploaded. Swarm Reference: {swarm_hash}")
         return swarm_hash
@@ -101,7 +118,7 @@ def upload_data(gateway_url: str, data_to_upload: bytes, stamp_id: str, verbose:
         if verbose: print(f"ERROR_DETAIL: Data upload request failed. URL: {url}, Headers: {headers}, Error: {e}")
         raise ConnectionError(f"Swarm upload failed for URL {url}: {e}") from e
     except (ValueError, KeyError) as e:
-        response_text_debug = response.text if 'response' in locals() else 'N/A'
+        response_text_debug = _clean_bee_text(response.text) if 'response' in locals() else 'N/A'
         if verbose: print(f"ERROR_DETAIL: Could not parse upload response. URL: {url}, Status: {response.status_code if 'response' in locals() else 'N/A'}, Response Text: {response_text_debug[:500]}..., Error: {e}")
         raise ValueError(f"Could not parse upload response from URL {url}: {e}") from e
         

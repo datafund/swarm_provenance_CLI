@@ -44,9 +44,9 @@ echo
 echo "--- Step 3: Upload sample file with -v to capture stamp ID ---"
 echo "Uploading: sample_data.txt"
 
-UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" -v --usePool 2>&1) || {
+UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" -v --usePool 2>&1) || {
     echo "  Pool not available, falling back to regular stamp purchase..."
-    UPLOAD_OUTPUT=$(swarm-prov-upload upload --file "$SAMPLE_FILE" -v 2>&1)
+    UPLOAD_OUTPUT=$(swarm-prov-upload --free upload --file "$SAMPLE_FILE" -v 2>&1)
 }
 
 SWARM_REF=$(echo "$UPLOAD_OUTPUT" | grep -A1 "Swarm Reference Hash:" | tail -1 | tr -d '[:space:]')
@@ -92,5 +92,7 @@ echo "Swarm reference: $SWARM_REF"
 echo "Stamp ID: $STAMP_ID"
 echo
 echo "Additional stamp commands available:"
-echo "  swarm-prov-upload stamps extend $STAMP_ID --amount 1000000"
-echo "  (requires funded wallet with BZZ tokens)"
+echo "  swarm-prov-upload --x402 stamps extend $STAMP_ID --duration-hours 48"
+echo "  (paid with x402 from the wallet that bought the stamp; on the default gateway"
+echo "  this is real USDC on Base mainnet. On the staging gateway, use"
+echo "  --gateway-url https://provenance-gateway.dev.datafund.io; the network follows the gateway.)"

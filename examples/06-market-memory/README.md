@@ -24,7 +24,7 @@ The `content_hash` field is excluded from the hash computation to avoid circular
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
@@ -54,7 +54,7 @@ python create_memory_unit.py verify prediction_001.json
 ### 2. Upload prediction
 
 ```bash
-swarm-prov-upload upload --file prediction_001.json --std "MARKET-MEMORY-V1" --usePool
+swarm-prov-upload --free upload --file prediction_001.json --std "MARKET-MEMORY-V1" --usePool
 ```
 
 ### 3. Upload observation with prediction reference
@@ -63,7 +63,7 @@ The observation's `prediction_ref` field is updated with the actual Swarm hash o
 
 ```bash
 # The demo scripts handle this automatically
-swarm-prov-upload upload --file observation.json --std "MARKET-MEMORY-V1" --usePool
+swarm-prov-upload --free upload --file observation.json --std "MARKET-MEMORY-V1" --usePool
 ```
 
 ### 4. Download and verify

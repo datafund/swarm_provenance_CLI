@@ -17,7 +17,7 @@ When archiving multiple log files, dataset partitions, or document collections, 
 ## Prerequisites
 
 1. Install the CLI: `pip install -e .`
-2. Gateway access (default, no setup needed)
+2. Gateway access (default). The default gateway charges for stamps and uploads in real USDC on Base mainnet. To run this example without paying, set `FREE_TIER=true` and leave `X402_AUTO_PAY` unset, or use the staging gateway; see [Prerequisites](../README.md#prerequisites)
 
 ## Quick start
 
@@ -41,7 +41,7 @@ python run_demo.py
 The first upload uses `--size medium -v` to get detailed output including the stamp ID:
 
 ```bash
-swarm-prov-upload upload --file sample_files/log_entry_001.json --size medium -v --usePool
+swarm-prov-upload --free upload --file sample_files/log_entry_001.json --size medium -v --usePool
 ```
 
 Extract the stamp ID from the verbose output line: `Stamp ID Received: <64-char-hex>`
@@ -51,8 +51,8 @@ Extract the stamp ID from the verbose output line: `Stamp ID Received: <64-char-
 Subsequent uploads skip stamp purchase by providing the captured stamp ID:
 
 ```bash
-swarm-prov-upload upload --file sample_files/log_entry_002.json --stamp-id <stamp_id>
-swarm-prov-upload upload --file sample_files/log_entry_003.json --stamp-id <stamp_id>
+swarm-prov-upload --free upload --file sample_files/log_entry_002.json --stamp-id <stamp_id>
+swarm-prov-upload --free upload --file sample_files/log_entry_003.json --stamp-id <stamp_id>
 ```
 
 ### 3. Build manifest
