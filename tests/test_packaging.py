@@ -357,7 +357,7 @@ def test_summary_and_keywords():
 def test_project_urls():
     """The homepage is the product site; the code, issues and docs stay on GitHub (#302)."""
     assert _pyproject()["project"]["urls"] == {
-        "Homepage": "https://dataprovenance.app",
+        "Homepage": "https://github.com/datafund/provenance",
         "Repository": "https://github.com/datafund/swarm_provenance_CLI",
         "Issues": "https://github.com/datafund/swarm_provenance_CLI/issues",
         "Documentation": "https://github.com/datafund/swarm_provenance_CLI#readme",
