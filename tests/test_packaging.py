@@ -330,6 +330,67 @@ def test_license_is_an_spdx_expression():
     assert re.search(r'(?m)^requires-python\s*=\s*">=3\.9"\s*$', project)
 
 
+SUMMARY = "CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain"
+
+# The packaged copy of each agent doc and its original (#302). The skill copy is
+# not named SKILL.md: `npx skills add` also searches nested directories (with
+# --full-depth, or when it finds no skill in skills/), and a second SKILL.md
+# would be a second skill with the same name.
+AGENT_DOCS = {
+    "swarm_provenance_cli/agent_docs/AGENTS.md": "AGENTS.md",
+    "swarm_provenance_cli/agent_docs/swarm-provenance-cli-skill.md": "skills/swarm-provenance-cli/SKILL.md",
+}
+
+
+def _pyproject():
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11+
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+
+def test_summary_and_keywords():
+    """The PyPI summary and keywords (#302)."""
+    project = _pyproject()["project"]
+    assert project["description"] == SUMMARY
+    assert project["keywords"] == ["data-provenance", "ai-agents", "verification", "swarm", "notary", "blockchain"]
+
+
+def test_project_urls():
+    """The homepage is the product site; the code, issues and docs stay on GitHub (#302)."""
+    assert _pyproject()["project"]["urls"] == {
+        "Homepage": "https://github.com/datafund/provenance",
+        "Repository": "https://github.com/datafund/swarm_provenance_CLI",
+        "Issues": "https://github.com/datafund/swarm_provenance_CLI/issues",
+        "Documentation": "https://github.com/datafund/swarm_provenance_CLI#readme",
+    }
+
+
+def test_agent_docs_are_package_data():
+    package_data = _pyproject()["tool"]["setuptools"]["package-data"]["swarm_provenance_cli"]
+    for copy in AGENT_DOCS:
+        name = copy[len("swarm_provenance_cli/"):]
+        assert any(Path(name).match(pattern) for pattern in package_data), name
+
+
+@pytest.mark.parametrize("copy, original", sorted(AGENT_DOCS.items()))
+def test_agent_doc_copies_equal_the_originals(copy, original):
+    """The package ships copies of AGENTS.md and the skill; they must not drift (#302)."""
+    assert (ROOT / copy).read_bytes() == (ROOT / original).read_bytes(), (
+        f"{copy} differs from {original}; run: cp {original} {copy}")
+
+
+def test_agent_docs_hold_no_second_skill():
+    """Only skills/ holds a SKILL.md (in any case), so `npx skills add` finds one skill."""
+    skill_files = sorted(p.relative_to(ROOT).as_posix() for p in _all_tracked_files() if p.name.lower() == "skill.md")
+    assert skill_files == ["skills/swarm-provenance-cli/SKILL.md"]
+
+
+def test_agent_docs_directory_is_not_a_package():
+    """agent_docs/ holds only the copies: no __init__.py, nothing else."""
+    directory = ROOT / "swarm_provenance_cli" / "agent_docs"
+    files = sorted(p.relative_to(ROOT).as_posix() for p in _all_tracked_files() if directory in p.parents)
+    assert files == sorted(AGENT_DOCS)
+
+
 @pytest.mark.parametrize("module", [
     "swarm_provenance_cli.chain.provider",
     "swarm_provenance_cli.chain.exceptions",

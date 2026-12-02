@@ -17,7 +17,8 @@ Lists the contents of both archives and exits 1 when:
   directory with an `__init__.py`), for example the package's name before the
   rename (#112);
 - a file in REQUIRED is missing from the wheel or from the sdist's
-  top-level directory;
+  top-level directory: the CLI, the contract ABI, and the copies of AGENTS.md
+  and the skill in swarm_provenance_cli/agent_docs/;
 - the wheel does not declare the `swarm-prov-upload` command, pointing at
   `swarm_provenance_cli.cli:app`, or the extras `x402`, `blockchain` and
   `testing`.
@@ -41,6 +42,9 @@ EXTRAS = ("x402", "blockchain", "testing")
 REQUIRED = (
     "swarm_provenance_cli/cli.py",
     "swarm_provenance_cli/chain/abi/DataProvenance.json",
+    # Copies of AGENTS.md and the skill, for agents that read site-packages (#302)
+    "swarm_provenance_cli/agent_docs/AGENTS.md",
+    "swarm_provenance_cli/agent_docs/swarm-provenance-cli-skill.md",
 )
 
 

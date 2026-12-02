@@ -7,7 +7,8 @@ build-backend = "setuptools.build_meta"
 name = "swarm-provenance-cli"
 # The version is read from swarm_provenance_cli/__init__.py (one source)
 dynamic = ["version"]
-description = "A CLI toolkit for wrapping data and uploading to Swarm."
+description = "CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain"
+keywords = ["data-provenance", "ai-agents", "verification", "swarm", "notary", "blockchain"]
 readme = "README.md"
 # CI tests 3.9-3.13
 requires-python = ">=3.9"
@@ -28,7 +29,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/datafund/swarm_provenance_CLI"
+Homepage = "https://github.com/datafund/provenance"
 Repository = "https://github.com/datafund/swarm_provenance_CLI"
 Issues = "https://github.com/datafund/swarm_provenance_CLI/issues"
 Documentation = "https://github.com/datafund/swarm_provenance_CLI#readme"
@@ -77,3 +78,8 @@ markers = [
 
 [tool.setuptools.package-data]
 "swarm_provenance_cli.chain" = ["abi/*.json"]
+# Copies of AGENTS.md and skills/swarm-provenance-cli/SKILL.md, for agents that
+# read site-packages (#302). The skill copy is not named SKILL.md, so that
+# `npx skills add` finds one skill only; tests/test_packaging.py checks that
+# the copies equal the originals.
+"swarm_provenance_cli" = ["agent_docs/*.md"]
