@@ -34,7 +34,14 @@ def _metadata(version, extras, name="swarm-provenance-cli"):
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
-REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json")
+REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json",
+            "swarm_provenance_cli/agent_docs/AGENTS.md",
+            "swarm_provenance_cli/agent_docs/swarm-provenance-cli-skill.md")
+
+
+def test_check_dist_requires_the_agent_docs(check_dist):
+    """The fake archives hold what check_dist.py requires, including the agent docs (#302)."""
+    assert check_dist.REQUIRED == REQUIRED
 
 
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
@@ -407,3 +414,31 @@ def test_ci_examples_do_not_overstate_a_pypi_version_pin(name):
     assert "never replaces" not in text
     assert "can still pick up files added to that release later" in text
     assert "--require-hashes" in text
+
+
+# The release checklist (docs/releasing.md)
+
+def test_release_checklist_exists_and_is_linked():
+    """docs/releasing.md holds the release steps; CLAUDE.md and the README link it."""
+    checklist = ROOT / "docs" / "releasing.md"
+    assert checklist.is_file()
+    assert "](docs/releasing.md)" in (ROOT / "CLAUDE.md").read_text()
+    assert "](docs/releasing.md)" in (ROOT / "README.md").read_text()
+
+
+def test_release_checklist_names_the_tag_command_and_the_approval():
+    text = (ROOT / "docs" / "releasing.md").read_text()
+    # Fetch, check the commit, then tag: the check comes before the push
+    fetch = text.index("git fetch origin\n", text.index("## 6. Tag the release"))
+    check = text.index("git log -1 origin/main", fetch)
+    tag = text.index('git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z', check)
+    assert fetch < check < tag
+    for step in ("**Review deployments**", "**pypi**", "**Approve and deploy**"):
+        assert step in text
+    # The version file it names is the single version source
+    assert "`swarm_provenance_cli/__init__.py`" in text
+    assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
+
+
+def test_publish_workflow_points_to_the_release_checklist(workflow):
+    assert "docs/releasing.md" in workflow.split("\nname:", 1)[0]

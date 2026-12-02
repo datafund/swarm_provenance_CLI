@@ -225,7 +225,7 @@ class _JsonErrorsGroup(TyperGroup):
             raise
 
 
-app = typer.Typer(help="Swarm Provenance CLI - Wraps and uploads data to Swarm.", cls=_JsonErrorsGroup)
+app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.", cls=_JsonErrorsGroup)
 stamps_app = typer.Typer(help="Manage postage stamps.")
 app.add_typer(stamps_app, name="stamps")
 x402_app = typer.Typer(help="x402 payment configuration and status.")
@@ -4997,7 +4997,7 @@ def main(
     )] = None,
 ):
     """
-    Swarm Provenance CLI Toolkit - Wraps and uploads data to Swarm.
+    CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.
 
     By default uses the provenance gateway (no local Bee node required).
     Use --backend local for direct Bee node communication.
