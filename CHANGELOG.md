@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-02
+
 ### Added
 - The wheel and the sdist hold copies of `AGENTS.md` and of the skill `skills/swarm-provenance-cli/SKILL.md`, in `swarm_provenance_cli/agent_docs/` (`AGENTS.md` and `swarm-provenance-cli-skill.md`), for agents that read site-packages. The skill copy has another name so that `npx skills add` does not find a second skill with the same name; `skills/` in the repository is unchanged. `AGENTS.md` says how to find the directory. A test fails when a copy differs from its original, and `scripts/check_dist.py` fails an archive without them (#302)
 
