@@ -900,6 +900,12 @@ class TestRootHelpDefaults:
         text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
         return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
 
+    def test_help_header_is_the_package_summary(self):
+        """The --help header matches the PyPI summary (#302)."""
+        help_text = self._help()
+        assert "CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain." in help_text
+        assert "Wraps and uploads" not in help_text
+
     def test_help_shows_default_gateway_url(self):
         from swarm_provenance_cli import config
         assert f"[default: ({config.GATEWAY_URL})]" in self._help()

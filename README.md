@@ -9,7 +9,7 @@ and upload them to the Swarm decentralized storage network.
 
 > **Alpha software.** It comes with no guarantees, and refunds should not be expected. Spend small amounts, and test on the staging gateway or the free tier (`--free`) first. **The default gateway charges real USDC on Base mainnet** for paid requests (see [x402 payment mode](#x402-payment-mode-optional)). Send feedback to info@datafund.io.
 
-**For AI agents:** read [AGENTS.md](AGENTS.md) and the skill in [skills/swarm-provenance-cli/SKILL.md](skills/swarm-provenance-cli/SKILL.md).
+**For AI agents:** read [AGENTS.md](AGENTS.md) and the skill in [skills/swarm-provenance-cli/SKILL.md](skills/swarm-provenance-cli/SKILL.md). An installed package holds copies of both in `swarm_provenance_cli/agent_docs/` (see AGENTS.md).
 
 **Supports two backends:**
 - **Gateway** (default): Uses `provenance-gateway.datafund.io` - no local Bee node required

@@ -4,6 +4,8 @@
 
 `swarm-prov-upload` is a command-line tool that wraps a file in a provenance metadata document, uploads it to Swarm through the Datafund provenance gateway, verifies downloads (content hash and notary signature), pays for gateway requests with x402 (USDC on Base), and anchors Swarm references in the DataProvenance contract. Install it from PyPI with `pip install "swarm-provenance-cli[x402,blockchain]"` (published from 0.13.0), or from a release tag of this repository, v0.13.0 or later. To use it, follow the skill in [skills/swarm-provenance-cli/SKILL.md](skills/swarm-provenance-cli/SKILL.md).
 
+The installed package also holds this file and the skill, in the `agent_docs/` directory of the package in site-packages: `AGENTS.md` and `swarm-provenance-cli-skill.md` (the skill, under another name so that `npx skills add` does not find it twice). Print the directory with `python -c "import os, swarm_provenance_cli; print(os.path.join(os.path.dirname(swarm_provenance_cli.__file__), 'agent_docs'))"`. Links in these copies are relative to this repository, so they do not open from site-packages.
+
 **Production x402 payments are real USDC on Base mainnet** (the default gateway, `https://provenance-gateway.datafund.io`).
 
 Safe defaults:

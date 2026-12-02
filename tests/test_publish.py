@@ -34,7 +34,14 @@ def _metadata(version, extras, name="swarm-provenance-cli"):
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
-REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json")
+REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json",
+            "swarm_provenance_cli/agent_docs/AGENTS.md",
+            "swarm_provenance_cli/agent_docs/swarm-provenance-cli-skill.md")
+
+
+def test_check_dist_requires_the_agent_docs(check_dist):
+    """The fake archives hold what check_dist.py requires, including the agent docs (#302)."""
+    assert check_dist.REQUIRED == REQUIRED
 
 
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
