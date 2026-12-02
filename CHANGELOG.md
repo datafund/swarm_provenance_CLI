@@ -11,6 +11,9 @@ All notable changes to this project will be documented in this file.
 - The PyPI summary and the `--help` header are now "CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain". The package declares the keywords `data-provenance`, `ai-agents`, `verification`, `swarm`, `notary` and `blockchain`, and its homepage is the toolkit hub, https://github.com/datafund/provenance; the repository, issues and documentation links stay on GitHub (#302)
 - **Behaviour change:** the import package is now `swarm_provenance_cli`; the directory `swarm_provenance_uploader/` was renamed without a compatibility alias, so `import swarm_provenance_uploader` no longer works. Update imports, for example `from swarm_provenance_cli.core.gateway_client import GatewayClient`. The command `swarm-prov-upload` and the PyPI name `swarm-provenance-cli` are unchanged. `scripts/check_dist.py` now fails a wheel that installs a top-level package or module other than `swarm_provenance_cli` (also from its `.data/purelib` or `.data/platlib` directory) or a `.pth` file, an sdist with another top-level package, and a wheel whose `swarm-prov-upload` command does not point at `swarm_provenance_cli.cli:app`. In an existing checkout, remove the leftover `swarm_provenance_uploader/` bytecode directory and reinstall the editable install; `CLAUDE.md` lists the steps (#112)
 
+### Documentation
+- `docs/releasing.md` is the release checklist, with the exact commands for each step: the changelog check, the version and release pull requests, the checks before a release, the tag, the approval of the PyPI upload in the workflow run, the install check, the GitHub release and closing issues. It also has a troubleshooting section and the one-time PyPI and GitHub setup, which moved there from `CLAUDE.md`. The "Releasing" section of `CLAUDE.md` is now a short summary that links to it, and the README links it (#301)
+
 ## [0.13.0] - 2026-12-01
 
 ### Added
