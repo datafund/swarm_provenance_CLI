@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "swarm-provenance-cli"
-# The version is read from swarm_provenance_uploader/__init__.py (one source)
+# The version is read from swarm_provenance_cli/__init__.py (one source)
 dynamic = ["version"]
 description = "A CLI toolkit for wrapping data and uploading to Swarm."
 readme = "README.md"
@@ -35,7 +35,7 @@ Documentation = "https://github.com/datafund/swarm_provenance_CLI#readme"
 
 [project.scripts]
 # This creates the command-line tool name
-swarm-prov-upload = "swarm_provenance_uploader.cli:app"
+swarm-prov-upload = "swarm_provenance_cli.cli:app"
 
 [project.optional-dependencies]
 testing = [
@@ -53,17 +53,17 @@ x402 = [
 ]
 # Blockchain anchoring (DataProvenance contract on Base)
 # Floors are what the code uses (eth-account 0.13.5: sign_typed_data; web3 7
-# accepts it). web3 is capped below the next major, 9, which is untested. Keep in sync with swarm_provenance_uploader/_requirements.py.
+# accepts it). web3 is capped below the next major, 9, which is untested. Keep in sync with swarm_provenance_cli/_requirements.py.
 blockchain = [
     "web3>=7.0.0,<9",
     "eth-account>=0.13.5",
 ]
 
 [tool.setuptools.dynamic]
-version = {attr = "swarm_provenance_uploader.__version_base__"}
+version = {attr = "swarm_provenance_cli.__version_base__"}
 
 [tool.setuptools.packages.find]
-include = ["swarm_provenance_uploader*"]
+include = ["swarm_provenance_cli*"]
 
 [tool.pytest.ini_options]
 markers = [
@@ -76,4 +76,4 @@ markers = [
 ]
 
 [tool.setuptools.package-data]
-"swarm_provenance_uploader.chain" = ["abi/*.json"]
+"swarm_provenance_cli.chain" = ["abi/*.json"]

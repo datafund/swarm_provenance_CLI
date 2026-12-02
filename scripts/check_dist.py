@@ -11,10 +11,16 @@ Lists the contents of both archives and exits 1 when:
   `*.key` file, a `.claude/` directory or the `tests/` directory (some tests
   need wallet keys or a live gateway);
 - the wheel's or the sdist's distribution name is not `swarm-provenance-cli`;
+- the wheel installs a top-level package or module other than
+  `swarm_provenance_cli` (also from NAME.data/purelib or NAME.data/platlib)
+  or a `.pth` file, or the sdist holds another top-level package (a
+  directory with an `__init__.py`), for example the package's name before the
+  rename (#112);
 - a file in REQUIRED is missing from the wheel or from the sdist's
   top-level directory;
-- the wheel does not declare the `swarm-prov-upload` command or the extras
-  `x402`, `blockchain` and `testing`.
+- the wheel does not declare the `swarm-prov-upload` command, pointing at
+  `swarm_provenance_cli.cli:app`, or the extras `x402`, `blockchain` and
+  `testing`.
 
 The publish workflow (.github/workflows/publish.yml) runs it on every build.
 """
@@ -26,14 +32,15 @@ import zipfile
 from email.parser import HeaderParser
 from pathlib import Path, PurePosixPath
 
-# The distribution name (#112); the import package and the command keep theirs
+# The distribution name and the import package (#112); the command keeps its name
 DIST_NAME = "swarm-provenance-cli"
-ENTRY_POINT = "swarm-prov-upload = swarm_provenance_uploader.cli:app"
+PACKAGE = "swarm_provenance_cli"
+ENTRY_POINT = "swarm-prov-upload = swarm_provenance_cli.cli:app"
 EXTRAS = ("x402", "blockchain", "testing")
 # Files that every archive must hold (the sdist under its NAME-VERSION/ prefix)
 REQUIRED = (
-    "swarm_provenance_uploader/cli.py",
-    "swarm_provenance_uploader/chain/abi/DataProvenance.json",
+    "swarm_provenance_cli/cli.py",
+    "swarm_provenance_cli/chain/abi/DataProvenance.json",
 )
 
 
@@ -50,6 +57,62 @@ def forbidden_reason(member):
     if parts and parts[-1].endswith(".key"):
         return "key file (*.key)"
     return None
+
+
+def _site_packages_parts(name):
+    """The path a wheel member gets in site-packages, as parts, or None.
+
+    Members under NAME.data/purelib/ and NAME.data/platlib/ are installed at the
+    top of site-packages too; the .dist-info and the other .data directories
+    (scripts, headers, data) are not.
+    """
+    parts = PurePosixPath(name).parts
+    if not parts or parts[0].endswith(".dist-info"):
+        return None
+    if parts[0].endswith(".data"):
+        if len(parts) > 2 and parts[1] in ("purelib", "platlib"):
+            return parts[2:]
+        return None
+    return parts
+
+
+def wheel_pth_files(names):
+    """Wheel members that install a .pth file into site-packages (code run at every start)."""
+    found = []
+    for name in names:
+        parts = _site_packages_parts(name)
+        if parts and len(parts) == 1 and parts[0].endswith(".pth"):
+            found.append(name)
+    return found
+
+
+def wheel_top_level(names):
+    """The top-level packages and modules a wheel installs into site-packages.
+
+    Includes NAME.data/purelib/ and NAME.data/platlib/. Members that
+    forbidden_reason() already reports are left out.
+    """
+    top = set()
+    for name in names:
+        parts = _site_packages_parts(name)
+        if not parts or forbidden_reason(name):
+            continue
+        if len(parts) == 1:
+            if parts[0].endswith(".py"):
+                top.add(parts[0][: -len(".py")])
+            continue
+        top.add(parts[0])
+    return top
+
+
+def sdist_top_level_packages(names, prefix):
+    """Directories directly under the sdist's top-level directory that hold an __init__.py."""
+    top = set()
+    for name in names:
+        parts = PurePosixPath(name).parts
+        if len(parts) == 3 and parts[0] == prefix and parts[2] == "__init__.py":
+            top.add(parts[1])
+    return top
 
 
 def _metadata(text):
@@ -111,6 +174,13 @@ def check(dist_dir, tag=None, out=print):
         for required in REQUIRED:
             if prefix + required not in present:
                 problems.append(f"{archive}: {prefix}{required} is missing")
+
+    for name in wheel_pth_files(wheel_names):
+        problems.append(f"{wheels[0].name}: {name}: a .pth file must not ship")
+    for package in sorted(wheel_top_level(wheel_names) - {PACKAGE}):
+        problems.append(f"{wheels[0].name}: top-level {package!r} is not the package {PACKAGE!r}")
+    for package in sorted(sdist_top_level_packages(sdist_names, sdist_prefix) - {PACKAGE}):
+        problems.append(f"{sdists[0].name}: top-level package {package!r} is not the package {PACKAGE!r}")
 
     for archive, meta in (("wheel", wheel_meta), ("sdist", sdist_meta)):
         name = meta.get("Name") or ""

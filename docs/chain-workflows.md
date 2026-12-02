@@ -199,7 +199,7 @@ swarm-prov-upload chain get aaa... --follow --depth 1
 
 **Python API for chain walking:**
 ```python
-from swarm_provenance_uploader.core.chain_client import ChainClient
+from swarm_provenance_cli.core.chain_client import ChainClient
 
 client = ChainClient()
 chain = client.get_provenance_chain("aaa...")  # max_depth: 0 to 50, default 10
@@ -346,7 +346,7 @@ swarm-prov-upload chain status abc123... --set active
 
 **Python API:**
 ```python
-from swarm_provenance_uploader.core.chain_client import ChainClient
+from swarm_provenance_cli.core.chain_client import ChainClient
 
 client = ChainClient()
 
@@ -418,7 +418,7 @@ swarm-prov-upload chain delegate 0xBob... --revoke
 
 **Python API:**
 ```python
-from swarm_provenance_uploader.core.chain_client import ChainClient
+from swarm_provenance_cli.core.chain_client import ChainClient
 
 # Alice's client
 alice_client = ChainClient()
@@ -567,7 +567,7 @@ swarm-prov-upload chain get mmm... --json
 
 **Python API:**
 ```python
-from swarm_provenance_uploader.core.chain_client import ChainClient
+from swarm_provenance_cli.core.chain_client import ChainClient
 
 client = ChainClient()
 

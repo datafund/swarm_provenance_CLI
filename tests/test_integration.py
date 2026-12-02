@@ -33,8 +33,8 @@ import secrets
 import pytest
 import requests
 
-from swarm_provenance_uploader.core.gateway_client import GatewayClient
-from swarm_provenance_uploader.core import swarm_client
+from swarm_provenance_cli.core.gateway_client import GatewayClient
+from swarm_provenance_cli.core import swarm_client
 
 from tests import live_gateway
 
@@ -252,7 +252,7 @@ class TestX402Integration:
     @skip_if_no_x402
     def test_x402_client_initialization(self):
         """Test X402Client initializes with configured wallet."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         assert client is not None
@@ -261,7 +261,7 @@ class TestX402Integration:
     @skip_if_no_x402
     def test_x402_wallet_address(self):
         """Test X402Client derives correct wallet address."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         address = client.wallet_address
@@ -276,7 +276,7 @@ class TestX402Integration:
         Note: This hits the real blockchain. Balance may be 0 if wallet
         hasn't received testnet USDC from faucet.
         """
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
         try:
@@ -297,7 +297,7 @@ class TestX402Integration:
         a DOMAIN_SEPARATOR that matches what the actual USDC contract uses.
         If this test fails, payment signatures will be invalid on-chain.
         """
-        from swarm_provenance_uploader.core.x402_client import (
+        from swarm_provenance_cli.core.x402_client import (
             X402Client,
             USDC_PERMIT_DOMAIN,
             USDC_CONTRACTS,
@@ -340,7 +340,7 @@ class TestX402Integration:
         a DOMAIN_SEPARATOR that matches what the actual USDC contract uses.
         If this test fails, payment signatures will be invalid on-chain.
         """
-        from swarm_provenance_uploader.core.x402_client import (
+        from swarm_provenance_cli.core.x402_client import (
             USDC_PERMIT_DOMAIN,
             USDC_CONTRACTS,
             compute_domain_separator,
@@ -385,8 +385,8 @@ class TestX402Integration:
         contract BEFORE signing any payments. This prevents signing with incorrect
         domains that would fail on-chain.
         """
-        from swarm_provenance_uploader.core.x402_client import X402Client
-        from swarm_provenance_uploader.models import X402PaymentOption
+        from swarm_provenance_cli.core.x402_client import X402Client
+        from swarm_provenance_cli.models import X402PaymentOption
 
         client = X402Client(network="base-sepolia")
 
@@ -414,7 +414,7 @@ class TestX402Integration:
     @skip_if_no_x402
     def test_x402_format_amount(self):
         """Test formatting USDC amounts."""
-        from swarm_provenance_uploader.core.x402_client import X402Client
+        from swarm_provenance_cli.core.x402_client import X402Client
 
         client = X402Client(network="base-sepolia")
 
@@ -427,7 +427,7 @@ class TestX402Integration:
     @skip_if_no_gateway
     def test_gateway_client_with_x402_disabled(self, gateway_url):
         """Test GatewayClient works normally when x402 is disabled."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         client = GatewayClient(
             base_url=gateway_url,
@@ -442,7 +442,7 @@ class TestX402Integration:
     @skip_if_no_gateway
     def test_gateway_client_with_x402_enabled(self, gateway_url):
         """Test GatewayClient initializes with x402 enabled."""
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         private_key = os.getenv("X402_PRIVATE_KEY")
 
@@ -496,9 +496,9 @@ class TestX402PaymentFlow:
         If x-payment-response shows success=false, PaymentTransactionFailedError is raised.
         This prevents silent fallback to free tier.
         """
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
-        from swarm_provenance_uploader.core.x402_client import X402Client
-        from swarm_provenance_uploader.exceptions import PaymentTransactionFailedError
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.x402_client import X402Client
+        from swarm_provenance_cli.exceptions import PaymentTransactionFailedError
 
         private_key = os.getenv("X402_PRIVATE_KEY")
 
@@ -664,7 +664,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_provider_health(self):
         """Test ChainProvider connects to local Hardhat."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -682,7 +682,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_anchor(self):
         """Test anchoring a hash on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -710,7 +710,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_anchor_and_verify(self):
         """Test anchoring then verifying on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -737,7 +737,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_record_access(self):
         """Test recording data access on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -762,7 +762,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_transform(self):
         """Test recording transformation on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -792,7 +792,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_balance(self):
         """Test getting wallet balance on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -813,8 +813,8 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_set_status(self):
         """Test setting data status on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.models import DataStatusEnum
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -842,7 +842,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_transfer_ownership(self):
         """Test transferring data ownership on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -873,7 +873,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_client_delegate(self):
         """Test delegate authorization on local Hardhat."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -895,7 +895,7 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_provenance_chain_walk(self):
         """Test provenance chain walking: anchor A, transform A->B, walk chain."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -933,8 +933,8 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_chain_wallet
     def test_chain_protect_workflow(self):
         """Test full protect workflow: anchor, protect, verify restriction."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.models import DataStatusEnum
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -970,8 +970,8 @@ class TestBlockchainLocalHardhat:
     @skip_if_no_blockchain_deps
     def test_chain_client_anchor_insufficient_gas(self):
         """Test that an explicit gas limit too low for a contract call raises ChainTransactionError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import ChainTransactionError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import ChainTransactionError
 
         contract = os.getenv("CHAIN_CONTRACT")
         if not contract:
@@ -1016,7 +1016,7 @@ class TestBlockchainBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_chain_provider_health_base_sepolia(self):
         """Test ChainProvider connects to Base Sepolia."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
 
@@ -1031,7 +1031,7 @@ class TestBlockchainBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_chain_client_balance_base_sepolia(self):
         """Test getting wallet balance on Base Sepolia."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         try:
             client = ChainClient(chain="base-sepolia")
@@ -1052,7 +1052,7 @@ class TestBlockchainBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_chain_client_verify_unregistered_base_sepolia(self):
         """Test verifying an unregistered hash on Base Sepolia."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         try:
             client = ChainClient(chain="base-sepolia")
@@ -1069,7 +1069,7 @@ class TestBlockchainBaseSepolia:
 
         WARNING: This uses real testnet gas. Run sparingly.
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import secrets
         import time
 
@@ -1110,8 +1110,8 @@ class TestBlockchainBaseSepolia:
 
         WARNING: This uses real testnet gas (one anchor tx). Run sparingly.
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import DataAlreadyRegisteredError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import DataAlreadyRegisteredError
         import secrets
         import time
 
@@ -1154,7 +1154,7 @@ class TestBlockchainBaseSepolia:
 
         WARNING: Uses real testnet gas (2 anchor txs + 1 transform tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1200,8 +1200,8 @@ class TestBlockchainBaseSepolia:
 
         WARNING: Uses real testnet gas (1 anchor tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.models import DataStatusEnum
         import time
 
         try:
@@ -1235,7 +1235,7 @@ class TestBlockchainBaseSepolia:
 
         WARNING: Uses real testnet gas (1 anchor tx + 1 access tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1266,7 +1266,7 @@ class TestBlockchainBaseSepolia:
 
         WARNING: Uses real testnet gas (2 anchor txs + 1 merge tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1317,7 +1317,7 @@ class TestBlockchainBaseSepolia:
         Anchors A, transforms A->B, then walks the chain from B.
         WARNING: Uses real testnet gas (1 anchor tx + 1 transform tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1366,8 +1366,8 @@ class TestBlockchainBaseSepolia:
 
         WARNING: Uses real testnet gas (1 anchor + 2 transform txs).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.models import DataStatusEnum
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.models import DataStatusEnum
         import time
 
         try:
@@ -1459,8 +1459,8 @@ class TestBlockchainBaseSepolia:
         Anchors A, transforms A->B, then attempts A->B again.
         WARNING: Uses real testnet gas (1 anchor tx + 1 transform tx).
         """
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.chain.exceptions import TransformationAlreadyExistsError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import TransformationAlreadyExistsError
         import time
 
         try:
@@ -1519,7 +1519,7 @@ class TestBlockchainStorageRefBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_anchor_with_storage_ref_base_sepolia(self):
         """Test anchoring a hash with a storage reference on Base Sepolia."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1558,7 +1558,7 @@ class TestBlockchainStorageRefBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_set_storage_ref_base_sepolia(self):
         """Test post-registration storage ref linking on Base Sepolia."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
         import time
 
         try:
@@ -1596,8 +1596,8 @@ class TestBlockchainStorageRefBaseSepolia:
     @skip_if_no_blockchain_deps
     def test_lookup_by_storage_ref_base_sepolia(self):
         """Test reverse lookup by storage reference on Base Sepolia."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.chain.exceptions import DataNotRegisteredError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import DataNotRegisteredError
         import time
 
         try:
@@ -1648,7 +1648,7 @@ class TestGatewayManifestUpload:
     def test_gateway_manifest_upload(self, gateway_client, tmp_path):
         """Upload a directory as a manifest and verify reference is returned."""
         import tarfile
-        from swarm_provenance_uploader.core.file_utils import create_tar_from_directory
+        from swarm_provenance_cli.core.file_utils import create_tar_from_directory
 
         # Create temp directory with test files
         test_dir = tmp_path / "test_collection"

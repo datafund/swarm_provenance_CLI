@@ -80,7 +80,7 @@ swarm-prov-upload download <swarm_hash> --output-dir ./downloads --require-signa
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
 ```
 
-The distribution was named `swarm-provenance-uploader` before 0.13.0 and was never published on PyPI under that name. The import package (`swarm_provenance_uploader`) and the command (`swarm-prov-upload`) are unchanged.
+The distribution was named `swarm-provenance-uploader` before 0.13.0 and was never published on PyPI under that name. Up to 0.13.0 the import package was `swarm_provenance_uploader`; from the next release it is `swarm_provenance_cli`, and `import swarm_provenance_uploader` no longer works. The command (`swarm-prov-upload`) is unchanged.
 
 ## Setup
 
@@ -445,7 +445,7 @@ See [docs/chain-setup.md](docs/chain-setup.md) for detailed setup instructions a
 ### ChainClient Python API
 
 ```python
-from swarm_provenance_uploader.core.chain_client import ChainClient
+from swarm_provenance_cli.core.chain_client import ChainClient
 
 client = ChainClient(chain="base-sepolia")
 result = client.anchor(swarm_hash="<64-char-hex>", data_type="swarm-provenance")
@@ -1205,7 +1205,7 @@ This architecture diagram shows the **Swarm Provenance Uploader** as a layered s
 ## Project directory structure
 
 ```
-swarm_provenance_uploader/
+swarm_provenance_CLI/
 ├── .env.example
 ├── .gitignore
 ├── pyproject.toml
@@ -1213,7 +1213,7 @@ swarm_provenance_uploader/
 ├── CLAUDE.md
 ├── docs/
 │   └── x402-setup.md            # x402 payment setup guide
-├── swarm_provenance_uploader/
+├── swarm_provenance_cli/
 │   ├── __init__.py
 │   ├── cli.py
 │   ├── config.py

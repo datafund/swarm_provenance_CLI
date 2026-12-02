@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-import swarm_provenance_uploader as pkg
+import swarm_provenance_cli as pkg
 
 ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = '[project]\nname = "swarm-provenance-cli"\n'
@@ -37,14 +37,14 @@ def _repo(path, files):
 def test_installed_in_another_projects_repo_gives_no_hash(tmp_path):
     """A wheel in a .venv inside the user's git repo must not report the user's commit."""
     site_packages = tmp_path / "project" / ".venv" / "lib" / "python3.12" / "site-packages"
-    _repo(tmp_path / "project", {"app.py": "", ".venv/lib/python3.12/site-packages/swarm_provenance_uploader/__init__.py": ""})
+    _repo(tmp_path / "project", {"app.py": "", ".venv/lib/python3.12/site-packages/swarm_provenance_cli/__init__.py": ""})
     assert pkg._get_git_hash(site_packages) == ""
 
 
 @needs_git
 def test_pyproject_in_a_subdirectory_of_another_repo_gives_no_hash(tmp_path):
     """Naming the project is not enough: the directory must be the top of the checkout."""
-    _repo(tmp_path / "outer", {"inner/pyproject.toml": PYPROJECT, "inner/swarm_provenance_uploader/__init__.py": ""})
+    _repo(tmp_path / "outer", {"inner/pyproject.toml": PYPROJECT, "inner/swarm_provenance_cli/__init__.py": ""})
     assert pkg._get_git_hash(tmp_path / "outer" / "inner") == ""
 
 
@@ -56,7 +56,7 @@ def test_another_project_at_the_top_of_its_repo_gives_no_hash(tmp_path):
 
 @needs_git
 def test_own_checkout_gives_the_hash(tmp_path):
-    expected = _repo(tmp_path / "checkout", {"pyproject.toml": PYPROJECT, "swarm_provenance_uploader/__init__.py": ""})
+    expected = _repo(tmp_path / "checkout", {"pyproject.toml": PYPROJECT, "swarm_provenance_cli/__init__.py": ""})
     assert pkg._get_git_hash(tmp_path / "checkout") == expected
 
 
@@ -65,6 +65,16 @@ def test_old_distribution_name_gives_no_hash(tmp_path):
     """Only the current name counts: a checkout's __init__.py and pyproject.toml come from the same commit."""
     _repo(tmp_path / "old", {"pyproject.toml": '[project]\nname = "swarm-provenance-uploader"\n'})
     assert pkg._get_git_hash(tmp_path / "old") == ""
+
+
+def test_the_hash_is_looked_up_next_to_the_renamed_package(monkeypatch, tmp_path):
+    """By default _get_git_hash() looks in the directory that holds swarm_provenance_cli/ (#112)."""
+    seen = []
+    monkeypatch.setattr(pkg.Path, "read_text", lambda self, **_: seen.append(self) or "")
+    assert pkg._get_git_hash() == ""
+    package_dir = Path(pkg.__file__).resolve().parent
+    assert package_dir.name == "swarm_provenance_cli"
+    assert seen == [package_dir.parent / "pyproject.toml"]
 
 
 @needs_git

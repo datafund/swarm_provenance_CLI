@@ -21,7 +21,7 @@ def _env():
 
 def _run_cli(args, cwd, env, script_dir):
     script = script_dir / "_cli_notice.py"
-    script.write_text("import sys\nfrom swarm_provenance_uploader.cli import app\n"
+    script.write_text("import sys\nfrom swarm_provenance_cli.cli import app\n"
                       "sys.argv = ['swarm-prov-upload'] + %r\napp()\n" % (args,))
     return subprocess.run([sys.executable, str(script)], cwd=str(cwd), env=env,
                           capture_output=True, text=True, timeout=120)
@@ -178,7 +178,7 @@ KEY_AS_CHAIN_KEY_NAME = "0x" + "e" * 64
 def test_chain_key_env_holding_a_key_is_never_printed(monkeypatch, args):
     pytest.importorskip("web3")
     from typer.testing import CliRunner
-    from swarm_provenance_uploader.cli import app, _chain_config
+    from swarm_provenance_cli.cli import app, _chain_config
 
     monkeypatch.delenv("PROVENANCE_WALLET_KEY", raising=False)
     monkeypatch.delenv(KEY_AS_CHAIN_KEY_NAME, raising=False)
@@ -194,8 +194,8 @@ def test_chain_key_env_holding_a_key_is_never_printed(monkeypatch, args):
 
 def test_chain_wallet_error_never_contains_key_shaped_env_name(monkeypatch):
     pytest.importorskip("eth_account")
-    from swarm_provenance_uploader.chain.wallet import ChainWallet
-    from swarm_provenance_uploader.exceptions import ChainConfigurationError
+    from swarm_provenance_cli.chain.wallet import ChainWallet
+    from swarm_provenance_cli.exceptions import ChainConfigurationError
 
     monkeypatch.delenv(KEY_AS_CHAIN_KEY_NAME[2:], raising=False)
     with pytest.raises(ChainConfigurationError) as exc_info:

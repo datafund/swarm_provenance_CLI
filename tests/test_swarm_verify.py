@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from swarm_provenance_uploader.core import swarm_verify as sv
+from swarm_provenance_cli.core import swarm_verify as sv
 
 FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "swarm_chunks.json").read_text())
 
@@ -111,15 +111,15 @@ class TestLocalDownloadVerifiesReference:
     @pytest.fixture
     def run(self, mocker, tmp_path):
         from typer.testing import CliRunner
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         saved = {k: dict(getattr(cli, k)) for k in ("_backend_config", "_x402_config")}
         f = FIXTURES["provenance_doc_level2"]
         fetch = _fetcher("provenance_doc_level2")
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_chunk", side_effect=lambda url, a, verbose=False: fetch(a))
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.get_chunk", side_effect=lambda url, a, verbose=False: fetch(a))
 
         def invoke(content, *args):
-            mocker.patch("swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm", return_value=content)
+            mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm", return_value=content)
             return CliRunner().invoke(cli.app, ["--backend", "local", "download", f["reference"],
                                                 "--output-dir", str(tmp_path), *args])
 
@@ -307,7 +307,7 @@ class TestTreeShapeMatchesBeeJoiner:
 
 class TestGetChunk:
     def test_404_is_file_not_found(self, requests_mock):
-        from swarm_provenance_uploader.core import swarm_client
+        from swarm_provenance_cli.core import swarm_client
 
         requests_mock.get("http://bee.test/chunks/" + "ab" * 32, status_code=404)
         with pytest.raises(FileNotFoundError):
@@ -315,7 +315,7 @@ class TestGetChunk:
 
     @pytest.mark.parametrize("address", ["../x", "ab" * 31, "zz" * 32])
     def test_address_validated(self, address, requests_mock):
-        from swarm_provenance_uploader.core import swarm_client
+        from swarm_provenance_cli.core import swarm_client
 
         with pytest.raises(ValueError):
             swarm_client.get_chunk("http://bee.test", address)
@@ -325,7 +325,7 @@ class TestGetChunk:
 class TestLocalDownloadReviewCases:
     def _invoke(self, mocker, tmp_path, reference, *args, chunk_error=None):
         from typer.testing import CliRunner
-        from swarm_provenance_uploader import cli
+        from swarm_provenance_cli import cli
 
         saved = dict(cli._backend_config)
         f = FIXTURES["provenance_doc_level2"]
@@ -336,10 +336,10 @@ class TestLocalDownloadReviewCases:
                 raise chunk_error
             return fetch(address)
 
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.get_chunk", side_effect=get_chunk)
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.get_chunk", side_effect=get_chunk)
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
                      return_value=bytes.fromhex(f["content_hex"]))
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient").return_value.download_data.return_value = \
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient").return_value.download_data.return_value = \
             bytes.fromhex(f["content_hex"])
         try:
             return CliRunner().invoke(cli.app, [*args[:2], "download", reference, "--output-dir", str(tmp_path), *args[2:]])

@@ -14,10 +14,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from swarm_provenance_uploader.cli import app
-from swarm_provenance_uploader.core import file_utils
-from swarm_provenance_uploader.core.gateway_client import GatewayClient
-from swarm_provenance_uploader.models import NotaryInfoResponse
+from swarm_provenance_cli.cli import app
+from swarm_provenance_cli.core import file_utils
+from swarm_provenance_cli.core.gateway_client import GatewayClient
+from swarm_provenance_cli.models import NotaryInfoResponse
 
 runner = CliRunner()
 
@@ -25,7 +25,7 @@ runner = CliRunner()
 @pytest.fixture(autouse=True)
 def _restore_cli_config():
     """Global flags (--backend, --x402 ...) persist in module state between invocations."""
-    from swarm_provenance_uploader import cli
+    from swarm_provenance_cli import cli
 
     saved = {name: dict(getattr(cli, name)) for name in ("_backend_config", "_x402_config", "_chain_config")}
     yield
@@ -81,7 +81,7 @@ def _download(mocker, tmp_path, document, *args, notary_key=NOTARY_KEY):
     client.get_notary_info.return_value = NotaryInfoResponse(
         enabled=True, available=True, address=Account.from_key(notary_key).address,
     )
-    mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
     return runner.invoke(app, ["download", REFERENCE, "--output-dir", str(tmp_path), *args])
 
 
@@ -93,7 +93,7 @@ class TestDownloadPathHandling:
     ])
     def test_non_reference_refused_before_any_file_or_request(self, mocker, tmp_path, reference):
         client = MagicMock()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         out = tmp_path / "out"
         result = runner.invoke(app, ["download", reference, "--output-dir", str(out)])
         assert result.exit_code == 1
@@ -104,7 +104,7 @@ class TestDownloadPathHandling:
     def test_files_stay_inside_output_dir(self, mocker, tmp_path):
         client = MagicMock()
         client.download_data.return_value = json.dumps(_metadata(b"hello")).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         out = tmp_path / "out"
         result = runner.invoke(app, ["download", REFERENCE, "--output-dir", str(out), "--no-verify"])
         assert result.exit_code == 0, result.output
@@ -119,7 +119,7 @@ class TestDownloadPathHandling:
         """Chain commands print hashes with 0x; download takes them as pasted."""
         client = MagicMock()
         client.download_data.return_value = json.dumps(_metadata(b"hi")).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         result = runner.invoke(app, ["download", "0x" + REFERENCE, "--output-dir", str(tmp_path), "--no-verify"])
         assert result.exit_code == 0, result.output
         assert client.download_data.call_args.args[0] == REFERENCE
@@ -131,7 +131,7 @@ class TestDownloadPathHandling:
         assert requests_mock.call_count == 0
 
     def test_local_bee_download_refuses_bad_reference(self, requests_mock):
-        from swarm_provenance_uploader.core import swarm_client
+        from swarm_provenance_cli.core import swarm_client
 
         with pytest.raises(ValueError, match="Not a Swarm reference"):
             swarm_client.download_data_from_swarm("http://localhost:1633", "../../debug")
@@ -144,7 +144,7 @@ class TestDownloadHashMismatch:
     def test_mismatch_exits_1_and_never_writes_the_verified_name(self, mocker, tmp_path):
         client = MagicMock()
         client.download_data.return_value = json.dumps(_metadata(b"tampered", content_hash="0" * 64)).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
 
         result = runner.invoke(app, ["download", REFERENCE, "--output-dir", str(tmp_path), "--no-verify"])
 
@@ -230,8 +230,8 @@ class TestPinnedSignerVector:
     def signed(self, monkeypatch):
         pytest.importorskip("web3")
         pytest.importorskip("eth_account")
-        from swarm_provenance_uploader.core import x402_client
-        from swarm_provenance_uploader.models import X402PaymentOption
+        from swarm_provenance_cli.core import x402_client
+        from swarm_provenance_cli.models import X402PaymentOption
 
         # Real dependencies, not a mock cached by another test
         monkeypatch.setattr(x402_client, "_eth_account", None)
@@ -299,14 +299,14 @@ class TestStampIdValidation:
 
     @pytest.mark.parametrize("stamp_id", ["../../wallet", "a" * 63, "x" * 64, "0x" + STAMP])
     def test_local_bee_refuses_bad_stamp_id(self, requests_mock, stamp_id):
-        from swarm_provenance_uploader.core import swarm_client
+        from swarm_provenance_cli.core import swarm_client
 
         with pytest.raises(ValueError, match="Not a stamp ID"):
             swarm_client.get_stamp_info("http://localhost:1633", stamp_id)
         assert requests_mock.call_count == 0
 
     def test_local_bee_accepts_stamp_id(self, requests_mock):
-        from swarm_provenance_uploader.core import swarm_client
+        from swarm_provenance_cli.core import swarm_client
 
         requests_mock.get(f"http://localhost:1633/stamps/{STAMP}",
                           json={"batchID": STAMP, "usable": True, "depth": 17, "amount": "1"})
@@ -318,14 +318,14 @@ class TestStampIdValidation:
         (tmp_path / "f.txt").write_text("x")
         (tmp_path / "d").mkdir()
         (tmp_path / "d" / "a.txt").write_text("a")
-        constructor = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        constructor = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         result = runner.invoke(app, [*command, "--stamp-id", "../../x"])
         assert result.exit_code == 1
         assert "--stamp-id is not a stamp ID (64 hex characters)" in result.output
         constructor.assert_not_called()
 
     def test_cli_accepts_0x_prefixed_stamp_id(self, mocker, tmp_path, monkeypatch):
-        from swarm_provenance_uploader.models import StampDetails
+        from swarm_provenance_cli.models import StampDetails
 
         monkeypatch.chdir(tmp_path)
         (tmp_path / "f.txt").write_text("x")
@@ -333,7 +333,7 @@ class TestStampIdValidation:
         client.get_stamp.return_value = StampDetails(batchID=STAMP, usable=True, depth=17, amount="1",
                                                      bucketDepth=16, immutableFlag=False, batchTTL=3600)
         client.upload_data.return_value = REFERENCE
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         result = runner.invoke(app, ["upload", "--file", "f.txt", "--stamp-id", "0x" + STAMP])
         assert result.exit_code == 0, result.output
         assert client.get_stamp.call_args.args[0] == STAMP
@@ -387,7 +387,7 @@ class TestNotaryEnforcement:
     def test_local_backend_verifies_with_pinned_address(self, mocker, tmp_path):
         document = _metadata(b"local")
         document["signatures"] = [_notary_signature(document, NOTARY_KEY)]
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
                      return_value=json.dumps(document).encode())
         result = runner.invoke(app, ["--backend", "local", "download", "--no-verify-reference", REFERENCE, "--output-dir", str(tmp_path),
                                      "--notary-address", self._address(NOTARY_KEY)])
@@ -402,7 +402,7 @@ class TestNotaryEnforcement:
         assert "is not an address" in result.output
 
     def test_saved_metadata_keeps_signatures_and_reverifies(self, mocker, tmp_path):
-        from swarm_provenance_uploader.core.notary_utils import verify_notary_signature
+        from swarm_provenance_cli.core.notary_utils import verify_notary_signature
 
         document = _metadata(b"keep me")
         document["signatures"] = [_notary_signature(document, NOTARY_KEY)]
@@ -419,7 +419,7 @@ class TestNotaryReviewCases:
     def _plain_download(self, mocker, tmp_path, document, *args):
         client = MagicMock()
         client.download_data.return_value = json.dumps(document).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         return runner.invoke(app, ["download", REFERENCE, "--output-dir", str(tmp_path), *args])
 
     @pytest.mark.parametrize("signatures", [
@@ -461,7 +461,7 @@ class TestNotaryReviewCases:
         document["signatures"] = [_notary_signature(document, NOTARY_KEY)]
         path = tmp_path / "doc.json"
         path.write_text(json.dumps(document))
-        gateway = mocker.patch("swarm_provenance_uploader.cli.GatewayClient")
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
         monkeypatch.setenv("NOTARY_ADDRESS", Account.from_key(NOTARY_KEY).address)
         result = runner.invoke(app, ["notary", "verify", "--file", str(path)])
         assert result.exit_code == 0, result.output
@@ -476,7 +476,7 @@ class TestDownloadClaims:
     def test_unsigned_self_consistent_document_is_not_called_verified(self, mocker, tmp_path):
         client = MagicMock()
         client.download_data.return_value = json.dumps(_metadata(b"anything at all")).encode()
-        mocker.patch("swarm_provenance_uploader.cli.GatewayClient", return_value=client)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
         result = runner.invoke(app, ["download", REFERENCE, "--output-dir", str(tmp_path)])
         assert result.exit_code == 0, result.output
         assert "verification successful" not in result.output.lower()
@@ -536,7 +536,7 @@ class TestDownloadClaimsReviewCases:
 
         document = _metadata(b"local")
         document["signatures"] = [_notary_signature(document, NOTARY_KEY)]
-        mocker.patch("swarm_provenance_uploader.cli.swarm_client.download_data_from_swarm",
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm",
                      return_value=json.dumps(document).encode())
         result = runner.invoke(app, ["--backend", "local", "download", "--no-verify-reference", REFERENCE, "--output-dir", str(tmp_path),
                                      "--notary-address", Account.from_key(NOTARY_KEY).address])

@@ -2,14 +2,14 @@
 
 import pytest
 
-from swarm_provenance_uploader.chain.redact import (
+from swarm_provenance_cli.chain.redact import (
     PLACEHOLDER,
     clear_url_secrets,
     redact_url,
     redact_urls,
     register_url_secrets,
 )
-from swarm_provenance_uploader.exceptions import (
+from swarm_provenance_cli.exceptions import (
     ChainConfigurationError,
     ChainConnectionError,
     ChainTransactionError,
@@ -366,11 +366,11 @@ class TestRegisteredSecretsDoNotOverRedact:
         """A real ChainProvider (it registers the URL secrets), with web3 mocked."""
         from unittest.mock import MagicMock, patch
 
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         web3_cls = MagicMock()
         web3_cls.return_value.eth.chain_id = 84532
-        with patch("swarm_provenance_uploader.chain.provider._import_web3", return_value=web3_cls):
+        with patch("swarm_provenance_cli.chain.provider._import_web3", return_value=web3_cls):
             return ChainProvider(chain="base-sepolia", rpc_url=rpc_url)
 
     @pytest.mark.parametrize("rpc_url", [
@@ -443,7 +443,7 @@ class TestCodeCheckRejection:
     def _client():
         from unittest.mock import MagicMock, patch
 
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient.__new__(ChainClient)
         client._contract_code_checked_url = None
@@ -518,7 +518,7 @@ class TestRedactExceptionChain:
     def test_cause_is_replaced_with_a_redacted_copy(self):
         import traceback
 
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )
@@ -550,7 +550,7 @@ class TestRedactExceptionChain:
         assert KEY in str(original)
 
     def test_context_and_nested_links(self):
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )
@@ -576,7 +576,7 @@ class TestRedactExceptionChain:
         assert error.__cause__ is None
 
     def test_suppressed_context_stays_suppressed(self):
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )
@@ -597,7 +597,7 @@ class TestRedactExceptionChain:
         assert KEY not in str(error.__context__)
 
     def test_chain_error_link_is_kept_and_its_chain_redacted(self):
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )
@@ -615,7 +615,7 @@ class TestRedactExceptionChain:
         assert all(KEY not in str(exc) for exc in _linked(error))
 
     def test_cycle_and_second_pass(self):
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )
@@ -638,7 +638,7 @@ class TestRedactExceptionChain:
         assert all(KEY not in str(exc) for exc in linked)
 
     def test_error_without_chain_is_unchanged(self):
-        from swarm_provenance_uploader.chain.exceptions import redact_exception_chain
+        from swarm_provenance_cli.chain.exceptions import redact_exception_chain
 
         error = ChainConnectionError("failed")
         assert redact_exception_chain(error) is error
@@ -647,7 +647,7 @@ class TestRedactExceptionChain:
         assert error.__suppress_context__ is False
 
     def test_exception_whose_str_fails(self):
-        from swarm_provenance_uploader.chain.exceptions import (
+        from swarm_provenance_cli.chain.exceptions import (
             RedactedException,
             redact_exception_chain,
         )

@@ -10,10 +10,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from swarm_provenance_uploader.cli import app, _chain_config
+from swarm_provenance_cli.cli import app, _chain_config
 
 ROOT = Path(__file__).resolve().parent.parent
-PACKAGE = ROOT / "swarm_provenance_uploader"
+PACKAGE = ROOT / "swarm_provenance_cli"
 runner = CliRunner()
 
 KEY_VARS = ("X402_PRIVATE_KEY_ENV", "X402_PRIVATE_KEY", "SWARM_X402_PRIVATE_KEY", "MY_X402_KEY")  # gitleaks:allow (variable names, not keys)
@@ -51,7 +51,7 @@ def _run(code, cwd, env):
     return result.stdout.strip().splitlines()
 
 
-PRINT_GATEWAY = ("import swarm_provenance_uploader.config as c; "
+PRINT_GATEWAY = ("import swarm_provenance_cli.config as c; "
                  "print(c.__file__); print(c.GATEWAY_URL)")
 
 
@@ -73,7 +73,7 @@ def test_dotenv_next_to_install_directory_ignored(tmp_path):
     install = tmp_path / "install"
     work = tmp_path / "work"
     work.mkdir()
-    shutil.copytree(PACKAGE, install / "swarm_provenance_uploader",
+    shutil.copytree(PACKAGE, install / "swarm_provenance_cli",
                     ignore=shutil.ignore_patterns("__pycache__"))
     (install / ".env").write_text("PROVENANCE_GATEWAY_URL=https://from-install-dir.example\n")
 
@@ -86,7 +86,7 @@ def test_dotenv_next_to_install_directory_ignored(tmp_path):
 # --- One key source for status display and signing ---------------------------
 
 def test_resolve_key_precedence(no_key_env):
-    from swarm_provenance_uploader.core.x402_client import resolve_x402_private_key
+    from swarm_provenance_cli.core.x402_client import resolve_x402_private_key
 
     assert resolve_x402_private_key() == (None, None)
 
@@ -103,7 +103,7 @@ def test_resolve_key_precedence(no_key_env):
 
 def test_custom_key_env_is_strict(no_key_env):
     """With X402_PRIVATE_KEY_ENV set to another name, only that variable is read."""
-    from swarm_provenance_uploader.core.x402_client import (
+    from swarm_provenance_cli.core.x402_client import (
         resolve_x402_private_key, x402_private_key_env_name)
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", "MY_X402_KEY")
@@ -115,7 +115,7 @@ def test_custom_key_env_is_strict(no_key_env):
 
 
 def test_key_env_naming_the_default_keeps_legacy_fallback(no_key_env):
-    from swarm_provenance_uploader.core.x402_client import resolve_x402_private_key
+    from swarm_provenance_cli.core.x402_client import resolve_x402_private_key
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", "X402_PRIVATE_KEY")  # gitleaks:allow (variable names, not keys)
     no_key_env.setenv("SWARM_X402_PRIVATE_KEY", KEY_C)
@@ -167,7 +167,7 @@ def test_x402_balance_accepts_legacy_key(no_key_env):
     client = MagicMock(wallet_address="0x" + "1" * 40)
     client.get_usdc_balance.return_value = (5_000_000, 5.0)
 
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client", return_value=client):
+    with patch("swarm_provenance_cli.core.x402_client.X402Client", return_value=client):
         result = runner.invoke(app, ["x402", "balance"])
 
     assert result.exit_code == 0, result.output
@@ -178,7 +178,7 @@ def test_x402_balance_refuses_when_custom_key_env_empty(no_key_env):
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", "MY_X402_KEY")
     no_key_env.setenv("X402_PRIVATE_KEY", KEY_B)
 
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+    with patch("swarm_provenance_cli.core.x402_client.X402Client") as client_class:
         result = runner.invoke(app, ["x402", "balance"])
 
     assert result.exit_code == 1
@@ -195,7 +195,7 @@ def test_x402_balance_error_redacts_rpc_url(no_key_env):
     client = MagicMock()
     client.get_usdc_balance.side_effect = RuntimeError(f"401 Client Error: Unauthorized for url: {url}")
 
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client", return_value=client):
+    with patch("swarm_provenance_cli.core.x402_client.X402Client", return_value=client):
         result = runner.invoke(app, ["x402", "balance"])
 
     assert result.exit_code == 1
@@ -209,24 +209,24 @@ def test_chain_rpc_urls_parsed_from_env(tmp_path):
     tmp_path = tmp_path / "work"
     tmp_path.mkdir()
     env = _clean_env(CHAIN_RPC_URLS=" https://a.example/x , ,https://b.example/y,")
-    out = _run("import swarm_provenance_uploader.config as c; print(c.CHAIN_RPC_URLS)", tmp_path, env)
+    out = _run("import swarm_provenance_cli.config as c; print(c.CHAIN_RPC_URLS)", tmp_path, env)
     assert out == ["['https://a.example/x', 'https://b.example/y']"]
 
 
 def test_chain_rpc_urls_unset_is_none(tmp_path):
     tmp_path = tmp_path / "work"
     tmp_path.mkdir()
-    out = _run("import swarm_provenance_uploader.config as c; print(c.CHAIN_RPC_URLS)", tmp_path, _clean_env())
+    out = _run("import swarm_provenance_cli.config as c; print(c.CHAIN_RPC_URLS)", tmp_path, _clean_env())
     assert out == ["None"]
 
 
 def test_chain_rpc_urls_passed_to_chain_client():
-    from swarm_provenance_uploader.cli import _get_chain_client
+    from swarm_provenance_cli.cli import _get_chain_client
 
     saved = dict(_chain_config)
     _chain_config["rpc_fallbacks"] = ["https://a.example/x", "https://b.example/y"]
     try:
-        with patch("swarm_provenance_uploader.core.chain_client.ChainClient") as client_class:
+        with patch("swarm_provenance_cli.core.chain_client.ChainClient") as client_class:
             _get_chain_client()
     finally:
         _chain_config.clear()
@@ -237,7 +237,7 @@ def test_chain_rpc_urls_passed_to_chain_client():
 
 def test_chain_enabled_setting_removed():
     """CHAIN_ENABLED did nothing; it is gone from the code and the docs."""
-    from swarm_provenance_uploader import config
+    from swarm_provenance_cli import config
 
     assert not hasattr(config, "CHAIN_ENABLED")
     assert "enabled" not in _chain_config
@@ -252,7 +252,7 @@ INVALID_NAME_MESSAGE = "X402_PRIVATE_KEY_ENV is not a valid variable name"
 
 
 def test_invalid_key_env_name_resolves_no_key(no_key_env):
-    from swarm_provenance_uploader.core.x402_client import (
+    from swarm_provenance_cli.core.x402_client import (
         resolve_x402_private_key, x402_private_key_env_name)
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", KEY_AS_NAME)
@@ -264,7 +264,7 @@ def test_invalid_key_env_name_resolves_no_key(no_key_env):
 
 @pytest.mark.parametrize("name", ["MY_KEY", "_k", "X402_PRIVATE_KEY", "a1", " MY_KEY "])
 def test_valid_key_env_names_accepted(no_key_env, name):
-    from swarm_provenance_uploader.core.x402_client import x402_private_key_env_name
+    from swarm_provenance_cli.core.x402_client import x402_private_key_env_name
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", name)
     assert x402_private_key_env_name() == name.strip()
@@ -272,7 +272,7 @@ def test_valid_key_env_names_accepted(no_key_env, name):
 
 @pytest.mark.parametrize("name", [KEY_AS_NAME, "d" * 64, "1ABC", "MY-KEY", "MY KEY", "MY\nKEY", "A" * 64])
 def test_invalid_key_env_names_rejected(no_key_env, name):
-    from swarm_provenance_uploader.core.x402_client import x402_private_key_env_name
+    from swarm_provenance_cli.core.x402_client import x402_private_key_env_name
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", name)
     assert x402_private_key_env_name() is None
@@ -292,7 +292,7 @@ def test_x402_status_does_not_echo_key_in_key_env(no_key_env):
 def test_x402_balance_does_not_echo_key_in_key_env(no_key_env):
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", KEY_AS_NAME)
 
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+    with patch("swarm_provenance_cli.core.x402_client.X402Client") as client_class:
         result = runner.invoke(app, ["x402", "balance"])
 
     assert result.exit_code == 1
@@ -303,7 +303,7 @@ def test_x402_balance_does_not_echo_key_in_key_env(no_key_env):
 
 def test_config_has_no_unread_x402_constants():
     """The CLI reads these through x402_client at call time; the config copies were unread."""
-    from swarm_provenance_uploader import config
+    from swarm_provenance_cli import config
 
     assert not hasattr(config, "X402_PRIVATE_KEY_ENV")
     assert not hasattr(config, "X402_RPC_URL")
@@ -326,7 +326,7 @@ HEX_VALUES = [
 
 @pytest.mark.parametrize("value", HEX_VALUES)
 def test_hex_key_env_value_is_invalid(no_key_env, value):
-    from swarm_provenance_uploader.core.x402_client import x402_private_key_env_name
+    from swarm_provenance_cli.core.x402_client import x402_private_key_env_name
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", value)
     assert x402_private_key_env_name() is None
@@ -347,7 +347,7 @@ def test_x402_status_never_echoes_hex_key_env(no_key_env, value):
 def test_x402_balance_never_echoes_hex_key_env(no_key_env, value):
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", value)
 
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client") as client_class:
+    with patch("swarm_provenance_cli.core.x402_client.X402Client") as client_class:
         result = runner.invoke(app, ["x402", "balance"])
 
     assert result.exit_code == 1
@@ -358,8 +358,8 @@ def test_x402_balance_never_echoes_hex_key_env(no_key_env, value):
 
 @pytest.mark.parametrize("value", HEX_VALUES)
 def test_x402_client_error_never_echoes_hex_key_env(no_key_env, value):
-    from swarm_provenance_uploader.core import x402_client
-    from swarm_provenance_uploader.exceptions import X402ConfigurationError
+    from swarm_provenance_cli.core import x402_client
+    from swarm_provenance_cli.exceptions import X402ConfigurationError
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", value)
     with patch.object(x402_client, "_import_x402_deps", return_value=(MagicMock(), MagicMock())):
@@ -373,13 +373,13 @@ def test_x402_client_error_never_echoes_hex_key_env(no_key_env, value):
 @pytest.mark.parametrize("name", ["deadbeef", "CAFE", "abc123"])
 def test_short_all_hex_name_is_not_printed(no_key_env, name):
     """A valid but all-hex name is used, but never printed: it could be part of a key."""
-    from swarm_provenance_uploader.core.x402_client import x402_private_key_env_name
+    from swarm_provenance_cli.core.x402_client import x402_private_key_env_name
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", name)
     assert x402_private_key_env_name() == name
 
     status = runner.invoke(app, ["x402", "status"])
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client"):
+    with patch("swarm_provenance_cli.core.x402_client.X402Client"):
         balance = runner.invoke(app, ["x402", "balance"])
 
     for result in (status, balance):
@@ -415,7 +415,7 @@ EMBEDDED = [
 
 @pytest.mark.parametrize("value, run", EMBEDDED)
 def test_embedded_key_makes_key_env_invalid(no_key_env, value, run):
-    from swarm_provenance_uploader.core.x402_client import (
+    from swarm_provenance_cli.core.x402_client import (
         printable_key_env_name, x402_private_key_env_name)
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", value)
@@ -425,15 +425,15 @@ def test_embedded_key_makes_key_env_invalid(no_key_env, value, run):
 
 @pytest.mark.parametrize("value, run", EMBEDDED)
 def test_embedded_key_never_printed(no_key_env, value, run):
-    from swarm_provenance_uploader.core import x402_client
-    from swarm_provenance_uploader.exceptions import X402ConfigurationError
+    from swarm_provenance_cli.core import x402_client
+    from swarm_provenance_cli.exceptions import X402ConfigurationError
 
     no_key_env.setenv("X402_PRIVATE_KEY_ENV", value)
     no_key_env.setenv(value, KEY_A) if "x" not in value else None
 
     status = runner.invoke(app, ["x402", "status"])
     info = runner.invoke(app, ["x402", "info"])
-    with patch("swarm_provenance_uploader.core.x402_client.X402Client"):
+    with patch("swarm_provenance_cli.core.x402_client.X402Client"):
         balance = runner.invoke(app, ["x402", "balance"])
     with patch.object(x402_client, "_import_x402_deps", return_value=(MagicMock(), MagicMock())):
         with pytest.raises(X402ConfigurationError) as exc_info:
@@ -447,7 +447,7 @@ def test_embedded_key_never_printed(no_key_env, value, run):
 
 
 def test_31_digit_hex_run_stays_valid(no_key_env):
-    from swarm_provenance_uploader.core.x402_client import (
+    from swarm_provenance_cli.core.x402_client import (
         printable_key_env_name, x402_private_key_env_name)
 
     name = "KEY_" + RUN64[:31]
@@ -458,14 +458,14 @@ def test_31_digit_hex_run_stays_valid(no_key_env):
 
 @pytest.mark.parametrize("raw", [KEY_A + "\n", "  " + KEY_A + " ", KEY_A + "\r\n"])
 def test_resolved_key_is_stripped(no_key_env, raw):
-    from swarm_provenance_uploader.core.x402_client import resolve_x402_private_key
+    from swarm_provenance_cli.core.x402_client import resolve_x402_private_key
 
     no_key_env.setenv("X402_PRIVATE_KEY", raw)
     assert resolve_x402_private_key() == (KEY_A, "X402_PRIVATE_KEY")  # gitleaks:allow (variable name, not a key)
 
 
 def test_blank_key_is_unset(no_key_env):
-    from swarm_provenance_uploader.core.x402_client import resolve_x402_private_key
+    from swarm_provenance_cli.core.x402_client import resolve_x402_private_key
 
     no_key_env.setenv("X402_PRIVATE_KEY", "  \n")
     no_key_env.setenv("SWARM_X402_PRIVATE_KEY", KEY_C)
@@ -485,7 +485,7 @@ def test_config_imports_in_deleted_working_directory(tmp_path):
         f"os.makedirs({str(gone)!r})\n"
         f"os.chdir({str(gone)!r})\n"
         f"os.rmdir({str(gone)!r})\n"
-        "import swarm_provenance_uploader.config as c\n"
+        "import swarm_provenance_cli.config as c\n"
         "print(c.GATEWAY_URL)\n"
     )
     script = tmp_path / "run_deleted_cwd.py"
@@ -511,7 +511,7 @@ def test_max_auto_pay_kept_as_written(tmp_path, raw, kept):
     env.pop("X402_MAX_AUTO_PAY_USD", None)
     if raw is not None:
         env["X402_MAX_AUTO_PAY_USD"] = raw
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_MAX_AUTO_PAY_USD))",
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.X402_MAX_AUTO_PAY_USD))",
                tmp_path, env)
     assert out == [repr(kept)]
 
@@ -526,7 +526,7 @@ def test_max_auto_pay_set_only_when_written(tmp_path, raw, is_set):
     env.pop("X402_MAX_AUTO_PAY_USD", None)
     if raw is not None:
         env["X402_MAX_AUTO_PAY_USD"] = raw
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_MAX_AUTO_PAY_USD_SET))",
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.X402_MAX_AUTO_PAY_USD_SET))",
                tmp_path, env)
     assert out == [repr(is_set)]
 
@@ -541,7 +541,7 @@ def test_x402_network_unset_is_none(tmp_path, raw, network):
     env.pop("X402_NETWORK", None)
     if raw is not None:
         env["X402_NETWORK"] = raw
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_NETWORK))", tmp_path, env)
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.X402_NETWORK))", tmp_path, env)
     assert out == [network]
 
 
@@ -550,17 +550,17 @@ def test_chain_deploy_block_read_from_env(tmp_path):
     tmp_path.mkdir()
     # PYTHONPATH: import this checkout, whatever copy is installed
     env = _clean_env(CHAIN_DEPLOY_BLOCK="12345", PYTHONPATH=str(ROOT))
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.CHAIN_DEPLOY_BLOCK))", tmp_path, env)
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.CHAIN_DEPLOY_BLOCK))", tmp_path, env)
     assert out == ["'12345'"]
 
 
 def test_chain_deploy_block_passed_to_chain_client():
-    from swarm_provenance_uploader.cli import _get_chain_client
+    from swarm_provenance_cli.cli import _get_chain_client
 
     saved = dict(_chain_config)
     _chain_config["deploy_block"] = "12345"
     try:
-        with patch("swarm_provenance_uploader.core.chain_client.ChainClient") as client_class:
+        with patch("swarm_provenance_cli.core.chain_client.ChainClient") as client_class:
             _get_chain_client()
     finally:
         _chain_config.clear()
@@ -576,7 +576,7 @@ def test_invalid_chain_deploy_block_is_a_configuration_error():
     _chain_config["deploy_block"] = "abc"
     try:
         # No network: a mocked Web3 class
-        with patch("swarm_provenance_uploader.chain.provider._import_web3", return_value=MagicMock()):
+        with patch("swarm_provenance_cli.chain.provider._import_web3", return_value=MagicMock()):
             result = runner.invoke(app, ["chain", "get", "a" * 64])
     finally:
         _chain_config.clear()
@@ -589,7 +589,7 @@ def test_invalid_chain_deploy_block_is_a_configuration_error():
 
 # --- Gas limit (#226) --------------------------------------------------------
 
-PRINT_GAS_LIMIT = ("import swarm_provenance_uploader.config as c; "
+PRINT_GAS_LIMIT = ("import swarm_provenance_cli.config as c; "
                    "print(repr(c.CHAIN_GAS_LIMIT)); print(repr(c.CHAIN_GAS_LIMIT_ERROR))")
 
 
@@ -623,7 +623,7 @@ def test_gas_limit_setting_rejected(tmp_path, raw):
 
 def _run_cli(args, cwd, env):
     script = Path(cwd).parent / ("_cli_%s.py" % Path(cwd).name)
-    script.write_text("import sys\nfrom swarm_provenance_uploader.cli import app\n"
+    script.write_text("import sys\nfrom swarm_provenance_cli.cli import app\n"
                       "sys.argv = ['swarm-prov-upload'] + %r\napp()\n" % (args,))
     return subprocess.run([sys.executable, str(script)], cwd=str(cwd), env=env,
                           capture_output=True, text=True, timeout=120)
@@ -674,9 +674,9 @@ def test_chain_client_does_not_load_dotenv(tmp_path):
         "    raise OSError('network blocked in this test')",
         "socket.socket.connect = _blocked",
         "socket.create_connection = _blocked",
-        "from swarm_provenance_uploader.core.chain_client import ChainClient",
+        "from swarm_provenance_cli.core.chain_client import ChainClient",
         "ChainClient(chain='base-sepolia', gas_limit=21000, require_wallet=False)",
-        "print('swarm_provenance_uploader.config' in sys.modules)",
+        "print('swarm_provenance_cli.config' in sys.modules)",
         "print('SWARM_PROV_DOTENV_SENTINEL' in os.environ)",
     ])
     assert _run(code, work, env) == ["False", "False"]
@@ -694,7 +694,7 @@ def test_x402_protocol_read_from_env(tmp_path, raw, kept):
     env.pop("X402_PROTOCOL", None)
     if raw is not None:
         env["X402_PROTOCOL"] = raw
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
     assert out == [repr(kept)]
 
 
@@ -704,5 +704,5 @@ def test_x402_protocol_read_from_dotenv_file(tmp_path):
     (tmp_path / ".env").write_text("X402_PROTOCOL=v1\n")
     env = _clean_env(PYTHONPATH=str(ROOT))
     env.pop("X402_PROTOCOL", None)
-    out = _run("import swarm_provenance_uploader.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
+    out = _run("import swarm_provenance_cli.config as c; print(repr(c.X402_PROTOCOL))", tmp_path, env)
     assert out == ["'v1'"]

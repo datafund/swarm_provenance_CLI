@@ -5,7 +5,7 @@ import os
 import pytest
 from unittest.mock import MagicMock, patch, PropertyMock
 
-from swarm_provenance_uploader.exceptions import (
+from swarm_provenance_cli.exceptions import (
     ChainConfigurationError,
     ChainConnectionError,
     ChainTransactionError,
@@ -15,7 +15,7 @@ from swarm_provenance_uploader.exceptions import (
     DataNotRegisteredError,
     TransformationAlreadyExistsError,
 )
-from swarm_provenance_uploader.models import (
+from swarm_provenance_cli.models import (
     AnchorResult,
     AccessResult,
     ChainProvenanceRecord,
@@ -201,8 +201,8 @@ def mock_chain_deps():
             },
         ):
             # Reset lazy import globals so they pick up the mocked modules
-            import swarm_provenance_uploader.chain.provider as provider_module
-            import swarm_provenance_uploader.chain.wallet as wallet_module
+            import swarm_provenance_cli.chain.provider as provider_module
+            import swarm_provenance_cli.chain.wallet as wallet_module
             provider_module._Web3 = None
             wallet_module._Account = None
 
@@ -226,7 +226,7 @@ class TestContractValidation:
 
     def test_normalize_hash_valid_hex(self):
         """Tests normalizing a valid 64-char hex hash."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         result = _normalize_hash(DUMMY_HASH)
         assert result == DUMMY_HASH_BYTES
@@ -234,14 +234,14 @@ class TestContractValidation:
 
     def test_normalize_hash_with_0x_prefix(self):
         """Tests normalizing a hash with 0x prefix."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         result = _normalize_hash("0x" + DUMMY_HASH)
         assert result == DUMMY_HASH_BYTES
 
     def test_normalize_hash_invalid_length(self):
         """Tests that short hash raises validation error."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         with pytest.raises(ChainValidationError) as exc_info:
             _normalize_hash("abcdef")
@@ -249,7 +249,7 @@ class TestContractValidation:
 
     def test_normalize_hash_invalid_hex(self):
         """Tests that non-hex characters raise validation error."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         with pytest.raises(ChainValidationError) as exc_info:
             _normalize_hash("g" * 64)
@@ -257,14 +257,14 @@ class TestContractValidation:
 
     def test_normalize_hash_raw_bytes(self):
         """Tests normalizing raw 32-byte input."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         result = _normalize_hash(DUMMY_HASH_BYTES)
         assert result == DUMMY_HASH_BYTES
 
     def test_normalize_hash_wrong_bytes_length(self):
         """Tests that wrong byte length raises error."""
-        from swarm_provenance_uploader.chain.contract import _normalize_hash
+        from swarm_provenance_cli.chain.contract import _normalize_hash
 
         with pytest.raises(ChainValidationError) as exc_info:
             _normalize_hash(b"\x00" * 16)
@@ -272,14 +272,14 @@ class TestContractValidation:
 
     def test_validate_data_type_valid(self):
         """Tests valid data type string."""
-        from swarm_provenance_uploader.chain.contract import _validate_data_type
+        from swarm_provenance_cli.chain.contract import _validate_data_type
 
         result = _validate_data_type("swarm-provenance")
         assert result == "swarm-provenance"
 
     def test_validate_data_type_too_long(self):
         """Tests that data type exceeding max length raises error."""
-        from swarm_provenance_uploader.chain.contract import _validate_data_type
+        from swarm_provenance_cli.chain.contract import _validate_data_type
 
         with pytest.raises(ChainValidationError) as exc_info:
             _validate_data_type("x" * 65)
@@ -287,14 +287,14 @@ class TestContractValidation:
 
     def test_validate_transformation_valid(self):
         """Tests valid transformation description."""
-        from swarm_provenance_uploader.chain.contract import _validate_transformation
+        from swarm_provenance_cli.chain.contract import _validate_transformation
 
         result = _validate_transformation("Filtered and anonymized")
         assert result == "Filtered and anonymized"
 
     def test_validate_transformation_too_long(self):
         """Tests that transformation exceeding max length raises error."""
-        from swarm_provenance_uploader.chain.contract import _validate_transformation
+        from swarm_provenance_cli.chain.contract import _validate_transformation
 
         with pytest.raises(ChainValidationError) as exc_info:
             _validate_transformation("x" * 257)
@@ -306,7 +306,7 @@ class TestContractBatchValidation:
 
     def test_batch_register_mismatched_lengths(self, mock_chain_deps):
         """Tests that mismatched array lengths raise error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -323,7 +323,7 @@ class TestContractBatchValidation:
 
     def test_batch_register_exceeds_limit(self, mock_chain_deps):
         """Tests that exceeding batch limit raises error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract, MAX_BATCH_REGISTER
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract, MAX_BATCH_REGISTER
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -340,7 +340,7 @@ class TestContractBatchValidation:
 
     def test_batch_access_exceeds_limit(self, mock_chain_deps):
         """Tests that exceeding batch access limit raises error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract, MAX_BATCH_ACCESS
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract, MAX_BATCH_ACCESS
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -360,7 +360,7 @@ class TestABILoading:
 
     def test_load_abi_success(self):
         """Tests that the bundled ABI loads correctly."""
-        from swarm_provenance_uploader.chain.contract import _load_abi
+        from swarm_provenance_cli.chain.contract import _load_abi
 
         abi = _load_abi()
         assert isinstance(abi, list)
@@ -374,7 +374,7 @@ class TestABILoading:
 
     def test_load_abi_missing_file(self):
         """Tests that missing ABI file raises config error."""
-        from swarm_provenance_uploader.chain.contract import _load_abi
+        from swarm_provenance_cli.chain.contract import _load_abi
         from pathlib import Path
 
         with patch.object(Path, "parent", new_callable=PropertyMock) as mock_parent:
@@ -393,7 +393,7 @@ class TestChainProvider:
 
     def test_unsupported_chain_raises_error(self, mock_chain_deps):
         """Tests that unsupported chain name raises error."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         with pytest.raises(ChainConfigurationError) as exc_info:
             ChainProvider(chain="ethereum-mainnet")
@@ -401,7 +401,7 @@ class TestChainProvider:
 
     def test_valid_init_base_sepolia(self, mock_chain_deps):
         """Tests successful initialization for base-sepolia."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
 
@@ -411,7 +411,7 @@ class TestChainProvider:
 
     def test_custom_rpc_url(self, mock_chain_deps):
         """Tests that custom RPC URL is used."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -421,7 +421,7 @@ class TestChainProvider:
 
     def test_custom_contract_address(self, mock_chain_deps):
         """Tests that custom contract address is used."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         custom_addr = "0x1234567890abcdef1234567890abcdef12345678"
         provider = ChainProvider(
@@ -432,7 +432,7 @@ class TestChainProvider:
 
     def test_custom_explorer_url(self, mock_chain_deps):
         """Tests that custom explorer URL overrides the preset."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -442,14 +442,14 @@ class TestChainProvider:
 
     def test_default_explorer_url(self, mock_chain_deps):
         """Tests that preset explorer URL is used when no override given."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         assert provider.explorer_url == "https://base-sepolia.blockscout.com"
 
     def test_custom_explorer_url_in_tx_url(self, mock_chain_deps):
         """Tests that custom explorer URL is used in generated TX URLs."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -460,7 +460,7 @@ class TestChainProvider:
 
     def test_base_mainnet_no_contract_raises_error(self, mock_chain_deps):
         """Tests that base mainnet without contract raises error."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         with pytest.raises(ChainConfigurationError) as exc_info:
             ChainProvider(chain="base")
@@ -468,14 +468,14 @@ class TestChainProvider:
 
     def test_health_check_success(self, mock_chain_deps):
         """Tests successful health check."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         assert provider.health_check() is True
 
     def test_health_check_not_connected(self, mock_chain_deps):
         """Tests health check when not connected."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         mock_chain_deps["web3_instance"].is_connected.return_value = False
         provider = ChainProvider(chain="base-sepolia")
@@ -486,9 +486,9 @@ class TestChainProvider:
 
     def test_health_check_chain_id_mismatch(self, mock_chain_deps):
         """Tests health check with wrong chain ID."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         mock_chain_deps["web3_instance"].eth.chain_id = 9999
         provider = ChainProvider(chain="base-sepolia")
@@ -500,14 +500,14 @@ class TestChainProvider:
 
     def test_get_block_number(self, mock_chain_deps):
         """Tests getting block number."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         assert provider.get_block_number() == 12345678
 
     def test_explorer_tx_url(self, mock_chain_deps):
         """Tests generating transaction explorer URL."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         url = provider.get_explorer_tx_url("0xabc123")
@@ -515,7 +515,7 @@ class TestChainProvider:
 
     def test_explorer_tx_url_without_prefix(self, mock_chain_deps):
         """Tests explorer URL auto-adds 0x prefix."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         url = provider.get_explorer_tx_url("abc123")
@@ -523,7 +523,7 @@ class TestChainProvider:
 
     def test_explorer_address_url(self, mock_chain_deps):
         """Tests generating address explorer URL."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         url = provider.get_explorer_address_url(DUMMY_ADDRESS)
@@ -538,7 +538,7 @@ class TestChainWallet:
     def test_missing_key_raises_error(self, mock_chain_deps):
         """Tests that missing private key raises error."""
         with patch.dict(os.environ, {}, clear=True):
-            from swarm_provenance_uploader.chain.wallet import ChainWallet
+            from swarm_provenance_cli.chain.wallet import ChainWallet
 
             with pytest.raises(ChainConfigurationError) as exc_info:
                 ChainWallet()
@@ -546,28 +546,28 @@ class TestChainWallet:
 
     def test_valid_init_with_env_key(self, mock_chain_deps):
         """Tests successful init from environment variable."""
-        from swarm_provenance_uploader.chain.wallet import ChainWallet
+        from swarm_provenance_cli.chain.wallet import ChainWallet
 
         wallet = ChainWallet()
         assert wallet.address == DUMMY_ADDRESS
 
     def test_valid_init_with_direct_key(self, mock_chain_deps):
         """Tests successful init with direct private key."""
-        from swarm_provenance_uploader.chain.wallet import ChainWallet
+        from swarm_provenance_cli.chain.wallet import ChainWallet
 
         wallet = ChainWallet(private_key=DUMMY_PRIVATE_KEY)
         assert wallet.address == DUMMY_ADDRESS
 
     def test_key_without_0x_prefix(self, mock_chain_deps):
         """Tests that key without 0x prefix gets normalized."""
-        from swarm_provenance_uploader.chain.wallet import ChainWallet
+        from swarm_provenance_cli.chain.wallet import ChainWallet
 
         wallet = ChainWallet(private_key="a" * 64)
         assert wallet._private_key == DUMMY_PRIVATE_KEY
 
     def test_sign_transaction(self, mock_chain_deps):
         """Tests transaction signing."""
-        from swarm_provenance_uploader.chain.wallet import ChainWallet
+        from swarm_provenance_cli.chain.wallet import ChainWallet
 
         wallet = ChainWallet()
         raw = wallet.sign_transaction({"to": DUMMY_CONTRACT, "value": 0})
@@ -575,7 +575,7 @@ class TestChainWallet:
 
     def test_get_balance(self, mock_chain_deps):
         """Tests balance retrieval."""
-        from swarm_provenance_uploader.chain.wallet import ChainWallet
+        from swarm_provenance_cli.chain.wallet import ChainWallet
 
         wallet = ChainWallet()
         balance = wallet.get_balance(mock_chain_deps["web3_instance"])
@@ -589,7 +589,7 @@ class TestChainClientInit:
 
     def test_valid_init(self, mock_chain_deps):
         """Tests successful initialization."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
 
@@ -599,7 +599,7 @@ class TestChainClientInit:
 
     def test_explorer_url_passthrough(self, mock_chain_deps):
         """Tests that explorer_url is passed through to ChainProvider."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -620,11 +620,11 @@ class TestChainClientInit:
         """Tests that missing blockchain deps give clear error."""
         with patch.dict(os.environ, {"PROVENANCE_WALLET_KEY": DUMMY_PRIVATE_KEY}):
             with patch.dict("sys.modules", {"web3": None}):
-                import swarm_provenance_uploader.chain.provider as pmod
+                import swarm_provenance_cli.chain.provider as pmod
                 pmod._Web3 = None
 
                 with pytest.raises((ChainConfigurationError, ImportError)):
-                    from swarm_provenance_uploader.core.chain_client import ChainClient
+                    from swarm_provenance_cli.core.chain_client import ChainClient
                     ChainClient()
 
 
@@ -633,7 +633,7 @@ class TestChainClientAnchor:
 
     def test_anchor_success(self, mock_chain_deps):
         """Tests successful data anchoring."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash (zero-address owner)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -653,7 +653,7 @@ class TestChainClientAnchor:
 
     def test_anchor_default_data_type(self, mock_chain_deps):
         """Tests anchor uses default data type."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -667,7 +667,7 @@ class TestChainClientAnchor:
 
     def test_anchor_for_success(self, mock_chain_deps):
         """Tests anchoring on behalf of another owner."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -686,7 +686,7 @@ class TestChainClientAnchor:
 
     def test_batch_anchor_success(self, mock_chain_deps):
         """Tests batch anchoring."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash2 = "b" * 64
         receipt = mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.return_value
@@ -702,7 +702,7 @@ class TestChainClientAnchor:
 
     def test_anchor_with_storage_ref(self, mock_chain_deps):
         """Tests anchoring with a storage reference."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -719,7 +719,7 @@ class TestChainClientAnchor:
 
     def test_anchor_without_storage_ref(self, mock_chain_deps):
         """Tests that anchor without storage_ref returns None for that field."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -733,7 +733,7 @@ class TestChainClientAnchor:
 
     def test_anchor_invalid_hash(self, mock_chain_deps):
         """Tests that invalid hash raises validation error."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         with pytest.raises(ChainValidationError):
@@ -745,7 +745,7 @@ class TestChainClientStorageRef:
 
     def test_set_storage_ref_success(self, mock_chain_deps):
         """Tests setting a storage reference on an existing record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         storage_ref = "dd" * 32
         client = ChainClient(chain="base-sepolia")
@@ -757,7 +757,7 @@ class TestChainClientStorageRef:
 
     def test_get_by_storage_ref_success(self, mock_chain_deps):
         """Tests looking up a record by storage reference."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         storage_ref = "ee" * 32
         # Reverse lookup returns data hash
@@ -778,7 +778,7 @@ class TestChainClientStorageRef:
 
     def test_get_by_storage_ref_not_found(self, mock_chain_deps):
         """Tests that unknown storage ref raises DataNotRegisteredError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Reverse lookup returns zero hash (not found)
         mock_chain_deps["contract"].functions.getDataHashByStorageRef.return_value.call.return_value = b"\x00" * 32
@@ -793,7 +793,7 @@ class TestChainClientAlreadyRegistered:
 
     def test_anchor_raises_already_registered(self, mock_chain_deps):
         """Tests that anchoring an already-registered hash raises DataAlreadyRegisteredError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Default mock returns a registered record (owner=DUMMY_ADDRESS)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -810,7 +810,7 @@ class TestChainClientAlreadyRegistered:
 
     def test_anchor_for_raises_already_registered(self, mock_chain_deps):
         """Tests that anchor_for on already-registered hash raises DataAlreadyRegisteredError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES, DUMMY_ADDRESS, 1700000000, "swarm-provenance", b"\x00" * 32, [], [], 0,
@@ -824,7 +824,7 @@ class TestChainClientAlreadyRegistered:
 
     def test_anchor_succeeds_when_not_registered(self, mock_chain_deps):
         """Tests that anchor succeeds when hash is not yet registered."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Return zero-address owner = not registered
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -842,7 +842,7 @@ class TestChainClientTransform:
 
     def test_transform_success(self, mock_chain_deps):
         """Tests successful transformation recording."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         new_hash = "b" * 64
         client = ChainClient(chain="base-sepolia")
@@ -863,7 +863,7 @@ class TestChainClientAccess:
 
     def test_access_success(self, mock_chain_deps):
         """Tests successful access recording."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         result = client.access(swarm_hash=DUMMY_HASH)
@@ -874,7 +874,7 @@ class TestChainClientAccess:
 
     def test_batch_access_success(self, mock_chain_deps):
         """Tests batch access recording."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash2 = "b" * 64
         receipt = mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.return_value
@@ -891,7 +891,7 @@ class TestChainClientStatus:
 
     def test_set_status_success(self, mock_chain_deps):
         """Tests setting data status."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         result = client.set_status(swarm_hash=DUMMY_HASH, status=1)  # RESTRICTED
@@ -901,7 +901,7 @@ class TestChainClientStatus:
 
     def test_transfer_ownership_success(self, mock_chain_deps):
         """Tests transferring data ownership."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         new_owner = "0x1111111111111111111111111111111111111111"
         client = ChainClient(chain="base-sepolia")
@@ -915,7 +915,7 @@ class TestChainClientStatus:
 
     def test_set_delegate_success(self, mock_chain_deps):
         """Tests authorizing a delegate."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         delegate = "0x2222222222222222222222222222222222222222"
         client = ChainClient(chain="base-sepolia")
@@ -929,7 +929,7 @@ class TestChainClientRead:
 
     def test_get_record_success(self, mock_chain_deps):
         """Tests getting an on-chain record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         record = client.get(swarm_hash=DUMMY_HASH)
@@ -941,7 +941,7 @@ class TestChainClientRead:
 
     def test_get_unregistered_hash_raises_error(self, mock_chain_deps):
         """Tests that unregistered hash raises DataNotRegisteredError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Make the contract return zero address (not registered)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -962,14 +962,14 @@ class TestChainClientRead:
 
     def test_verify_registered(self, mock_chain_deps):
         """Tests verifying a registered hash."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         assert client.verify(swarm_hash=DUMMY_HASH) is True
 
     def test_verify_unregistered(self, mock_chain_deps):
         """Tests verifying an unregistered hash."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES,
@@ -987,7 +987,7 @@ class TestChainClientRead:
 
     def test_get_record_with_storage_ref(self, mock_chain_deps):
         """Tests that storage_ref is parsed from on-chain record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         storage_ref = bytes.fromhex("bb" * 32)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1008,7 +1008,7 @@ class TestChainClientRead:
 
     def test_get_record_without_storage_ref(self, mock_chain_deps):
         """Tests that zero storage_ref is returned as None."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         record = client.get(swarm_hash=DUMMY_HASH)
@@ -1017,7 +1017,7 @@ class TestChainClientRead:
 
     def test_balance_info(self, mock_chain_deps):
         """Tests getting wallet balance info."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         info = client.balance()
@@ -1030,7 +1030,7 @@ class TestChainClientRead:
 
     def test_health_check(self, mock_chain_deps):
         """Tests chain health check via client."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         assert client.health_check() is True
@@ -1041,7 +1041,7 @@ class TestChainClientTransaction:
 
     def test_transaction_reverted(self, mock_chain_deps):
         """Tests that reverted transaction raises error."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1063,7 +1063,7 @@ class TestChainClientTransaction:
 
     def test_gas_limit_multiplier(self, mock_chain_deps):
         """Tests that gas limit multiplier is applied."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1085,7 +1085,7 @@ class TestChainClientGasLimit:
 
     def test_explicit_gas_limit_skips_estimation(self, mock_chain_deps):
         """Tests that explicit gas limit skips estimate_gas call."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1107,15 +1107,15 @@ class TestChainClientGasLimit:
                              ids=["zero", "negative", "below-minimum", "bool", "float", "string"])
     def test_gas_limit_must_be_whole_number_of_at_least_21000(self, mock_chain_deps, gas_limit):
         """ChainClient(gas_limit=...) refuses a value that is not an int of at least 21000 (#226)."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import ChainConfigurationError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import ChainConfigurationError
 
         with pytest.raises(ChainConfigurationError, match=r"gas_limit.*21000"):
             ChainClient(chain="base-sepolia", gas_limit=gas_limit)
 
     def test_gas_limit_minimum_accepted(self, mock_chain_deps):
         """ChainClient(gas_limit=21000) is accepted and used as the gas of the transaction (#226)."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES, ZERO_ADDRESS, 0, "", b"\x00" * 32, [], [], 0,
@@ -1128,7 +1128,7 @@ class TestChainClientGasLimit:
 
     def test_explicit_gas_limit_no_multiplier(self, mock_chain_deps):
         """Tests that explicit gas limit ignores multiplier."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1145,7 +1145,7 @@ class TestChainClientGasLimit:
 
     def test_gas_limit_none_uses_estimation(self, mock_chain_deps):
         """Tests that gas_limit=None falls back to estimation."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check expects unregistered hash
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1164,7 +1164,7 @@ class TestChainClientProvenanceChain:
 
     def test_single_record_chain(self, mock_chain_deps):
         """Tests getting a chain with a single record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         chain = client.get_provenance_chain(swarm_hash=DUMMY_HASH)
@@ -1174,7 +1174,7 @@ class TestChainClientProvenanceChain:
 
     def test_unregistered_returns_empty(self, mock_chain_deps):
         """Tests that unregistered hash returns empty chain."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES,
@@ -1194,7 +1194,7 @@ class TestChainClientProvenanceChain:
 
     def test_chain_with_transformations(self, mock_chain_deps):
         """Tests chain returns record with transformation descriptions."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_a_bytes = bytes.fromhex(hash_a)
@@ -1218,7 +1218,7 @@ class TestChainClientProvenanceChain:
 
     def test_get_provenance_chain_with_depth(self, mock_chain_deps):
         """Tests that max_depth=0 returns only the root record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
 
@@ -1230,7 +1230,7 @@ class TestChainClientProvenanceChain:
 
     def test_get_provenance_chain_with_depth_zero(self, mock_chain_deps):
         """Tests that max_depth=0 returns only the root record."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_a_bytes = bytes.fromhex(hash_a)
@@ -1249,7 +1249,7 @@ class TestChainClientProvenanceChain:
 
     def test_get_provenance_chain_default_depth(self, mock_chain_deps):
         """Tests that max_depth=None uses the default depth (10, #170)."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_a_bytes = bytes.fromhex(hash_a)
@@ -1279,7 +1279,7 @@ class TestChainClientProvenanceChain:
 
     def test_get_provenance_chain_negative_depth(self, mock_chain_deps):
         """Tests that negative max_depth is rejected, not an empty chain (#170)."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_a_bytes = bytes.fromhex(hash_a)
@@ -1360,7 +1360,7 @@ class TestChainExceptions:
 
     def test_chain_error_is_provenance_error(self):
         """Tests that ChainError inherits from ProvenanceError."""
-        from swarm_provenance_uploader.exceptions import ProvenanceError
+        from swarm_provenance_cli.exceptions import ProvenanceError
 
         with pytest.raises(ProvenanceError):
             raise ChainConfigurationError("test")
@@ -1388,7 +1388,7 @@ class TestTransformationParsing:
 
     def test_get_with_transformations(self, mock_chain_deps):
         """Tests that transformations are parsed as (bytes32, string) tuples."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         new_hash_bytes = bytes.fromhex("bb" * 32)
         # Contract returns transformations as string[] (descriptions only)
@@ -1412,7 +1412,7 @@ class TestTransformationParsing:
 
     def test_get_with_multiple_transformations(self, mock_chain_deps):
         """Tests parsing multiple transformation records."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES,
@@ -1434,7 +1434,7 @@ class TestTransformationParsing:
 
     def test_get_with_accessors(self, mock_chain_deps):
         """Tests that accessors list is parsed correctly."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         accessor_addr = "0x1111111111111111111111111111111111111111"
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -1462,7 +1462,7 @@ class TestBatchSetDataStatus:
 
     def test_batch_set_status_mismatched_lengths(self, mock_chain_deps):
         """Tests that mismatched array lengths raise error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -1479,7 +1479,7 @@ class TestBatchSetDataStatus:
 
     def test_batch_set_status_exceeds_limit(self, mock_chain_deps):
         """Tests that exceeding batch limit raises error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract, MAX_BATCH_REGISTER
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract, MAX_BATCH_REGISTER
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -1496,7 +1496,7 @@ class TestBatchSetDataStatus:
 
     def test_batch_set_status_client_success(self, mock_chain_deps):
         """Tests batch_set_status through ChainClient."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash2 = "b" * 64
         receipt = mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.return_value
@@ -1521,7 +1521,7 @@ class TestV2ContractDetection:
 
     def test_detects_v2_contract(self, mock_chain_deps):
         """Tests that v2 contract is detected when getTransformationLinks succeeds."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.return_value = []
 
@@ -1533,7 +1533,7 @@ class TestV2ContractDetection:
 
     def test_detects_v1_contract(self, real_web3_exceptions, mock_chain_deps):
         """Tests that v1 contract is detected when getTransformationLinks reverts."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
             real_web3_exceptions.ContractLogicError("execution reverted")
@@ -1547,7 +1547,7 @@ class TestV2ContractDetection:
 
     def test_v2_detection_cached(self, mock_chain_deps):
         """Tests that v2 detection result is cached after first call."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.return_value = []
 
@@ -1567,7 +1567,7 @@ class TestV2ViewMethods:
 
     def test_get_transformation_links(self, mock_chain_deps):
         """Tests get_transformation_links returns parsed tuples."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         new_hash_bytes = bytes.fromhex("bb" * 32)
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.return_value = [
@@ -1586,7 +1586,7 @@ class TestV2ViewMethods:
 
     def test_get_child_hashes(self, mock_chain_deps):
         """Tests get_child_hashes returns list of bytes."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         child1 = bytes.fromhex("bb" * 32)
         child2 = bytes.fromhex("cc" * 32)
@@ -1604,7 +1604,7 @@ class TestV2ViewMethods:
 
     def test_get_transformation_parents(self, mock_chain_deps):
         """Tests get_transformation_parents returns list of bytes."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         parent = bytes.fromhex("cc" * 32)
         mock_chain_deps["contract"].functions.getTransformationParents.return_value.call.return_value = [parent]
@@ -1624,7 +1624,7 @@ class TestMergeTransformValidation:
 
     def test_merge_too_few_sources(self, mock_chain_deps):
         """Tests that fewer than MIN_MERGE_SOURCES raises validation error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -1643,7 +1643,7 @@ class TestMergeTransformValidation:
 
     def test_merge_too_many_sources(self, mock_chain_deps):
         """Tests that exceeding MAX_MERGE_SOURCES raises validation error."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract, MAX_MERGE_SOURCES
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract, MAX_MERGE_SOURCES
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -1662,7 +1662,7 @@ class TestMergeTransformValidation:
 
     def test_merge_valid_build(self, mock_chain_deps):
         """Tests successful merge tx build with valid inputs."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].functions.recordMergeTransformation.return_value.build_transaction.return_value = {
             "from": DUMMY_ADDRESS,
@@ -1689,7 +1689,7 @@ class TestMergeTransformClient:
 
     def test_merge_transform_success(self, mock_chain_deps):
         """Tests successful merge transform via ChainClient."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.recordMergeTransformation.return_value.build_transaction.return_value = {
             "from": DUMMY_ADDRESS,
@@ -1719,7 +1719,7 @@ class TestDuplicateTransformPreCheck:
 
     def test_v2_duplicate_raises_error(self, mock_chain_deps):
         """Tests that v2 state-based duplicate check raises TransformationAlreadyExistsError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         new_hash = "b" * 64
         new_hash_bytes = bytes.fromhex(new_hash)
@@ -1742,7 +1742,7 @@ class TestDuplicateTransformPreCheck:
 
     def test_v2_no_duplicate_proceeds(self, mock_chain_deps):
         """Tests that v2 duplicate check passes when no match."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # V2 detection: succeeds but returns empty list
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.return_value = []
@@ -1757,8 +1757,8 @@ class TestDuplicateTransformPreCheck:
 
     def test_v1_event_cache_duplicate_raises_error(self, mock_chain_deps):
         """Tests that v1 event-cache-based duplicate check raises error."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         # Clear any cached state from prior tests
         clear_registry()
@@ -1770,7 +1770,7 @@ class TestDuplicateTransformPreCheck:
         forward_map = {DUMMY_HASH: [(new_hash, "existing desc")]}
         mock_cache.get_maps.return_value = (forward_map, {})
 
-        with patch("swarm_provenance_uploader.chain.event_cache.get_cache", return_value=mock_cache):
+        with patch("swarm_provenance_cli.chain.event_cache.get_cache", return_value=mock_cache):
             client = ChainClient(chain="base-sepolia")
             # Force v1 mode — bypass auto-detection which depends on mock state
             client._contract._supports_v2 = False
@@ -1788,7 +1788,7 @@ class TestAnchorRevertDetection:
 
     def test_anchor_revert_already_registered(self, mock_chain_deps):
         """Tests that 'already registered' revert is caught and re-raised."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Pre-check: not registered (zero-address owner)
         call_count = [0]
@@ -1826,7 +1826,7 @@ class TestV2TransformationParsing:
 
     def test_get_with_v2_transformation_links(self, mock_chain_deps):
         """Tests that v2 TransformationLink tuples are parsed correctly."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         new_hash_bytes = bytes.fromhex("bb" * 32)
         # Contract returns TransformationLink[] (list of (bytes32, string) tuples)
@@ -1850,7 +1850,7 @@ class TestV2TransformationParsing:
 
     def test_get_with_mixed_v1_strings(self, mock_chain_deps):
         """Tests that v1 string descriptions are parsed correctly."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES,
@@ -1876,7 +1876,7 @@ class TestV1Fallback:
 
     def test_get_data_record_v1_fallback(self, real_web3_exceptions, mock_chain_deps):
         """Tests fallback to dataRecords() when v4 ABI decode fails on v1."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         # getDataRecord fails (v4 ABI decode error on v1 contract)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.side_effect = OverflowError("decode")
@@ -1904,7 +1904,7 @@ class TestV1Fallback:
 
     def test_get_data_record_v4_fallback_with_storage_ref(self, real_web3_exceptions, mock_chain_deps):
         """Tests fallback to dataRecords() on v4 contract (6-field tuple with storageRef)."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         storage_ref = bytes.fromhex("bb" * 32)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.side_effect = OverflowError("decode")
@@ -1932,12 +1932,12 @@ class TestEventCache:
 
     def setup_method(self):
         """Clear event cache registry before each test."""
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
         clear_registry()
 
     def test_singleton_pattern(self):
         """Tests that get_cache returns the same instance for same key."""
-        from swarm_provenance_uploader.chain.event_cache import get_cache
+        from swarm_provenance_cli.chain.event_cache import get_cache
 
         cache1 = get_cache("base-sepolia", DUMMY_CONTRACT, 0)
         cache2 = get_cache("base-sepolia", DUMMY_CONTRACT, 0)
@@ -1945,7 +1945,7 @@ class TestEventCache:
 
     def test_different_keys_different_instances(self):
         """Tests that different chain/contract combos get different caches."""
-        from swarm_provenance_uploader.chain.event_cache import get_cache
+        from swarm_provenance_cli.chain.event_cache import get_cache
 
         cache1 = get_cache("base-sepolia", DUMMY_CONTRACT, 0)
         cache2 = get_cache("base", "0x" + "11" * 20, 0)
@@ -1953,13 +1953,13 @@ class TestEventCache:
 
     def test_different_deploy_blocks_different_instances(self):
         """A cache built from one deploy block is not reused for another (#231 review)."""
-        from swarm_provenance_uploader.chain.event_cache import get_cache
+        from swarm_provenance_cli.chain.event_cache import get_cache
 
         assert get_cache("base-sepolia", DUMMY_CONTRACT, 1_000) is not get_cache("base-sepolia", DUMMY_CONTRACT, 0)
 
     def test_case_insensitive_address(self):
         """Tests that contract address lookup is case-insensitive."""
-        from swarm_provenance_uploader.chain.event_cache import get_cache
+        from swarm_provenance_cli.chain.event_cache import get_cache
 
         cache1 = get_cache("base-sepolia", "0xABCDEF", 0)
         cache2 = get_cache("base-sepolia", "0xabcdef", 0)
@@ -1967,7 +1967,7 @@ class TestEventCache:
 
     def test_full_scan_populates_maps(self):
         """Tests that first get_maps call does full scan."""
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         mock_contract = MagicMock()
@@ -1988,7 +1988,7 @@ class TestEventCache:
 
     def test_incremental_scan(self):
         """Tests that subsequent get_maps call scans only new blocks."""
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         mock_contract = MagicMock()
@@ -2006,7 +2006,7 @@ class TestEventCache:
 
     def test_no_rescan_when_current(self):
         """Tests that get_maps skips scan when already at current block."""
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         mock_contract = MagicMock()
@@ -2022,7 +2022,7 @@ class TestEventCache:
 
     def test_merge_events_populate_maps(self):
         """Tests that DataMerged events populate forward and reverse maps."""
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         mock_contract = MagicMock()
@@ -2050,7 +2050,7 @@ class TestEventCache:
 
     def test_merge_events_empty_on_v1(self):
         """A v1 contract emits no DataMerged events: the merge scan finds none."""
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         mock_contract = MagicMock()
@@ -2067,7 +2067,7 @@ class TestEventCache:
         It was logged and skipped while the scan marker still moved on, so
         the merges in that block range were never read again.
         """
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         orig = bytes.fromhex("aa" * 32)
         new = bytes.fromhex("bb" * 32)
@@ -2096,7 +2096,7 @@ class TestEventCache:
 
     def test_get_all_merge_events_raises_rpc_errors(self, mock_chain_deps):
         """get_all_merge_events no longer turns an RPC error into an empty list (#230)."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].events.DataMerged.get_logs.side_effect = OSError("timed out")
         contract = DataProvenanceContract(
@@ -2111,7 +2111,7 @@ class TestChunkedEventQueries:
 
     def test_chunked_query_splits_range(self, mock_chain_deps):
         """Tests that large ranges are split into chunks."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -2129,7 +2129,7 @@ class TestChunkedEventQueries:
 
     def test_chunked_query_retries_on_413(self, mock_chain_deps):
         """Tests that 413 error triggers chunk halving."""
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(
             web3=mock_chain_deps["web3_instance"],
@@ -2159,7 +2159,7 @@ class TestRPCFallback:
 
     def test_fallback_on_health_check(self, mock_chain_deps):
         """Tests that health_check tries fallback on failure."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         # First connection fails, reconnect with fallback succeeds
         call_count = [0]
@@ -2184,8 +2184,8 @@ class TestRPCFallback:
         Since the #168 review, a wrong chain ID is ChainIdMismatchError at
         once: no fallback is probed.
         """
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = None
@@ -2199,8 +2199,8 @@ class TestRPCFallback:
 
     def test_dead_fallback_probed_once_per_call(self, mock_chain_deps):
         """A fallback that does not connect is not probed again in the same call."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.chain.exceptions import ChainConnectionError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainConnectionError
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = None
@@ -2213,8 +2213,8 @@ class TestRPCFallback:
 
     def test_get_block_number_terminates_when_every_endpoint_fails(self, mock_chain_deps):
         from unittest.mock import PropertyMock
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.chain.exceptions import ChainConnectionError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainConnectionError
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = None
@@ -2229,7 +2229,7 @@ class TestRPCFallback:
 
     def test_fallback_urls_from_preset(self, mock_chain_deps):
         """Tests that preset fallback URLs are populated."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         # Should have primary + 2 fallbacks from preset
@@ -2238,7 +2238,7 @@ class TestRPCFallback:
 
     def test_custom_rpc_no_fallbacks(self, mock_chain_deps):
         """Tests that custom RPC with no explicit fallbacks has only primary."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -2248,7 +2248,7 @@ class TestRPCFallback:
 
     def test_explicit_fallbacks_override_preset(self, mock_chain_deps):
         """Tests that explicit rpc_fallbacks overrides preset."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -2263,7 +2263,7 @@ class TestProviderEnhancements:
 
     def test_localhost_preset(self, mock_chain_deps):
         """Tests localhost preset initialization."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         # Localhost auto-detects chain ID from node
         mock_chain_deps["web3_instance"].eth.chain_id = 31337
@@ -2277,7 +2277,7 @@ class TestProviderEnhancements:
 
     def test_explorer_url_none_for_localhost(self, mock_chain_deps):
         """Tests that localhost has no explorer URL."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         mock_chain_deps["web3_instance"].eth.chain_id = 31337
         provider = ChainProvider(
@@ -2290,7 +2290,7 @@ class TestProviderEnhancements:
 
     def test_deploy_block_populated(self, mock_chain_deps):
         """Tests that deploy_block is set from preset."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia")
         assert provider.deploy_block == 39_905_249
@@ -2341,7 +2341,7 @@ class TestChainIdPresetMismatch:
         ("base", 8453, 84532),
     ])
     def test_custom_rpc_on_another_chain_is_an_error(self, mock_chain_deps, chain, preset_id, node_id):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         mock_chain_deps["web3_instance"].eth.chain_id = node_id
         with pytest.raises(ChainConfigurationError) as exc_info:
@@ -2354,14 +2354,14 @@ class TestChainIdPresetMismatch:
         assert "--chain localhost" not in message
 
     def test_custom_rpc_on_the_preset_chain_is_accepted(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         mock_chain_deps["web3_instance"].eth.chain_id = 84532
         provider = ChainProvider(chain="base-sepolia", rpc_url="https://custom.rpc.io")
         assert provider.chain_id == 84532
 
     def test_localhost_preset_still_auto_detects(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         mock_chain_deps["web3_instance"].eth.chain_id = 1337
         provider = ChainProvider(chain="localhost", rpc_url="http://127.0.0.1:8546")
@@ -2369,7 +2369,7 @@ class TestChainIdPresetMismatch:
 
     def test_detection_failure_keeps_the_preset_id(self, mock_chain_deps):
         """Unchanged: an unreachable custom RPC is reported later by health_check, not at init."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         type(mock_chain_deps["web3_instance"].eth).chain_id = PropertyMock(side_effect=ConnectionError("down"))
         provider = ChainProvider(chain="base-sepolia", rpc_url="https://custom.rpc.io")
@@ -2377,7 +2377,7 @@ class TestChainIdPresetMismatch:
 
     def test_client_reads_fail_on_mismatch(self, mock_chain_deps):
         """Reads fail too: the client is never created."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["web3_instance"].eth.chain_id = 8453
         with pytest.raises(ChainConfigurationError, match="84532"):
@@ -2387,8 +2387,8 @@ class TestChainIdPresetMismatch:
         mock_chain_deps["web3_instance"].eth.send_raw_transaction.assert_not_called()
 
     def test_get_block_number_does_not_switch_to_a_fallback_on_another_chain(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.chain.exceptions import ChainConnectionError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainConnectionError
 
         primary, wrong = "https://primary.rpc.io", "https://wrong-chain.rpc.io"
         _web3_per_url(mock_chain_deps, {primary: 84532, wrong: 8453}, down=(primary,))
@@ -2398,7 +2398,7 @@ class TestChainIdPresetMismatch:
         assert provider.rpc_url == primary
 
     def test_fallback_on_the_preset_chain_is_still_used(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         primary, wrong, good = "https://primary.rpc.io", "https://wrong-chain.rpc.io", "https://good.rpc.io"
         _web3_per_url(mock_chain_deps, {primary: 84532, wrong: 8453, good: 84532}, down=(primary,))
@@ -2408,8 +2408,8 @@ class TestChainIdPresetMismatch:
 
     def test_preset_fallbacks_are_checked_too(self, mock_chain_deps):
         """No custom RPC, explicit fallbacks: a fallback on another chain is skipped by health_check."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider, CHAIN_PRESETS
-        from swarm_provenance_uploader.chain.exceptions import ChainConnectionError
+        from swarm_provenance_cli.chain.provider import ChainProvider, CHAIN_PRESETS
+        from swarm_provenance_cli.chain.exceptions import ChainConnectionError
 
         primary = CHAIN_PRESETS["base-sepolia"]["rpc_url"]
         wrong = "https://wrong-chain.rpc.io"
@@ -2438,8 +2438,8 @@ class TestChainIdCheckedBeforeFirstSignature:
         mock_chain_deps["web3_instance"].eth.send_raw_transaction.assert_not_called()
 
     def test_node_on_another_chain_after_start_is_refused(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         self._unregistered(mock_chain_deps)
         eth = mock_chain_deps["web3_instance"].eth
@@ -2458,7 +2458,7 @@ class TestChainIdCheckedBeforeFirstSignature:
         self._nothing_signed(mock_chain_deps)
 
     def test_still_unreachable_fails_the_write(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         self._unregistered(mock_chain_deps)
         eth = mock_chain_deps["web3_instance"].eth
@@ -2471,8 +2471,8 @@ class TestChainIdCheckedBeforeFirstSignature:
 
     def test_preset_rpc_on_another_chain_is_refused(self, mock_chain_deps):
         """No custom RPC: the preset RPC is not queried at start, so the check runs before the write."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         self._unregistered(mock_chain_deps)
         mock_chain_deps["web3_instance"].eth.chain_id = 8453
@@ -2482,7 +2482,7 @@ class TestChainIdCheckedBeforeFirstSignature:
         self._nothing_signed(mock_chain_deps)
 
     def test_checked_once_per_client(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         self._unregistered(mock_chain_deps)
         calls = PropertyMock(return_value=84532)
@@ -2494,8 +2494,8 @@ class TestChainIdCheckedBeforeFirstSignature:
         assert mock_chain_deps["account"].sign_transaction.call_count == 2
 
     def test_init_mismatch_is_chain_id_mismatch_error(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         mock_chain_deps["web3_instance"].eth.chain_id = 8453
         with pytest.raises(ChainIdMismatchError) as exc_info:
@@ -2503,8 +2503,8 @@ class TestChainIdCheckedBeforeFirstSignature:
         assert exc_info.value.chain == "base-sepolia"
 
     def test_exported_from_package_exceptions(self):
-        from swarm_provenance_uploader import exceptions
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli import exceptions
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         assert exceptions.ChainIdMismatchError is ChainIdMismatchError
 
@@ -2512,7 +2512,7 @@ class TestPendingNonce:
     """The nonce counts pending transactions, so a second write does not reuse it (#142)."""
 
     def test_send_transaction_uses_pending_nonce(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES, ZERO_ADDRESS, 0, "", b"\x00" * 32, [], [], 0,
@@ -2532,7 +2532,7 @@ class TestProvenanceChainV2StateReads:
 
     def test_v2_state_traversal(self, mock_chain_deps):
         """Tests provenance chain traversal using v2 getTransformationLinks."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_b = "b" * 64
@@ -2593,7 +2593,7 @@ class TestProvenanceChainV2StateReads:
 
     def test_v2_cycle_detection(self, mock_chain_deps):
         """Tests that provenance chain traversal detects cycles."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         hash_a = DUMMY_HASH
         hash_b = "b" * 64
@@ -2654,7 +2654,7 @@ class TestTransformationAlreadyExistsExceptionFields:
 
     def test_inherits_from_chain_error(self):
         """Tests that TransformationAlreadyExistsError is a ChainError."""
-        from swarm_provenance_uploader.exceptions import ChainError, ProvenanceError
+        from swarm_provenance_cli.exceptions import ChainError, ProvenanceError
 
         err = TransformationAlreadyExistsError("test")
         assert isinstance(err, ChainError)
@@ -2768,7 +2768,7 @@ class TestProvenanceChainFailClosed:
     """A read error during traversal fails the whole walk (#170)."""
 
     def _chain(self, mock_chain_deps, children, start, **kwargs):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _mock_v2_graph(mock_chain_deps, children, registered=kwargs.pop("registered", None),
                        fail=kwargs.pop("fail", None))
@@ -2816,7 +2816,7 @@ class TestProvenanceChainFailClosed:
 
     def test_non_rpc_error_fails_closed_as_chain_error(self, mock_chain_deps):
         """A failure that is not an RPC failure raises ChainError, not a raw exception."""
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         a, b = _hex_hash(1), _hex_hash(2)
         with pytest.raises(ChainError) as exc_info:
@@ -2839,7 +2839,7 @@ class TestProvenanceChainFailClosed:
         assert "SECRETKEY123" not in str(exc_info.value)
         # The original stays as a redacted cause (#187): the key is not in
         # any linked exception
-        from swarm_provenance_uploader.chain.exceptions import RedactedException
+        from swarm_provenance_cli.chain.exceptions import RedactedException
 
         assert isinstance(exc_info.value.__cause__, RedactedException)
         for text in _chain_texts(exc_info.value):
@@ -2847,7 +2847,7 @@ class TestProvenanceChainFailClosed:
 
     def test_linked_hash_not_registered_fails_closed(self, mock_chain_deps):
         """A linked hash that reads as not registered is an inconsistent read."""
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         a, b = _hex_hash(1), _hex_hash(2)
         with pytest.raises(ChainError) as exc_info:
@@ -2912,7 +2912,7 @@ class TestProvenanceChainFailClosed:
     @pytest.mark.parametrize("depth", [-1, 51, 1000])
     def test_depth_out_of_range_rejected(self, mock_chain_deps, depth):
         """max_depth below 0 or above 50 raises ChainValidationError, before any read."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         client._contract.get_data_record = MagicMock()
@@ -2925,7 +2925,7 @@ class TestProvenanceChainFailClosedEventPaths:
     """The v1 event paths fail closed too (#170)."""
 
     def _v1_client(self, mock_chain_deps, deploy_block):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia")
         client._contract._supports_v2 = False
@@ -2964,13 +2964,13 @@ class TestProvenanceChainFailClosedEventPaths:
 
     def test_local_index_parents_filled(self, mock_chain_deps):
         """Event index: parents come from the reverse map."""
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         clear_registry()
         parent = "c" * 64
         mock_cache = MagicMock()
         mock_cache.get_maps.return_value = ({}, {DUMMY_HASH: [(parent, "step")]})
-        with patch("swarm_provenance_uploader.chain.event_cache.get_cache", return_value=mock_cache):
+        with patch("swarm_provenance_cli.chain.event_cache.get_cache", return_value=mock_cache):
             client = self._v1_client(mock_chain_deps, 0)
             chain = client.get_provenance_chain(swarm_hash=DUMMY_HASH, max_depth=1)
         assert chain[0].data_hash == DUMMY_HASH
@@ -2979,7 +2979,7 @@ class TestProvenanceChainFailClosedEventPaths:
 
     def test_local_index_prefixed_upper_case_start_hash(self, mock_chain_deps):
         """Event index: a 0x-prefixed upper-case start hash finds its edges, once."""
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         clear_registry()
         a, b = "ab" * 32, "cd" * 32
@@ -2995,7 +2995,7 @@ class TestProvenanceChainFailClosedEventPaths:
         mock_chain_deps["contract"].functions.getDataRecord = get_data_record
         mock_cache = MagicMock()
         mock_cache.get_maps.return_value = ({a: [(b, "step")]}, {b: [(a, "step")]})
-        with patch("swarm_provenance_uploader.chain.event_cache.get_cache", return_value=mock_cache):
+        with patch("swarm_provenance_cli.chain.event_cache.get_cache", return_value=mock_cache):
             client = self._v1_client(mock_chain_deps, 0)
             chain = client.get_provenance_chain(swarm_hash="0x" + a.upper())
         assert [r.data_hash for r in chain] == [a, b]
@@ -3011,7 +3011,7 @@ class TestTraversalErrorWithWeb3:
 
     def test_rpc_errors_become_connection_errors(self):
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import _traversal_error
+        from swarm_provenance_cli.core.chain_client import _traversal_error
 
         for error in (
             web3_exceptions.RequestTimedOut("timed out"),
@@ -3027,7 +3027,7 @@ class TestTraversalErrorWithWeb3:
     def test_json_rpc_rejection_becomes_configuration_error(self):
         """The node answered and refused: not a connection failure, so no fallback (#168 review 4)."""
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import _traversal_error
+        from swarm_provenance_cli.core.chain_client import _traversal_error
 
         result = _traversal_error(DUMMY_HASH, 2, web3_exceptions.Web3RPCError("limit exceeded"))
         assert isinstance(result, ChainConfigurationError)
@@ -3038,8 +3038,8 @@ class TestTraversalErrorWithWeb3:
 
     def test_revert_becomes_chain_error(self):
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import _traversal_error
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.core.chain_client import _traversal_error
+        from swarm_provenance_cli.exceptions import ChainError
 
         result = _traversal_error(
             DUMMY_HASH, 0, web3_exceptions.ContractLogicError("execution reverted")
@@ -3054,7 +3054,7 @@ class TestABIV2Functions:
 
     def test_abi_has_v2_functions(self):
         """Tests that the ABI includes v2-specific functions."""
-        from swarm_provenance_uploader.chain.contract import _load_abi
+        from swarm_provenance_cli.chain.contract import _load_abi
 
         abi = _load_abi()
         func_names = [e["name"] for e in abi if e.get("type") == "function"]
@@ -3066,7 +3066,7 @@ class TestABIV2Functions:
 
     def test_abi_has_data_merged_event(self):
         """Tests that the ABI includes the DataMerged event."""
-        from swarm_provenance_uploader.chain.contract import _load_abi
+        from swarm_provenance_cli.chain.contract import _load_abi
 
         abi = _load_abi()
         event_names = [e["name"] for e in abi if e.get("type") == "event"]
@@ -3109,7 +3109,7 @@ class TestPreflightBalanceCheck:
 
     def test_zero_balance_raises(self, mock_chain_deps):
         """Tests that zero balance raises InsufficientFundsError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["web3_instance"].eth.get_balance.return_value = 0
 
@@ -3122,7 +3122,7 @@ class TestPreflightBalanceCheck:
 
     def test_below_cost_raises(self, mock_chain_deps):
         """Tests that balance below estimated cost raises InsufficientFundsError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Balance is 0.0001 ETH, cost is 0.001 ETH
         mock_chain_deps["web3_instance"].eth.get_balance.return_value = 100_000_000_000_000
@@ -3134,7 +3134,7 @@ class TestPreflightBalanceCheck:
 
     def test_above_cost_passes(self, mock_chain_deps):
         """Tests that sufficient balance does not raise."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Balance is 1 ETH (default in fixture)
         client = ChainClient(chain="base-sepolia")
@@ -3143,7 +3143,7 @@ class TestPreflightBalanceCheck:
 
     def test_low_balance_warns(self, mock_chain_deps, capsys):
         """Tests that balance above cost but below LOW_BALANCE_WEI logs a warning."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient, LOW_BALANCE_WEI
+        from swarm_provenance_cli.core.chain_client import ChainClient, LOW_BALANCE_WEI
 
         # Balance is 0.0005 ETH — above MIN but below LOW
         mock_chain_deps["web3_instance"].eth.get_balance.return_value = 500_000_000_000_000
@@ -3156,7 +3156,7 @@ class TestPreflightBalanceCheck:
 
     def test_send_transaction_preflight_raises(self, mock_chain_deps):
         """Tests that _send_transaction raises InsufficientFundsError on low balance."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Set balance to 0
         mock_chain_deps["web3_instance"].eth.get_balance.return_value = 0
@@ -3173,7 +3173,7 @@ class TestPreflightBalanceCheck:
 
     def test_send_transaction_detects_insufficient_funds_string(self, mock_chain_deps):
         """Tests that RPC 'insufficient funds' errors are converted to InsufficientFundsError."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         # Balance is enough for pre-flight check
         mock_chain_deps["web3_instance"].eth.get_balance.return_value = 1_000_000_000_000_000_000
@@ -3200,7 +3200,7 @@ class TestChainPresetFundUrls:
 
     def test_base_sepolia_has_faucet(self):
         """Tests that base-sepolia preset has a faucet URL."""
-        from swarm_provenance_uploader.chain.provider import CHAIN_PRESETS
+        from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
 
         preset = CHAIN_PRESETS["base-sepolia"]
         assert preset["faucet_url"] is not None
@@ -3209,7 +3209,7 @@ class TestChainPresetFundUrls:
 
     def test_base_has_bridge(self):
         """Tests that base mainnet preset has a bridge URL."""
-        from swarm_provenance_uploader.chain.provider import CHAIN_PRESETS
+        from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
 
         preset = CHAIN_PRESETS["base"]
         assert preset["bridge_url"] is not None
@@ -3218,7 +3218,7 @@ class TestChainPresetFundUrls:
 
     def test_localhost_has_neither(self):
         """Tests that localhost preset has no faucet or bridge URL."""
-        from swarm_provenance_uploader.chain.provider import CHAIN_PRESETS
+        from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
 
         preset = CHAIN_PRESETS["localhost"]
         assert preset["faucet_url"] is None
@@ -3248,7 +3248,7 @@ WRITES = [
 
 def _write_client(mock_chain_deps, logs):
     """A client whose next receipt has status 1 and the given logs."""
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     # anchor/anchor_for pre-read: hash not registered yet
     mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
@@ -3277,7 +3277,7 @@ class TestWriteConfirmation:
     @pytest.mark.parametrize("method,kwargs,event", WRITES, ids=[w[0] for w in WRITES])
     def test_no_logs_not_recorded(self, mock_chain_deps, method, kwargs, event):
         """Status 1 with no logs is reported as not recorded, with the tx hash."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = _write_client(mock_chain_deps, [])
         with pytest.raises(TransactionNotRecordedError) as exc_info:
@@ -3295,7 +3295,7 @@ class TestWriteConfirmation:
     @pytest.mark.parametrize("method,kwargs,event", WRITES, ids=[w[0] for w in WRITES])
     def test_other_events_not_recorded(self, mock_chain_deps, method, kwargs, event):
         """Events of other kinds from the contract do not count."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         others = [_log(name) for name in WRITE_EVENTS if name != event]
         client = _write_client(mock_chain_deps, others)
@@ -3305,7 +3305,7 @@ class TestWriteConfirmation:
     @pytest.mark.parametrize("method,kwargs,event", WRITES, ids=[w[0] for w in WRITES])
     def test_event_from_other_address_not_recorded(self, mock_chain_deps, method, kwargs, event):
         """The right event emitted by another address does not count."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = _write_client(mock_chain_deps, [_log(event, address=OTHER_ADDRESS)])
         with pytest.raises(TransactionNotRecordedError) as exc_info:
@@ -3323,7 +3323,7 @@ class TestWriteConfirmation:
     )
     def test_short_batch_not_recorded(self, mock_chain_deps, method, kwargs, event):
         """A batch with fewer events than items is reported as not recorded."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = _write_client(mock_chain_deps, [_log(event), _log(event)])
         with pytest.raises(TransactionNotRecordedError) as exc_info:
@@ -3338,7 +3338,7 @@ class TestWriteConfirmation:
     )
     def test_events_not_verifiable(self, mock_chain_deps, error):
         """If the events cannot be decoded, the mined tx is not reported as failed."""
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             TransactionNotRecordedError,
             TransactionNotVerifiedError,
         )
@@ -3369,7 +3369,7 @@ class TestWriteConfirmation:
 
     def test_not_recorded_is_a_transaction_error(self):
         """Callers that catch ChainTransactionError still treat it as a failure."""
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         err = TransactionNotRecordedError("Not recorded", tx_hash="0xab")
         assert isinstance(err, ChainTransactionError)
@@ -3379,8 +3379,8 @@ class TestWriteConfirmation:
 
     def test_unconfirmed_hierarchy(self):
         """Not recorded and not verified share a base class but are told apart by type."""
-        from swarm_provenance_uploader import chain
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli import chain
+        from swarm_provenance_cli.exceptions import (
             TransactionNotRecordedError,
             TransactionNotVerifiedError,
             TransactionUnconfirmedError,
@@ -3491,7 +3491,7 @@ class TestWriteConfirmation:
 
     def test_code_check_uses_checksummed_address(self, mock_chain_deps):
         """A lowercase contract address is checked, and matched, in checksum form."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.to_checksum_address = (
@@ -3509,7 +3509,7 @@ class TestWriteConfirmation:
     def test_rpc_failure_classification_with_web3(self):
         """web3's RPC errors count as RPC failures; InvalidAddress does not."""
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import _is_rpc_failure
+        from swarm_provenance_cli.core.chain_client import _is_rpc_failure
 
         assert _is_rpc_failure(web3_exceptions.Web3RPCError("boom"))
         assert _is_rpc_failure(web3_exceptions.ProviderConnectionError("down"))
@@ -3541,7 +3541,7 @@ class TestCountReceiptEventsWithWeb3:
     def test_counts_only_this_contract(self):
         """Logs from another address and logs of other events are not counted."""
         web3_module = pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         web3 = web3_module.Web3()
         contract = DataProvenanceContract(web3, DUMMY_CONTRACT)
@@ -3635,7 +3635,7 @@ class TestBuildWithExplicitGas:
 
     def _contract(self):
         web3_module = pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         provider = _RecordingProvider.make(web3_module)
         web3 = web3_module.Web3(provider)
@@ -3670,7 +3670,7 @@ class TestClientPassesGasLimit:
         "write,function", list(zip(WRITES, WRITE_FUNCTIONS)), ids=[w[0] for w in WRITES]
     )
     def test_gas_limit_reaches_build_transaction(self, mock_chain_deps, write, function):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         method, kwargs, event = write
         _write_client(mock_chain_deps, [_log(event)])
@@ -3798,7 +3798,7 @@ class TestBuildTransactionErrors:
 
     def test_anchor_already_registered_in_gas_estimation(self, mock_chain_deps):
         """An "already registered" revert during gas estimation is still detected."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         records = iter([
             (DUMMY_HASH_BYTES, ZERO_ADDRESS, 0, "", b"\x00" * 32, [], [], 0),
@@ -3824,7 +3824,7 @@ class TestBuildTransactionErrors:
 def test_is_contract_revert_with_web3_classes():
     """The real web3 revert classes are recognized, and other errors are not."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import _is_contract_revert
+    from swarm_provenance_cli.core.chain_client import _is_contract_revert
 
     assert _is_contract_revert(web3_exceptions.ContractLogicError("execution reverted"))
     assert _is_contract_revert(web3_exceptions.ContractCustomError("0x1234"))
@@ -3835,7 +3835,7 @@ def test_is_contract_revert_with_web3_classes():
 def test_build_tx_revert_reason_with_web3_class():
     """The real ContractLogicError reports its reason, not the (message, data) tuple."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     def build():
         raise web3_exceptions.ContractLogicError(
@@ -3852,7 +3852,7 @@ def test_build_tx_revert_reason_with_web3_class():
 def test_build_tx_rpc_errors_with_web3_classes():
     """With the real web3 classes, a JSON-RPC error is a rejection and a transport error is not."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     def failing(error):
         def build():
@@ -3952,7 +3952,7 @@ class TestSendTransactionRevertReason:
 
     def test_estimate_gas_already_registered(self, mock_chain_deps):
         """anchor still detects an "already registered" revert from estimate_gas."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         records = iter([
             (DUMMY_HASH_BYTES, ZERO_ADDRESS, 0, "", b"\x00" * 32, [], [], 0),
@@ -3977,7 +3977,7 @@ class TestSendTransactionRevertReason:
 def test_error_reason_with_web3_classes():
     """_error_reason returns the message of web3's revert and JSON-RPC errors."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import _error_reason
+    from swarm_provenance_cli.core.chain_client import _error_reason
 
     revert = web3_exceptions.ContractLogicError(
         "execution reverted: Not owner", data="0x08c379a0" + "00" * 100
@@ -3997,7 +3997,7 @@ def test_error_reason_with_web3_classes():
 def test_build_tx_rejection_text_and_timeout_with_web3_classes():
     """A rejection shows only the node's message; RequestTimedOut is a connection problem."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     def failing(error):
         def build():
@@ -4029,7 +4029,7 @@ class _WithMessage(Exception):
 def test_error_reason_bounded(message):
     """A hostile message is returned as a string, quickly, without raising."""
     import time
-    from swarm_provenance_uploader.core.chain_client import _error_reason
+    from swarm_provenance_cli.core.chain_client import _error_reason
 
     start = time.monotonic()
     reason = _error_reason(_WithMessage(message))
@@ -4040,7 +4040,7 @@ def test_error_reason_bounded(message):
 def test_build_tx_timeout_reason_with_web3_classes():
     """A node timeout reads as the node's message, not the dict repr."""
     web3_exceptions = pytest.importorskip("web3.exceptions")
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     error = {"code": -32000, "message": "request timed out"}
     timeout = web3_exceptions.RequestTimedOut(str(error), rpc_response={"error": error})
@@ -4072,7 +4072,7 @@ class TestRpcUrlRedaction:
     def test_code_check_http_error(self, mock_chain_deps, rpc_url):
         """The #166 code check: requests' HTTPError repeats the full URL."""
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.eth.get_code.side_effect = requests.exceptions.HTTPError(
@@ -4093,7 +4093,7 @@ class TestRpcUrlRedaction:
     def test_code_check_connection_error_path_only(self, mock_chain_deps):
         """urllib3 repeats only the path and query: "Max retries exceeded with url: /v2/<key>"."""
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.eth.get_code.side_effect = requests.exceptions.ConnectionError(
@@ -4109,7 +4109,7 @@ class TestRpcUrlRedaction:
 
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_health_check_cannot_connect(self, mock_chain_deps, rpc_url):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia", rpc_url=rpc_url)
         mock_chain_deps["web3_instance"].is_connected.return_value = False
@@ -4122,7 +4122,7 @@ class TestRpcUrlRedaction:
 
     def test_get_block_number_error(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         rpc_url = RPC_URLS_WITH_KEY[0]
         provider = ChainProvider(chain="base-sepolia", rpc_url=rpc_url)
@@ -4140,7 +4140,7 @@ class TestRpcUrlRedaction:
     def test_fallback_log(self, mock_chain_deps, caplog):
         """The "RPC fallback: switched from ... to ..." log line."""
         import logging
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(
             chain="base-sepolia",
@@ -4150,7 +4150,7 @@ class TestRpcUrlRedaction:
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = [False, True, True]
 
-        with caplog.at_level(logging.INFO, logger="swarm_provenance_uploader.chain.provider"):
+        with caplog.at_level(logging.INFO, logger="swarm_provenance_cli.chain.provider"):
             assert provider.health_check() is True
         assert "RPC fallback" in caplog.text
         assert RPC_KEY not in caplog.text
@@ -4162,7 +4162,7 @@ class TestChainClientWithoutWallet:
     UNSET_KEY_ENV = "PROVENANCE_WALLET_KEY_UNSET_FOR_TEST"
 
     def _client(self, **kwargs):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         os.environ.pop(self.UNSET_KEY_ENV, None)
         return ChainClient(
@@ -4186,7 +4186,7 @@ class TestChainClientWithoutWallet:
         """The key is not read for reads, so a malformed key does not block them."""
         mock_chain_deps["account_class"].from_key.side_effect = ValueError("bad key")
         with patch.dict(os.environ, {"PROVENANCE_WALLET_KEY": "not-a-key"}):
-            from swarm_provenance_uploader.core.chain_client import ChainClient
+            from swarm_provenance_cli.core.chain_client import ChainClient
 
             client = ChainClient(chain="base-sepolia", require_wallet=False)
             assert client.verify(DUMMY_HASH) is True
@@ -4223,7 +4223,7 @@ class TestChainClientWithoutWallet:
 
     def test_wallet_built_once(self, mock_chain_deps):
         """The wallet is built on first use and then reused."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia", require_wallet=False)
         mock_chain_deps["account_class"].from_key.assert_not_called()
@@ -4233,7 +4233,7 @@ class TestChainClientWithoutWallet:
 
     def test_default_still_requires_key_at_construction(self, mock_chain_deps):
         """Without require_wallet=False, a missing key fails in the constructor as before."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         os.environ.pop(self.UNSET_KEY_ENV, None)
         with pytest.raises(ChainConfigurationError, match="No wallet private key"):
@@ -4262,7 +4262,7 @@ class TestSendTransactionTransportFailures:
     SIGNED = b"\x00" * 32  # what the mocked wallet signs
 
     def _signed_hash(self):
-        from swarm_provenance_uploader.core.swarm_verify import keccak256
+        from swarm_provenance_cli.core.swarm_verify import keccak256
 
         return _format_hash(keccak256(self.SIGNED))
 
@@ -4320,8 +4320,8 @@ class TestSendTransactionTransportFailures:
     def test_signed_hash_format_matches_send_result(self):
         """The computed hash has the format of web3's HexBytes.hex(), like the returned hash."""
         hexbytes = pytest.importorskip("hexbytes")
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
-        from swarm_provenance_uploader.core.swarm_verify import keccak256
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.core.swarm_verify import keccak256
 
         raw = bytes.fromhex("02f8") + b"\x01" * 40
         assert _signed_tx_hash(raw) == hexbytes.HexBytes(keccak256(raw)).hex()
@@ -4330,8 +4330,8 @@ class TestSendTransactionTransportFailures:
         """With a hexbytes whose hex() adds 0x (older versions), the computed hash has it too."""
         pytest.importorskip("hexbytes")
         import hexbytes
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
-        from swarm_provenance_uploader.core.swarm_verify import keccak256
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.core.swarm_verify import keccak256
 
         class PrefixedHexBytes(bytes):
             def hex(self):
@@ -4343,7 +4343,7 @@ class TestSendTransactionTransportFailures:
 
     def test_failure_in_send_raw_transaction_outcome_unknown(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             TransactionOutcomeUnknownError,
             TransactionUnconfirmedError,
         )
@@ -4374,7 +4374,7 @@ class TestSendTransactionTransportFailures:
 
     def test_failure_in_receipt_wait_outcome_unknown(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -4393,7 +4393,7 @@ class TestSendTransactionTransportFailures:
 
     def test_rejection_by_send_is_not_outcome_unknown(self, mock_chain_deps):
         """The node answered and refused the transaction: it is not a transport failure."""
-        from swarm_provenance_uploader.exceptions import TransactionUnconfirmedError
+        from swarm_provenance_cli.exceptions import TransactionUnconfirmedError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -4407,7 +4407,7 @@ class TestSendTransactionTransportFailures:
 
     def test_rejection_by_send_carries_signed_hash(self, mock_chain_deps):
         """A rejection raised by send_raw_transaction shows the hash of the signed transaction."""
-        from swarm_provenance_uploader.exceptions import TransactionUnconfirmedError
+        from swarm_provenance_cli.exceptions import TransactionUnconfirmedError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -4435,7 +4435,7 @@ class TestSendTransactionTransportFailures:
 
     def test_receipt_timeout_is_not_a_failure(self, mock_chain_deps):
         """A receipt-wait timeout is ReceiptTimeoutError with the hash, not a failed transaction (#167)."""
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             ReceiptTimeoutError,
             TransactionOutcomeUnknownError,
         )
@@ -4454,8 +4454,8 @@ class TestSendTransactionTransportFailures:
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_rpc_key_redacted(self, mock_chain_deps, rpc_url):
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -4476,8 +4476,8 @@ class TestSendTransactionTransportFailures:
         assert RPC_KEY not in exc_info.value.reason
 
     def test_outcome_unknown_exported(self):
-        from swarm_provenance_uploader import chain
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli import chain
+        from swarm_provenance_cli.exceptions import (
             TransactionOutcomeUnknownError,
             TransactionUnconfirmedError,
         )
@@ -4511,14 +4511,14 @@ def _send_client(failing_call, error):
     client._wallet.sign_transaction.return_value = SEND_RAW
     client._contract.address = DUMMY_CONTRACT
     # The real receipt helpers, which _send_transaction calls on self (#167)
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
     for name in ("_await_receipt", "_receipt_after_timeout", "_check_receipt"):
         setattr(client, name, getattr(ChainClient, name).__get__(client))
     return client, web3
 
 
 def _send(client):
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     return ChainClient._send_transaction(client, {"to": DUMMY_CONTRACT, "data": "0x"}, "DataStatusChanged")
 
@@ -4536,7 +4536,7 @@ def _web3_error(name):
 
 
 def _expected_hash(failing_call):
-    from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
+    from swarm_provenance_cli.core.chain_client import _signed_tx_hash
 
     if failing_call == "send_raw_transaction":
         return _signed_tx_hash(SEND_RAW)
@@ -4566,7 +4566,7 @@ def test_send_rejection_with_web3_classes():
 
 def test_receipt_wait_rejection_with_web3_classes():
     """A JSON-RPC rejection during the receipt wait is outcome unknown, with the hash (#228)."""
-    from swarm_provenance_uploader.exceptions import (
+    from swarm_provenance_cli.exceptions import (
         ReceiptTimeoutError,
         TransactionOutcomeUnknownError,
     )
@@ -4584,7 +4584,7 @@ def test_receipt_wait_rejection_with_web3_classes():
 
 def test_send_receipt_timeout_with_web3_classes():
     """The real web3 TimeExhausted from the receipt wait is ReceiptTimeoutError, with the hash (#167)."""
-    from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+    from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
     error = _web3_error("TimeExhausted")
     client, web3 = _send_client("wait_for_transaction_receipt", error)
@@ -4599,7 +4599,7 @@ def test_send_receipt_timeout_with_web3_classes():
 
 def test_send_timeout_exhausted_from_send_is_not_receipt_timeout():
     """TimeExhausted is classified only in the receipt wait: from the send it stays ChainTransactionError."""
-    from swarm_provenance_uploader.exceptions import TransactionUnconfirmedError
+    from swarm_provenance_cli.exceptions import TransactionUnconfirmedError
 
     error = _web3_error("TimeExhausted")
     client, web3 = _send_client("send_raw_transaction", error)
@@ -4626,7 +4626,7 @@ def test_send_transport_failure_before_send_with_web3_classes(name):
 @pytest.mark.parametrize("failing_call", AFTER_SEND_CALLS)
 @pytest.mark.parametrize("name", TRANSPORT_ERRORS)
 def test_send_transport_failure_after_send_with_web3_classes(failing_call, name):
-    from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+    from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
     error = _web3_error(name)
     client, web3 = _send_client(failing_call, error)
@@ -4658,7 +4658,7 @@ def _chain_texts(error):
 def _assert_no_key(error, key=RPC_KEY):
     import traceback
 
-    from swarm_provenance_uploader.exceptions import ChainError
+    from swarm_provenance_cli.exceptions import ChainError
 
     assert isinstance(error, ChainError), repr(error)
     trace = "".join(traceback.format_exception(type(error), error, error.__traceback__))
@@ -4694,7 +4694,7 @@ class TestReadErrorsRealWeb3:
         self, monkeypatch, failing_rpc_server, closed_port, no_web3_retry_sleep, mode, method, path
     ):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         monkeypatch.setenv("PROVENANCE_WALLET_KEY", DUMMY_PRIVATE_KEY)
         failing_rpc_server.mode = mode
@@ -4727,7 +4727,7 @@ class TestReadErrorsRealWeb3:
     def test_health_check_chain_is_redacted(self, monkeypatch, failing_rpc_server, closed_port, no_web3_retry_sleep, mode):
         """health_check already raises ChainConnectionError; its cause must be redacted too."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         monkeypatch.setenv("PROVENANCE_WALLET_KEY", DUMMY_PRIVATE_KEY)
         failing_rpc_server.mode = mode
@@ -4751,7 +4751,7 @@ class TestChainErrorCauseRedaction:
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_code_check_cause(self, mock_chain_deps, rpc_url):
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.eth.get_code.side_effect = requests.exceptions.HTTPError(
@@ -4769,7 +4769,7 @@ class TestChainErrorCauseRedaction:
 
     def test_build_tx_cause(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.eth.get_code.return_value = DUMMY_CODE
@@ -4788,7 +4788,7 @@ class TestChainErrorCauseRedaction:
     def test_write_method_passes_raw_errors_through(self, mock_chain_deps):
         """Write paths keep their own classification: a raw error is not mapped here."""
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia", rpc_url=RPC_URLS_WITH_KEY[0])
         raw = requests.exceptions.ConnectionError("refused")
@@ -4810,7 +4810,7 @@ def _encoded_data_record(owner=OTHER_ADDRESS):
     """The eth_call result of getDataRecord for a registered DUMMY_HASH, ABI-encoded."""
     import eth_abi
     from eth_utils.abi import get_abi_output_types
-    from swarm_provenance_uploader.chain.contract import _load_abi
+    from swarm_provenance_cli.chain.contract import _load_abi
 
     function = next(item for item in _load_abi() if item.get("name") == "getDataRecord")
     (record_type,) = get_abi_output_types(function)
@@ -4840,7 +4840,7 @@ class TestReadFallbackRealWeb3:
         self, failing_rpc_server, closed_port, no_web3_retry_sleep
     ):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         primary = f"http://127.0.0.1:{closed_port}"
         fallback = _working_rpc(failing_rpc_server)
@@ -4863,7 +4863,7 @@ class TestReadFallbackRealWeb3:
         self, failing_rpc_server, closed_port, no_web3_retry_sleep
     ):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         primary = f"http://127.0.0.1:{closed_port}"
         fallback = _working_rpc(failing_rpc_server, chain_id_hex=BASE_MAINNET_CHAIN_ID_HEX)
@@ -4881,7 +4881,7 @@ class TestReadFallbackRealWeb3:
     def test_switch_keeps_the_web3_object(self, failing_rpc_server, closed_port, no_web3_retry_sleep):
         """_try_fallback changes the provider of the existing Web3 object (#200)."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         primary = f"http://127.0.0.1:{closed_port}"
         fallback = _working_rpc(failing_rpc_server)
@@ -4900,7 +4900,7 @@ class TestReadFallbackRealWeb3:
         import logging
 
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         failing_rpc_server.mode = "http401"
         primary = f"http://127.0.0.1:{closed_port}/v2/{RPC_KEY}"
@@ -4913,7 +4913,7 @@ class TestReadFallbackRealWeb3:
             chain="base-sepolia", rpc_url=primary, rpc_fallbacks=[fallback], require_wallet=False
         )
 
-        with caplog.at_level(logging.DEBUG, logger="swarm_provenance_uploader"):
+        with caplog.at_level(logging.DEBUG, logger="swarm_provenance_cli"):
             with pytest.raises(ChainConnectionError) as exc_info:
                 client.get(DUMMY_HASH)
 
@@ -4979,7 +4979,7 @@ class TestWriteFallbackBeforeSend:
         mock_chain_deps["account"].sign_transaction.assert_not_called()
 
     def test_wrong_chain_primary_does_not_fall_back(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _fallback_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -5023,7 +5023,7 @@ class TestWriteNoFallbackAfterSend:
 
     def test_send_failure_is_outcome_unknown_without_fallback(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.chain.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.chain.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _fallback_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -5055,7 +5055,7 @@ class TestWriteNoFallbackAfterSend:
 
     def test_receipt_wait_with_no_endpoint_left_is_outcome_unknown(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.chain.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.chain.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _fallback_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -5084,7 +5084,7 @@ class TestReadFallbackMocked:
     """Read methods retry on the fallback after a transport failure (#168)."""
 
     def _client(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia", require_wallet=False)
         client._provider._try_fallback = MagicMock(side_effect=[True, False, False, False])
@@ -5132,7 +5132,7 @@ class TestNestedReadsTryEachEndpointOnce:
 
     def _dead_client(self, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = None
@@ -5163,7 +5163,7 @@ class TestNestedReadsTryEachEndpointOnce:
     ):
         """Real web3: two fallbacks that connect but fail the read get one eth_call each."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         failing_rpc_server.mode = "http401"
         failing_rpc_server.answers.update({
@@ -5203,7 +5203,7 @@ class TestReceiptWaitTimeoutAfterSwitch:
     def test_timeout_after_switch_is_outcome_unknown(self, mock_chain_deps):
         import requests
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.chain.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.chain.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _fallback_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -5221,14 +5221,14 @@ class TestReceiptWaitTimeoutAfterSwitch:
         web3.eth.send_raw_transaction.assert_called_once()
         client._provider._try_fallback.assert_called_once()
         # #167 keeps this case as outcome unknown, without the nonce check
-        from swarm_provenance_uploader.chain.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.chain.exceptions import ReceiptTimeoutError
         assert not isinstance(exc_info.value, ReceiptTimeoutError)
         assert not any(c.args[1:] == ("latest",) for c in web3.eth.get_transaction_count.call_args_list)
 
     def test_timeout_without_switch_is_receipt_timeout(self, mock_chain_deps):
         """Without a switch, a timeout is ReceiptTimeoutError, with the nonce check (#167)."""
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.chain.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.chain.exceptions import ReceiptTimeoutError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _fallback_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -5244,8 +5244,8 @@ class TestHealthCheckWrongChainDoesNotFallBack:
     """health_check() on an RPC on another chain is ChainIdMismatchError, with no fallback (#168 review)."""
 
     def test_wrong_chain_is_mismatch_error_without_fallback(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         primary, good = "https://primary.rpc.io", "https://good.rpc.io"
         _web3_per_url(mock_chain_deps, {primary: 8453, good: 84532})
@@ -5271,9 +5271,9 @@ class TestWrongChainPrimaryRealWeb3:
         self, monkeypatch, failing_rpc_server, closed_port, no_web3_retry_sleep
     ):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         calls = []
         real = ChainProvider._try_fallback
@@ -5295,9 +5295,9 @@ class TestWrongChainPrimaryRealWeb3:
         self, monkeypatch, failing_rpc_server, closed_port, no_web3_retry_sleep
     ):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
-        from swarm_provenance_uploader.chain.provider import ChainProvider
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.chain.provider import ChainProvider
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         primary = _working_rpc(failing_rpc_server)
         client = ChainClient(
@@ -5332,7 +5332,7 @@ class TestOneTriedSetPerWriteCall:
         "already registered" read, fallback /b fails building the transaction.
         After the switch to /a, the primary gets no request again."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         monkeypatch.setenv("PROVENANCE_WALLET_KEY", DUMMY_PRIVATE_KEY)
         failing_rpc_server.mode = "http401"
@@ -5400,21 +5400,21 @@ class TestIsTransportFailureRealWeb3Classes:
     ])
     def test_web3_classes(self, name, expected):
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import _is_transport_failure
+        from swarm_provenance_cli.core.chain_client import _is_transport_failure
 
         error = getattr(web3_exceptions, name)("message")
         assert _is_transport_failure(error) is expected
 
     def test_requests_connection_error(self):
         import requests
-        from swarm_provenance_uploader.core.chain_client import _is_transport_failure
+        from swarm_provenance_cli.core.chain_client import _is_transport_failure
 
         assert _is_transport_failure(requests.exceptions.ConnectionError("refused")) is True
         assert _is_transport_failure(requests.exceptions.ReadTimeout("timed out")) is True
 
     def test_chain_errors(self):
-        from swarm_provenance_uploader.chain.exceptions import ChainIdMismatchError
-        from swarm_provenance_uploader.core.chain_client import _is_transport_failure
+        from swarm_provenance_cli.chain.exceptions import ChainIdMismatchError
+        from swarm_provenance_cli.core.chain_client import _is_transport_failure
 
         assert _is_transport_failure(ChainConnectionError("down")) is True
         assert _is_transport_failure(ChainIdMismatchError("wrong chain")) is False
@@ -5425,7 +5425,7 @@ class TestProviderLoopsLeaveFallbackToActiveLoop:
     """While ChainClient's fallback loop runs, the provider's own loops do not fall back (#168 review 2)."""
 
     def test_health_check(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = None
@@ -5441,7 +5441,7 @@ class TestProviderLoopsLeaveFallbackToActiveLoop:
         provider._try_fallback.assert_not_called()
 
     def test_get_block_number(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         web3 = mock_chain_deps["web3_instance"]
         provider = ChainProvider(chain="base-sepolia")
@@ -5458,7 +5458,7 @@ class TestProviderLoopsLeaveFallbackToActiveLoop:
         provider._try_fallback.assert_not_called()
 
     def test_without_an_active_loop_they_still_fall_back(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         web3 = mock_chain_deps["web3_instance"]
         web3.is_connected.side_effect = [False, True]
@@ -5509,7 +5509,7 @@ class TestTransformPreCheckUsesFallbacks:
 
     def test_other_errors_stop_the_write(self, mock_chain_deps):
         """A duplicate check that could not run stops the write (#230 review)."""
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         client = self._client(mock_chain_deps)
         client._contract.get_transformation_links = MagicMock(side_effect=ValueError("bad answer"))
@@ -5523,7 +5523,7 @@ class TestTransformPreCheckUsesFallbacks:
 
     def test_v1_block_number_read_falls_back(self, mock_chain_deps, monkeypatch):
         import requests
-        from swarm_provenance_uploader.chain import event_cache
+        from swarm_provenance_cli.chain import event_cache
 
         client = _fallback_client(mock_chain_deps, [_log("DataTransformed")])
         client._contract.supports_transformation_links = MagicMock(return_value=False)
@@ -5548,7 +5548,7 @@ class TestTransformV1PreCheckScanUsesFallbacks:
     """transform()'s v1 duplicate check runs its event scan through the fallbacks (#168 review 3)."""
 
     def _client(self, mock_chain_deps, monkeypatch, get_maps_side_effect):
-        from swarm_provenance_uploader.chain import event_cache
+        from swarm_provenance_cli.chain import event_cache
 
         client = _fallback_client(mock_chain_deps, [_log("DataTransformed")])
         client._contract.supports_transformation_links = MagicMock(return_value=False)
@@ -5589,7 +5589,7 @@ class TestTransformV1PreCheckScanUsesFallbacks:
 
     def test_other_scan_errors_stop_the_write(self, mock_chain_deps, monkeypatch):
         """A duplicate check that could not run stops the write (#230 review)."""
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         client, cache = self._client(mock_chain_deps, monkeypatch, ValueError("bad log"))
 
@@ -5616,7 +5616,7 @@ class TestNestedFallbackGuard:
 
     def test_inner_failure_reruns_the_outer_operation(self):
         import requests
-        from swarm_provenance_uploader.core.chain_client import _with_fallback
+        from swarm_provenance_cli.core.chain_client import _with_fallback
 
         provider = self._provider([True, False])
         inner = MagicMock(side_effect=[requests.exceptions.ConnectionError("down"), "record"])
@@ -5634,7 +5634,7 @@ class TestNestedFallbackGuard:
         provider._try_fallback.assert_called_once()
 
     def test_inner_call_keeps_the_outer_loop_active(self):
-        from swarm_provenance_uploader.core.chain_client import _with_fallback
+        from swarm_provenance_cli.core.chain_client import _with_fallback
 
         provider = self._provider([])
         seen = []
@@ -5677,7 +5677,7 @@ class TestProvenanceChainRejectionDoesNotFallBack:
     """
 
     def _client(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES, OTHER_ADDRESS, 1, "t", b"\x00" * 32, [], [], 0,
@@ -5777,7 +5777,7 @@ class TestBlockNumberRejectionDoesNotFallBack:
     """A JSON-RPC error answer to eth_blockNumber is a rejection, not a connection failure (#168 review 5)."""
 
     def test_provider_get_block_number(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -5795,7 +5795,7 @@ class TestBlockNumberRejectionDoesNotFallBack:
     def test_provider_get_block_number_transport_failure_still_falls_back(
         self, real_web3_exceptions, mock_chain_deps
     ):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -5813,7 +5813,7 @@ class TestBlockNumberRejectionDoesNotFallBack:
     def test_client_health_check_real_web3(self, failing_rpc_server, no_web3_retry_sleep):
         """Real web3: the primary answers eth_blockNumber with a JSON-RPC error; the fallback gets no request."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         failing_rpc_server.mode = "jsonrpc"
         node = {"web3_clientVersion": "stub/1.0", "eth_chainId": BASE_SEPOLIA_CHAIN_ID_HEX}
@@ -5840,7 +5840,7 @@ class TestSkippedFallbackIsNotProbedAgain:
     @pytest.mark.parametrize("middle", ["dead", "wrong_chain"])
     def test_later_step_does_not_probe_the_skipped_fallback(self, mock_chain_deps, middle):
         import requests
-        from swarm_provenance_uploader.chain.provider import CHAIN_PRESETS
+        from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
 
         primary = CHAIN_PRESETS["base-sepolia"]["rpc_url"]
         fallback1, fallback2 = CHAIN_PRESETS["base-sepolia"]["rpc_fallbacks"]
@@ -5918,7 +5918,7 @@ class TestReceiptTimeout:
     """A receipt timeout is pending, replaced, or mined after all; never "failed" (#167)."""
 
     def test_timeout_is_receipt_timeout_with_details(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             ReceiptTimeoutError,
             TransactionOutcomeUnknownError,
         )
@@ -5941,7 +5941,7 @@ class TestReceiptTimeout:
         mock_chain_deps["web3_instance"].eth.send_raw_transaction.assert_called_once()
 
     def test_nonce_check_uses_sender_and_latest(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, [_log("DataStatusChanged")], mined_nonce=5)
@@ -5955,7 +5955,7 @@ class TestReceiptTimeout:
 
     def test_timeout_wording_was_sent(self, real_web3_exceptions, mock_chain_deps):
         """A write sent the transaction itself: "was sent"."""
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, [_log("DataStatusChanged")])
 
@@ -5967,7 +5967,7 @@ class TestReceiptTimeout:
         assert "may have been sent" not in text
 
     def test_replaced_when_nonce_used_and_no_receipt(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             TransactionOutcomeUnknownError,
             TransactionReplacedError,
             TransactionUnconfirmedError,
@@ -5993,7 +5993,7 @@ class TestReceiptTimeout:
 
     def test_replaced_delegate_advice_has_no_chain_get(self, real_web3_exceptions, mock_chain_deps):
         """A delegate write has no data record to read back (#240 review)."""
-        from swarm_provenance_uploader.exceptions import TransactionReplacedError
+        from swarm_provenance_cli.exceptions import TransactionReplacedError
 
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, [_log("DelegateAuthorized")], mined_nonce=6)
 
@@ -6006,7 +6006,7 @@ class TestReceiptTimeout:
         assert "block explorer" in str(exc_info.value)
 
     def test_replaced_when_second_lookup_returns_none(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionReplacedError
+        from swarm_provenance_cli.exceptions import TransactionReplacedError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, [_log("DataStatusChanged")], mined_nonce=6)
@@ -6028,7 +6028,7 @@ class TestReceiptTimeout:
         assert result.gas_used == 95_000
 
     def test_mined_after_wait_reverted(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionUnconfirmedError
+        from swarm_provenance_cli.exceptions import TransactionUnconfirmedError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, mined_nonce=6)
@@ -6040,7 +6040,7 @@ class TestReceiptTimeout:
         assert not isinstance(exc_info.value, TransactionUnconfirmedError)
 
     def test_mined_after_wait_not_recorded(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, mined_nonce=6)
@@ -6052,7 +6052,7 @@ class TestReceiptTimeout:
 
     def test_nonce_check_failure_stays_receipt_timeout(self, real_web3_exceptions, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _timeout_client(
             mock_chain_deps, real_web3_exceptions, [_log("DataStatusChanged")],
@@ -6064,7 +6064,7 @@ class TestReceiptTimeout:
 
     def test_second_lookup_failure_stays_receipt_timeout(self, real_web3_exceptions, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, [_log("DataStatusChanged")], mined_nonce=6)
@@ -6074,7 +6074,7 @@ class TestReceiptTimeout:
             client.set_status(swarm_hash=DUMMY_HASH, status=1)
 
     def test_batch_timeout_keeps_expected_count(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _timeout_client(mock_chain_deps, real_web3_exceptions, mined_nonce=5)
 
@@ -6084,8 +6084,8 @@ class TestReceiptTimeout:
         assert exc_info.value.expected_count == 2
 
     def test_new_exceptions_exported(self):
-        from swarm_provenance_uploader import exceptions
-        from swarm_provenance_uploader.chain import exceptions as chain_exceptions
+        from swarm_provenance_cli import exceptions
+        from swarm_provenance_cli.chain import exceptions as chain_exceptions
 
         for name in ("ReceiptTimeoutError", "TransactionReplacedError", "TransactionNotFoundError"):
             assert getattr(exceptions, name) is getattr(chain_exceptions, name)
@@ -6102,7 +6102,7 @@ TX_HASH = "0x" + "bb" * 32
 
 def _wait_client(mock_chain_deps, real_web3_exceptions, logs=()):
     """A client without a wallet key, for chain wait."""
-    from swarm_provenance_uploader.core.chain_client import ChainClient
+    from swarm_provenance_cli.core.chain_client import ChainClient
 
     _inject_real_exceptions(real_web3_exceptions)
     receipt = mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.return_value
@@ -6150,7 +6150,7 @@ class TestWaitForTransaction:
         mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.assert_called_once_with(TX_HASH, timeout=5)
 
     def test_reverted(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionUnconfirmedError
+        from swarm_provenance_cli.exceptions import TransactionUnconfirmedError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         mock_chain_deps["web3_instance"].eth.wait_for_transaction_receipt.return_value["status"] = 0
@@ -6161,7 +6161,7 @@ class TestWaitForTransaction:
         assert exc_info.value.tx_hash == TX_HASH
 
     def test_not_recorded(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionNotRecordedError
+        from swarm_provenance_cli.exceptions import TransactionNotRecordedError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions, [_log("DataRegistered")])
 
@@ -6178,7 +6178,7 @@ class TestWaitForTransaction:
 
     def test_timeout_wording_may_have_been_sent(self, real_web3_exceptions, mock_chain_deps):
         """wait_for_transaction was only given a hash: it does not say the transaction was sent."""
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         web3 = self._time_out(mock_chain_deps, real_web3_exceptions)
@@ -6193,7 +6193,7 @@ class TestWaitForTransaction:
         assert "was sent" not in text
 
     def test_timeout_pending_uses_sender_of_transaction(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         web3 = self._time_out(mock_chain_deps, real_web3_exceptions)
@@ -6210,7 +6210,7 @@ class TestWaitForTransaction:
         web3.eth.get_transaction_count.assert_called_once_with(OTHER_ADDRESS, "latest")
 
     def test_timeout_replaced(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionReplacedError
+        from swarm_provenance_cli.exceptions import TransactionReplacedError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         web3 = self._time_out(mock_chain_deps, real_web3_exceptions)
@@ -6222,7 +6222,7 @@ class TestWaitForTransaction:
         assert exc_info.value.nonce == 7
 
     def test_timeout_unknown_hash_not_found(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionNotFoundError
+        from swarm_provenance_cli.exceptions import TransactionNotFoundError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         web3 = self._time_out(mock_chain_deps, real_web3_exceptions)
@@ -6236,7 +6236,7 @@ class TestWaitForTransaction:
 
     def test_timeout_transaction_lookup_transport_failure_is_pending(self, real_web3_exceptions, mock_chain_deps):
         import requests
-        from swarm_provenance_uploader.exceptions import ReceiptTimeoutError
+        from swarm_provenance_cli.exceptions import ReceiptTimeoutError
 
         client = _wait_client(mock_chain_deps, real_web3_exceptions)
         web3 = self._time_out(mock_chain_deps, real_web3_exceptions)
@@ -6278,7 +6278,7 @@ class TestWaitForTransaction:
 
     def test_write_and_wait_share_the_receipt_checks(self, real_web3_exceptions, mock_chain_deps):
         """_send_transaction and wait_for_transaction both go through _await_receipt."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged"), _log("DataRegistered")])
@@ -6298,7 +6298,7 @@ class TestWaitForTransaction:
 
 class TestAbiEventNames:
     def test_lists_contract_events(self):
-        from swarm_provenance_uploader.chain.contract import abi_event_names
+        from swarm_provenance_cli.chain.contract import abi_event_names
 
         names = abi_event_names()
         for name in WRITE_EVENTS:
@@ -6316,7 +6316,7 @@ class TestLinksProbeClassification:
     """
 
     def _contract(self, mock_chain_deps, side_effect):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         call = mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call
         call.side_effect = side_effect
@@ -6362,7 +6362,7 @@ class TestLinksProbeUsesFallbacks:
 
     def test_provenance_chain_uses_state_reads_after_probe_failure(self, real_web3_exceptions, mock_chain_deps):
         _inject_real_exceptions(real_web3_exceptions)
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.return_value = (
             DUMMY_HASH_BYTES, OTHER_ADDRESS, 1, "t", b"\x00" * 32, [], [], 0,
@@ -6387,7 +6387,7 @@ class TestLinksProbeUsesFallbacks:
 
     def test_provenance_chain_probe_rejection_does_not_fall_back(self, real_web3_exceptions, mock_chain_deps):
         _inject_real_exceptions(real_web3_exceptions)
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
             real_web3_exceptions.Web3RPCError("invalid params")
@@ -6448,7 +6448,7 @@ class TestLinksProbeUsesFallbacks:
             real_web3_exceptions.ContractLogicError("execution reverted")
         )
 
-        with caplog.at_level(logging.WARNING, logger="swarm_provenance_uploader"):
+        with caplog.at_level(logging.WARNING, logger="swarm_provenance_cli"):
             client.transform(original_hash=DUMMY_HASH, new_hash="b" * 64, description="d")
 
         assert "Duplicate transformation check skipped" in caplog.text
@@ -6462,7 +6462,7 @@ class TestDeployBlockSetting:
     CUSTOM = "0x1234567890abcdef1234567890abcdef12345678"
 
     def test_preset_deploy_block_for_preset_contract(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         assert ChainProvider(chain="base-sepolia").deploy_block == 39_905_249
         # The preset contract given explicitly, in another case, is still the preset's
@@ -6471,13 +6471,13 @@ class TestDeployBlockSetting:
 
     def test_custom_contract_does_not_use_the_preset_deploy_block(self, mock_chain_deps):
         """A contract deployed before the preset block would lose its older events."""
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia", contract_address=self.CUSTOM)
         assert provider.deploy_block is None
 
     def test_custom_contract_with_deploy_block(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         provider = ChainProvider(chain="base-sepolia", contract_address=self.CUSTOM, deploy_block=1_000)
         assert provider.deploy_block == 1_000
@@ -6486,13 +6486,13 @@ class TestDeployBlockSetting:
         (0, 0), (123, 123), ("123", 123), (" 7 ", 7), ("", 39_905_249), (None, 39_905_249),
     ])
     def test_deploy_block_values(self, mock_chain_deps, value, expected):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         assert ChainProvider(chain="base-sepolia", deploy_block=value).deploy_block == expected
 
     @pytest.mark.parametrize("value", [-1, "-1", "abc", "1.5", "1_000", "0x10", "١٢", True, 1.0])
     def test_invalid_deploy_block_rejected(self, mock_chain_deps, value):
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         with pytest.raises(ChainConfigurationError) as exc_info:
             ChainProvider(chain="base-sepolia", deploy_block=value)
@@ -6500,7 +6500,7 @@ class TestDeployBlockSetting:
         assert "non-negative integer" in str(exc_info.value)
 
     def test_chain_client_passes_deploy_block(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(
             chain="base-sepolia", contract_address=self.CUSTOM, deploy_block="2000", require_wallet=False,
@@ -6509,8 +6509,8 @@ class TestDeployBlockSetting:
 
     def test_deploy_block_used_by_the_event_scan(self, mock_chain_deps):
         """A v1 custom contract with CHAIN_DEPLOY_BLOCK uses the event index from that block."""
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         clear_registry()
         client = ChainClient(
@@ -6538,8 +6538,8 @@ class TestProvenanceChainIncompleteLineageFailsClosed:
     """
 
     def _v1_client(self, mock_chain_deps, deploy_block, block_number):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         clear_registry()
         client = ChainClient(chain="base-sepolia", require_wallet=False)
@@ -6586,7 +6586,7 @@ class TestProvenanceChainIncompleteLineageFailsClosed:
         client._contract.get_transformations_from.assert_not_called()
 
     def test_full_scan_other_error_fails_closed(self, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         client = self._v1_client(mock_chain_deps, 0, 60_000)
         client._contract.get_all_transformations = MagicMock(side_effect=ValueError("bad log"))
@@ -6659,7 +6659,7 @@ class TestTransformDuplicateCheckRejectionStopsTheWrite:
         self._assert_nothing_sent(mock_chain_deps)
 
     def test_v1_scan_rejection(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         _inject_real_exceptions(real_web3_exceptions)
         clear_registry()
@@ -6680,7 +6680,7 @@ class TestTransformDuplicateCheckRejectionStopsTheWrite:
         self._assert_nothing_sent(mock_chain_deps)
 
     def test_probe_other_error(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.exceptions import ChainError
 
         _inject_real_exceptions(real_web3_exceptions)
         client = _fallback_client(mock_chain_deps, [_log("DataTransformed")])
@@ -6698,8 +6698,8 @@ class TestEventCacheKeyedByDeployBlock:
     """Two clients with different deploy blocks do not share one event cache (#231 review)."""
 
     def test_earlier_deploy_block_sees_older_edge(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         clear_registry()
         child = "b" * 64
@@ -6735,7 +6735,7 @@ class TestPerNodeWindowIsTheCheckedWindow:
     """The per-node queries scan the window that the completeness check checked (#231 review)."""
 
     def test_queries_use_the_checked_block(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia", require_wallet=False)
         client._contract._supports_v2 = False
@@ -6755,7 +6755,7 @@ class TestPerNodeWindowIsTheCheckedWindow:
 
     @pytest.mark.parametrize("method", ["get_transformations_from", "get_transformations_to"])
     def test_contract_query_ends_at_to_block(self, mock_chain_deps, method):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         web3 = mock_chain_deps["web3_instance"]
         contract = DataProvenanceContract(web3=web3, contract_address=DUMMY_CONTRACT)
@@ -6774,7 +6774,7 @@ class TestRecordReadProbeTransportFailure:
     """getDataRecord fails, then the probe hits a transport failure (#230 review)."""
 
     def test_contract_raises_and_does_not_cache(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         functions = mock_chain_deps["contract"].functions
         functions.getDataRecord.return_value.call.side_effect = OverflowError("decode")
@@ -6791,7 +6791,7 @@ class TestRecordReadProbeTransportFailure:
         functions.dataRecords.return_value.call.assert_not_called()
 
     def test_read_loop_falls_back(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         functions = mock_chain_deps["contract"].functions
@@ -6822,7 +6822,7 @@ class TestDeployBlockAboveChainHead:
     """
 
     def test_get_maps_raises_on_first_scan(self):
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         contract = MagicMock()
@@ -6836,7 +6836,7 @@ class TestDeployBlockAboveChainHead:
         assert cache._last_scanned_block is None
 
     def test_no_new_blocks_after_a_scan_is_not_an_error(self):
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         cache = TransformationEventCache()
         contract = MagicMock()
@@ -6846,8 +6846,8 @@ class TestDeployBlockAboveChainHead:
         assert cache.get_maps(contract, deploy_block=0, current_block=1_000) == ({}, {})
 
     def _v1_client(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         clear_registry()
         client = ChainClient(chain="base-sepolia", deploy_block=100_000)
@@ -6858,7 +6858,7 @@ class TestDeployBlockAboveChainHead:
         return client
 
     def test_provenance_chain_raises(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         client = self._v1_client(mock_chain_deps)
         try:
@@ -6868,7 +6868,7 @@ class TestDeployBlockAboveChainHead:
             clear_registry()
 
     def test_transform_raises_and_sends_nothing(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
+        from swarm_provenance_cli.chain.event_cache import clear_registry
 
         client = self._v1_client(mock_chain_deps)
         try:
@@ -6920,7 +6920,7 @@ class TestTransformDuplicateCheckNormalizesHashes:
 
     @pytest.mark.parametrize("spell_original, spell_new", _HASH_SPELLINGS)
     def test_v1_duplicate_found(self, mock_chain_deps, monkeypatch, spell_original, spell_new):
-        from swarm_provenance_uploader.chain import event_cache
+        from swarm_provenance_cli.chain import event_cache
 
         client = _fallback_client(mock_chain_deps, [_log("DataTransformed")])
         client._contract.supports_transformation_links = MagicMock(return_value=False)
@@ -6987,7 +6987,7 @@ class TestEventCacheDecodingFailureAddsNothing:
 
     def test_no_duplicate_edges_after_a_failed_scan(self):
         from types import SimpleNamespace
-        from swarm_provenance_uploader.chain.event_cache import TransformationEventCache
+        from swarm_provenance_cli.chain.event_cache import TransformationEventCache
 
         orig, new, merged = (bytes.fromhex(c * 64) for c in ("a", "b", "c"))
         good_merge = SimpleNamespace(args=SimpleNamespace(
@@ -7064,7 +7064,7 @@ class TestTransformV1ShortChainPerNodeCheck:
         client = self._client(mock_chain_deps, latest=50_001)
         client._contract.get_transformations_from = MagicMock(return_value=[])
 
-        with caplog.at_level(logging.WARNING, logger="swarm_provenance_uploader"):
+        with caplog.at_level(logging.WARNING, logger="swarm_provenance_cli"):
             client.transform(original_hash=self.ORIGINAL, new_hash=self.NEW, description="d")
 
         assert "Duplicate transformation check skipped" in caplog.text
@@ -7114,8 +7114,8 @@ class TestProvenanceChainFullScanRejection:
     """A JSON-RPC error answer in the v1 full event scan does not fall back (#231 review 3)."""
 
     def test_rejection_is_a_configuration_error(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         clear_registry()
@@ -7149,7 +7149,7 @@ class TestLinksProbeEmptyResultChecksCode:
     """
 
     def _contract(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
             real_web3_exceptions.BadFunctionCallOutput("Could not decode contract function call")
@@ -7165,7 +7165,7 @@ class TestLinksProbeEmptyResultChecksCode:
         mock_chain_deps["web3_instance"].eth.get_code.assert_called_once_with(DUMMY_CONTRACT)
 
     def test_no_code_is_an_error_and_not_cached(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         mock_chain_deps["web3_instance"].eth.get_code.return_value = b""
         contract = self._contract(real_web3_exceptions, mock_chain_deps)
@@ -7189,7 +7189,7 @@ class TestLinksProbeEmptyResultChecksCode:
 
     def test_provenance_chain_falls_back_to_a_synced_rpc(self, real_web3_exceptions, mock_chain_deps):
         """No code on the RPC in use: the walk moves to a fallback, where the contract answers as v2."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         functions = mock_chain_deps["contract"].functions
@@ -7215,8 +7215,8 @@ class TestLinksProbeEmptyResultChecksCode:
         assert client._contract._supports_v2 is True
 
     def test_provenance_chain_no_code_on_every_rpc(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         _inject_real_exceptions(real_web3_exceptions)
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
@@ -7233,7 +7233,7 @@ class TestLinksProbeEmptyResultChecksCode:
         assert client._contract._supports_v2 is None
 
     def test_transform_no_code_on_every_rpc_sends_nothing(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         _inject_real_exceptions(real_web3_exceptions)
         client = _fallback_client(mock_chain_deps, [_log("DataTransformed")])
@@ -7259,8 +7259,8 @@ class TestProvenanceChainProbeOtherError:
     """A probe error that is neither an RPC failure nor a ChainError is wrapped (#230 review 4)."""
 
     def test_web3_value_error_is_a_chain_error(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import ChainError
 
         _inject_real_exceptions(real_web3_exceptions)
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
@@ -7337,7 +7337,7 @@ class TestUnsyncedPrimaryFallsBackForWrites:
         ("set_status", {"swarm_hash": DUMMY_HASH, "status": 1}),
     ], ids=["anchor", "access", "status"])
     def test_no_code_on_any_rpc_sends_nothing(self, mock_chain_deps, method, kwargs):
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         client = _fallback_client(mock_chain_deps, [])
         client._provider._try_fallback = MagicMock(side_effect=[True, False, False])
@@ -7362,20 +7362,20 @@ class TestDuplicateCheckErrorMapping:
     """_duplicate_check_error never relabels a ChainError as a connection error (#230 review 5)."""
 
     def test_contract_code_not_found_kept(self):
-        from swarm_provenance_uploader.core.chain_client import _duplicate_check_error
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.core.chain_client import _duplicate_check_error
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         error = ContractCodeNotFoundError("No contract code at 0x1 on this RPC", contract_address="0x1")
         assert _duplicate_check_error(error, "https://rpc.example") is error
 
     def test_validation_error_kept(self):
-        from swarm_provenance_uploader.core.chain_client import _duplicate_check_error
+        from swarm_provenance_cli.core.chain_client import _duplicate_check_error
 
         error = ChainValidationError("bad hash")
         assert _duplicate_check_error(error, None) is error
 
     def test_connection_error_mapped(self):
-        from swarm_provenance_uploader.core.chain_client import _duplicate_check_error
+        from swarm_provenance_cli.core.chain_client import _duplicate_check_error
 
         mapped = _duplicate_check_error(ChainConnectionError("down", rpc_url="https://rpc.example"), None)
         assert type(mapped) is ChainConnectionError
@@ -7384,15 +7384,15 @@ class TestDuplicateCheckErrorMapping:
 
     def test_transport_failure_mapped(self):
         import requests
-        from swarm_provenance_uploader.core.chain_client import _duplicate_check_error
+        from swarm_provenance_cli.core.chain_client import _duplicate_check_error
 
         mapped = _duplicate_check_error(requests.exceptions.ConnectionError("down"), "https://rpc.example")
         assert type(mapped) is ChainConnectionError
         assert "Nothing was sent." in str(mapped)
 
     def test_rejection_and_other_errors(self, real_web3_exceptions):
-        from swarm_provenance_uploader.core.chain_client import _duplicate_check_error
-        from swarm_provenance_uploader.exceptions import ChainError
+        from swarm_provenance_cli.core.chain_client import _duplicate_check_error
+        from swarm_provenance_cli.exceptions import ChainError
 
         rejected = _duplicate_check_error(real_web3_exceptions.Web3RPCError("rate limited"), None)
         assert type(rejected) is ChainConfigurationError
@@ -7582,7 +7582,7 @@ class TestCodeCheckPerEndpoint:
         return client, calls
 
     def test_switch_in_prepare_to_a_fallback_without_code_sends_nothing(self, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import ContractCodeNotFoundError
+        from swarm_provenance_cli.exceptions import ContractCodeNotFoundError
 
         client, calls = self._client(
             mock_chain_deps, {self.URLS[0]: DUMMY_CODE, self.URLS[1]: b""},
@@ -7719,7 +7719,7 @@ class TestDuplicateCheckDoesNotTrustAnEndpointWithoutCode:
         self._assert_nothing_sent(mock_chain_deps)
 
     def test_v1_cache_scan(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry, get_cache
+        from swarm_provenance_cli.chain.event_cache import clear_registry, get_cache
 
         clear_registry()
         client = _write_client(mock_chain_deps, [_log("DataTransformed")])
@@ -7757,7 +7757,7 @@ class TestLineageDoesNotTrustAnEndpointWithoutCode:
         return requests.exceptions.ConnectionError("down")
 
     def test_v2_state_reads(self, mock_chain_deps):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         client = ChainClient(chain="base-sepolia", require_wallet=False)
         net = _ThreeEndpoints(client, mock_chain_deps)
@@ -7774,8 +7774,8 @@ class TestLineageDoesNotTrustAnEndpointWithoutCode:
         assert net.urls("links") == [net.URLS[0], net.URLS[2]]
 
     def test_v1_cache_scan(self, mock_chain_deps):
-        from swarm_provenance_uploader.chain.event_cache import clear_registry, get_cache
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.chain.event_cache import clear_registry, get_cache
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         clear_registry()
         client = ChainClient(chain="base-sepolia", deploy_block=0, require_wallet=False)
@@ -7800,7 +7800,7 @@ class TestLineageDoesNotTrustAnEndpointWithoutCode:
 
     def test_code_check_rejection_does_not_fall_back(self, real_web3_exceptions, mock_chain_deps):
         """A JSON-RPC error answer to eth_getCode is a rejection: ChainConfigurationError, no fallback."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         client = ChainClient(chain="base-sepolia", require_wallet=False)
@@ -7821,7 +7821,7 @@ class TestLineageDoesNotTrustAnEndpointWithoutCode:
 
     def test_code_check_transport_failure_falls_back(self, real_web3_exceptions, mock_chain_deps):
         """eth_getCode fails on A (transport), B has no code, C has it: the walk completes on C."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         client = ChainClient(chain="base-sepolia", require_wallet=False)
@@ -7850,7 +7850,7 @@ class TestValidateAddress:
 
     @pytest.mark.parametrize("address", ["zz", "", "0x" + "1" * 39, "0x" + "g" * 40, None, 123])
     def test_invalid(self, mock_chain_deps, address):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(web3=mock_chain_deps["web3_instance"], contract_address=DUMMY_CONTRACT)
         with pytest.raises(ChainValidationError, match="Invalid owner address"):
@@ -7858,7 +7858,7 @@ class TestValidateAddress:
 
     @pytest.mark.parametrize("address", [OTHER_ADDRESS, OTHER_ADDRESS[2:], DUMMY_ADDRESS])
     def test_valid(self, mock_chain_deps, address):
-        from swarm_provenance_uploader.chain.contract import DataProvenanceContract
+        from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
         contract = DataProvenanceContract(web3=mock_chain_deps["web3_instance"], contract_address=DUMMY_CONTRACT)
         assert contract._validate_address(address, "owner") == address  # the mock checksum is the identity
@@ -7880,7 +7880,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
 
     @pytest.mark.parametrize("kind", ["rpc-error", "other"])
     def test_write(self, real_web3_exceptions, mock_chain_deps, kind):
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             ReceiptTimeoutError,
             TransactionOutcomeUnknownError,
         )
@@ -7920,7 +7920,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
         raises it unchanged when no fallback is left; it is not a raw RPC
         failure, so _send_transaction's transport branch does not take it.
         """
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -7947,7 +7947,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
     ):
         """After the send returned the hash, "insufficient funds" in an error does not
         make InsufficientFundsError: the transaction was sent."""
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -7967,7 +7967,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
     def test_wording_transport_failure_in_the_send(self, mock_chain_deps):
         """The send raised before it returned the hash: the transaction may have been sent."""
         import requests
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -7983,7 +7983,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
     def test_wording_transport_failure_after_the_send(self, mock_chain_deps):
         """The send returned the hash: the transaction was sent."""
         import requests
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         web3 = mock_chain_deps["web3_instance"]
         client = _write_client(mock_chain_deps, [_log("DataStatusChanged")])
@@ -7999,7 +7999,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
 
     def test_wording_wait_for_transaction(self, real_web3_exceptions, mock_chain_deps):
         """chain wait does not know whether the hash it was given was sent."""
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             ReceiptTimeoutError,
             TransactionOutcomeUnknownError,
         )
@@ -8019,7 +8019,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
         assert "was sent" not in str(exc_info.value)
 
     def test_wording_written_transaction_says_sent(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -8036,7 +8036,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
     def test_rejection_on_the_fallback(self, real_web3_exceptions, mock_chain_deps):
         """A transport failure moves the wait to a fallback, which answers with an error."""
         import requests
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -8055,7 +8055,7 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
         assert web3.eth.wait_for_transaction_receipt.call_count == 2
 
     def test_wait_for_transaction(self, real_web3_exceptions, mock_chain_deps):
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         _inject_real_exceptions(real_web3_exceptions)
         web3 = mock_chain_deps["web3_instance"]
@@ -8077,8 +8077,8 @@ class TestReceiptWaitErrorIsOutcomeUnknown:
     def test_wait_for_transaction_real_web3(self, failing_rpc_server, no_web3_retry_sleep, path):
         """The real web3 against an RPC that answers the receipt lookup with -32005 and the key."""
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.core.chain_client import ChainClient
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         failing_rpc_server.mode = "jsonrpc"
         failing_rpc_server.answers = {"eth_chainId": "0x7a69"}
@@ -8108,7 +8108,7 @@ class TestSendIsNotRetriedByWeb3:
 
     def _provider(self, url):
         pytest.importorskip("web3")
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         return ChainProvider(chain="localhost", rpc_url=url, rpc_fallbacks=[])
 
@@ -8151,7 +8151,7 @@ class TestSendIsNotRetriedByWeb3:
 
     def test_http_error_answer_sends_once_after_a_fallback_switch(self, failing_rpc_server, no_web3_retry_sleep):
         import requests
-        from swarm_provenance_uploader.chain.provider import ChainProvider
+        from swarm_provenance_cli.chain.provider import ChainProvider
 
         pytest.importorskip("web3")
         failing_rpc_server.mode = "http401"
@@ -8190,8 +8190,8 @@ class TestDuplicateSendIsOutcomeUnknown:
 
     @pytest.mark.parametrize("text", DUPLICATE_SEND_TEXTS)
     def test_rpc_response(self, real_web3_exceptions, text):
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         error = real_web3_exceptions.Web3RPCError(
             str({"code": -32000, "message": text}),
@@ -8214,7 +8214,7 @@ class TestDuplicateSendIsOutcomeUnknown:
     @pytest.mark.parametrize("text", ["unknown transaction type", "Unknown transaction type: 0x7e"])
     def test_unknown_transaction_type_is_a_rejection(self, real_web3_exceptions, text):
         """"known transaction" matches as words only: not inside "unknown transaction"."""
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
 
         error = real_web3_exceptions.Web3RPCError(
             str({"code": -32000, "message": text}),
@@ -8231,8 +8231,8 @@ class TestDuplicateSendIsOutcomeUnknown:
 
     def test_message_only(self, real_web3_exceptions):
         """A Web3RPCError without rpc_response, whose message is the error object's repr."""
-        from swarm_provenance_uploader.core.chain_client import _signed_tx_hash
-        from swarm_provenance_uploader.exceptions import TransactionOutcomeUnknownError
+        from swarm_provenance_cli.core.chain_client import _signed_tx_hash
+        from swarm_provenance_cli.exceptions import TransactionOutcomeUnknownError
 
         error = real_web3_exceptions.Web3RPCError("{'code': -32000, 'message': 'already known'}")
         client, web3 = _send_client("send_raw_transaction", error)
@@ -8273,7 +8273,7 @@ class TestContractErrorsFromReadsAreRedacted:
     @pytest.mark.parametrize("method", ["get", "verify", "get_by_storage_ref"])
     def test_real_web3(self, failing_rpc_server, method, answer, path):
         web3_exceptions = pytest.importorskip("web3.exceptions")
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         failing_rpc_server.answers = {"eth_chainId": "0x7a69"}
         failing_rpc_server.errors = {"eth_call": _REVERT_ANSWERS[answer]}
@@ -8297,7 +8297,7 @@ class TestContractErrorsFromReadsAreRedacted:
 
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_bad_function_call_output(self, real_web3_exceptions, mock_chain_deps, rpc_url):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         mock_chain_deps["contract"].functions.getDataRecord.return_value.call.side_effect = (
@@ -8317,7 +8317,7 @@ class TestRawErrorsFromWritesAreRedacted:
 
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_write_method(self, real_web3_exceptions, mock_chain_deps, rpc_url):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         client = ChainClient(chain="base-sepolia", rpc_url=rpc_url, rpc_fallbacks=[])
@@ -8345,7 +8345,7 @@ class TestNestedExceptionArgsAreRedacted:
 
     @pytest.mark.parametrize("rpc_url", RPC_URLS_WITH_KEY, ids=RPC_URL_IDS)
     def test_read_method(self, real_web3_exceptions, mock_chain_deps, rpc_url):
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         raw = RuntimeError(ValueError(f"url {rpc_url} failed"))
@@ -8370,14 +8370,14 @@ class TestRedactValue:
 
     @pytest.fixture(autouse=True)
     def _secret(self):
-        from swarm_provenance_uploader.chain.redact import register_url_secrets
+        from swarm_provenance_cli.chain.redact import register_url_secrets
 
         register_url_secrets([self.URL])
 
     def test_mapping_that_is_not_a_dict(self):
         """For example web3's AttributeDict: rebuilt as a dict."""
         from collections.abc import Mapping
-        from swarm_provenance_uploader.core.chain_client import _redact_value
+        from swarm_provenance_cli.core.chain_client import _redact_value
 
         class ReadOnlyMapping(Mapping):
             def __init__(self, data):
@@ -8400,7 +8400,7 @@ class TestRedactValue:
 
     def test_attribute_dict(self):
         datastructures = pytest.importorskip("web3.datastructures")
-        from swarm_provenance_uploader.core.chain_client import _redact_value
+        from swarm_provenance_cli.core.chain_client import _redact_value
 
         result = _redact_value(datastructures.AttributeDict({"error": {"message": f"bad key {self.URL}"}}))
 
@@ -8409,7 +8409,7 @@ class TestRedactValue:
 
     @pytest.mark.parametrize("kind", [set, frozenset])
     def test_set_and_frozenset(self, kind):
-        from swarm_provenance_uploader.core.chain_client import _redact_value
+        from swarm_provenance_cli.core.chain_client import _redact_value
 
         result = _redact_value(kind({f"bad key {self.URL}", "other"}))
 
@@ -8419,14 +8419,14 @@ class TestRedactValue:
 
     def test_bytes_are_kept(self):
         """Bytes may be binary revert data: they are not decoded or changed."""
-        from swarm_provenance_uploader.core.chain_client import _redact_value
+        from swarm_provenance_cli.core.chain_client import _redact_value
 
         data = b"\x08\xc3\x79\xa0" + RPC_KEY.encode()
         assert _redact_value(data) is data
 
     def test_exception_notes(self, real_web3_exceptions, mock_chain_deps):
         """__notes__ (add_note, Python 3.11+, or set by hand) are redacted too."""
-        from swarm_provenance_uploader.core.chain_client import ChainClient
+        from swarm_provenance_cli.core.chain_client import ChainClient
 
         _inject_real_exceptions(real_web3_exceptions)
         raw = RuntimeError("read failed")
