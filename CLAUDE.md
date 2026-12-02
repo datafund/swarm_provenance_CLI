@@ -34,7 +34,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **IMPORTANT**: Increment the version number with each change that modifies functionality.
 
 ### Version location
-- Single source: `__version_base__` in `swarm_provenance_uploader/__init__.py`
+- Single source: `__version_base__` in `swarm_provenance_cli/__init__.py`
 - `pyproject.toml` reads it (`dynamic = ["version"]`, `[tool.setuptools.dynamic]`); do not add a `version` field there
 
 ### Version format
@@ -42,7 +42,7 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 
 - **Release versions**: `0.1.0`, `1.0.0` (clean semver, tagged `vX.Y.Z`; published on PyPI from 0.13.0, see "Releasing" below)
 - **Development versions**: `0.1.1+git.abc1234` (includes git hash for traceability)
-- The hash is added by `_get_git_hash()` in `swarm_provenance_uploader/__init__.py` only when the directory that holds the package is the top of a git checkout (`git rev-parse --show-toplevel`) and its `pyproject.toml` names `swarm-provenance-cli` (the old name does not count), that is, in this repository's own checkout. An installed package, including a wheel in a `.venv` inside another git repository, reports the plain version, for example `0.13.0`. Without git, or when git fails, the version is also plain.
+- The hash is added by `_get_git_hash()` in `swarm_provenance_cli/__init__.py` only when the directory that holds the package is the top of a git checkout (`git rev-parse --show-toplevel`) and its `pyproject.toml` names `swarm-provenance-cli` (the old name does not count), that is, in this repository's own checkout. An installed package, including a wheel in a `.venv` inside another git repository, reports the plain version, for example `0.13.0`. Without git, or when git fails, the version is also plain.
 
 ### When to increment
 - **PATCH** (0.0.X): Bug fixes, documentation updates, minor improvements
@@ -50,33 +50,16 @@ Uses semantic versioning with optional git hash: `MAJOR.MINOR.PATCH[+git.SHORT_H
 - **MAJOR** (X.0.0): Breaking changes, incompatible API changes
 
 ### How to update version
-1. Update `__version_base__` in `swarm_provenance_uploader/__init__.py`
+1. Update `__version_base__` in `swarm_provenance_cli/__init__.py`
 2. Add the release to `CHANGELOG.md`
 3. The git hash suffix is added automatically at runtime, in a checkout only (see "Version format" above)
 
 ### Releasing
-1. On `development`, set `__version_base__` to the release version and move the `CHANGELOG.md` `[Unreleased]` entries under the new version.
-2. Merge `development` into `main`.
-3. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. The tag starts `.github/workflows/publish.yml`. Its build job fails, and nothing is published, when the tagged commit is not on `main`, when the tag without its `v` is not the built version, or when `twine check --strict` or `scripts/check_dist.py` finds a problem in the sdist or wheel. These checks catch mistakes; they are not a security boundary. PyPI binds only the workflow file name and the environment, so a person with write access could tag a commit on another branch whose `publish.yml` skips them.
-5. The publish job runs in the GitHub environment `pypi` and waits until a required reviewer approves the deployment in the workflow run. It then uploads to PyPI with trusted publishing (OIDC). No API token is stored anywhere. The required reviewers and the tag ruleset (setup steps 3 and 4) are the gates that control what is published.
-
-A version on PyPI cannot be replaced, so a wrong release needs a new version. To try the build first, run the workflow by hand (Actions > Publish > Run workflow): it builds and checks the packages, and with "testpypi" checked it also publishes them to TestPyPI. A manual run never publishes to PyPI.
-
-### Publishing to PyPI: one-time setup
-The workflow file name `publish.yml` and the environment names `pypi` and `testpypi` are part of the trust configuration: renaming any of them stops publishing until PyPI is updated.
-
-1. On PyPI, as the account that will own the project: Your account > Publishing > Add a new pending publisher > GitHub, with:
-   - PyPI Project Name: `swarm-provenance-cli`
-   - Owner: `datafund`
-   - Repository name: `swarm_provenance_CLI`
-   - Workflow name: `publish.yml`
-   - Environment name: `pypi`
-
-   The first successful publish creates the project. A pending publisher does not reserve the name until then.
-2. For dry runs, add the same pending publisher on TestPyPI (test.pypi.org, a separate account), with Environment name `testpypi`.
-3. On GitHub: Settings > Environments > New environment `pypi`. Required: add required reviewers (the maintainers who approve releases). With two or more maintainers, also check "Prevent self-review", so the person who pushed the tag cannot approve the release alone. Under Deployment branches and tags, allow only tags matching `v*.*.*`. Create `testpypi` too, without the tag rule (a manual run starts from a branch); reviewers are optional there. Neither environment needs secrets.
-4. Recommended: a tag ruleset (Settings > Rules > Rulesets > New tag ruleset) for tags matching `v*` that restricts creation, update and deletion, with only the maintainers in the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval.
+The full checklist, with the exact commands, is [docs/releasing.md](docs/releasing.md). It also covers the one-time PyPI and GitHub setup and troubleshooting. In short:
+1. A version PR into `development` sets `__version_base__` and dates the `CHANGELOG.md` section; then the release candidate is tested, including a free-tier smoke test on the production gateway.
+2. A release PR merges `development` into `main`. An admin runs `git fetch origin`, checks with `git log -1 origin/main` that it is the release PR's merge commit, then tags it with `git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`.
+3. The tag starts `.github/workflows/publish.yml`. A required reviewer approves the upload in the workflow run (**Review deployments** > **pypi** > **Approve and deploy**), and the job uploads to PyPI with trusted publishing.
+4. Then verify the install from PyPI, create the GitHub release and close the fixed issues. A version on PyPI cannot be replaced, so a wrong release needs a new version.
 
 ## Project overview
 
@@ -94,6 +77,8 @@ source .venv/bin/activate
 cp .env.example .env
 pip install -e .[testing]
 ```
+
+After pulling the package rename (#112), clean up an existing checkout: run `rm -rf swarm_provenance_uploader` (git leaves its ignored `__pycache__` bytecode directories behind), run `pip uninstall swarm-provenance-uploader` if the environment has an install from before 0.13.0, and run `pip install -e ".[x402,blockchain,testing]"` again. An editable install made before the rename keeps an import finder and a `swarm-prov-upload` script that point at the old package.
 
 ### Testing
 ```bash

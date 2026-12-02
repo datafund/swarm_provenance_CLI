@@ -5,11 +5,11 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-__version_base__ = "0.13.0"
+__version_base__ = "0.14.0"
 
-# The distribution name in this checkout's pyproject.toml (#112). The old name,
-# swarm-provenance-uploader, is not accepted: this file and pyproject.toml come
-# from the same commit, so an older checkout carries its own older check.
+# The distribution name in this checkout's pyproject.toml (#112). The name the
+# distribution had before 0.13.0 is not accepted: this file and pyproject.toml
+# come from the same commit, so an older checkout carries its own older check.
 _PROJECT_NAME = re.compile(r'(?m)^name\s*=\s*["\']swarm-provenance-cli["\']\s*$')
 
 

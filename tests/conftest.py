@@ -13,7 +13,7 @@ def _no_dotenv_notice(monkeypatch):
     on stderr does not mix into CliRunner output in a checkout that has a .env.
     tests/test_settings_source_notice.py runs the CLI in a subprocess, where
     config is loaded again and the real notice is checked."""
-    from swarm_provenance_uploader import config
+    from swarm_provenance_cli import config
 
     monkeypatch.setattr(config, "DOTENV_PATH", None)
     monkeypatch.setattr(config, "DOTENV_PAYMENT_SETTINGS", [])
@@ -22,7 +22,7 @@ def _no_dotenv_notice(monkeypatch):
 @pytest.fixture(autouse=True)
 def _clear_rpc_url_secrets():
     """ChainProvider registers RPC URL secrets in a module-level registry: start each test empty."""
-    from swarm_provenance_uploader.chain.redact import clear_url_secrets
+    from swarm_provenance_cli.chain.redact import clear_url_secrets
 
     clear_url_secrets()
     yield
@@ -36,7 +36,7 @@ def _no_gateway_version_lookup(monkeypatch):
     No test reaches a real gateway: the lookup answers None ("unknown")
     unless a test sets its own answer.
     """
-    from swarm_provenance_uploader import cli
+    from swarm_provenance_cli import cli
 
     monkeypatch.setattr(cli, "_gateway_x402_versions", lambda gateway_url, verbose=False: None,
                         raising=False)

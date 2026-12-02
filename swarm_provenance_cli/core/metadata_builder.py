@@ -1,5 +1,5 @@
 from typing import Optional
-from swarm_provenance_uploader.models import ProvenanceMetadata
+from swarm_provenance_cli.models import ProvenanceMetadata
 
 def create_provenance_metadata_object(
     base64_data: str,

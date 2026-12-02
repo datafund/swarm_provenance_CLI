@@ -3,8 +3,8 @@
 from decimal import Decimal
 import pytest
 import requests
-from swarm_provenance_uploader.core.gateway_client import GatewayClient
-from swarm_provenance_uploader.models import (
+from swarm_provenance_cli.core.gateway_client import GatewayClient
+from swarm_provenance_cli.models import (
     StampDetails,
     StampListResponse,
     WalletResponse,
@@ -394,7 +394,7 @@ class TestGatewayClientX402:
 
     def test_402_without_x402_enabled_raises_error(self, requests_mock):
         """Tests that 402 response raises PaymentRequiredError when x402 disabled."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/stamps/",
@@ -411,7 +411,7 @@ class TestGatewayClientX402:
 
     def test_402_error_includes_payment_options(self, requests_mock):
         """Tests that PaymentRequiredError includes payment options."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/stamps/",
@@ -468,7 +468,7 @@ class TestGatewayClientX402:
 
     def test_upload_data_402_without_x402(self, requests_mock):
         """Tests that upload_data handles 402 when x402 disabled."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/data/",
@@ -484,7 +484,7 @@ class TestGatewayClientX402:
     def test_payment_callback_called(self, requests_mock):
         """Tests that payment callback is called for confirmation."""
         from unittest.mock import MagicMock, patch
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         # First request returns 402
         requests_mock.post(
@@ -583,7 +583,7 @@ class TestGatewayClientX402:
     def test_auto_pay_exceeds_limit_calls_callback(self, requests_mock):
         """Tests that auto-pay calls callback when payment exceeds limit."""
         from unittest.mock import MagicMock, patch
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/stamps/",
@@ -637,7 +637,7 @@ class TestGatewayClientX402:
 
     def test_402_disabled_detail_wrapped(self, requests_mock):
         """Tests that x402-disabled path extracts amounts from detail-wrapped 402."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         wrapped_response = {"detail": self.SAMPLE_402_RESPONSE}
 
@@ -659,7 +659,7 @@ class TestGatewayClientX402:
 
     def test_402_non_json_response(self, requests_mock):
         """Tests handling of 402 with non-JSON response body."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/stamps/",
@@ -733,7 +733,7 @@ class TestGatewayClientPool:
 
     def test_get_pool_status_disabled(self, requests_mock):
         """Tests getting pool status when pool is disabled."""
-        from swarm_provenance_uploader.exceptions import PoolNotEnabledError
+        from swarm_provenance_cli.exceptions import PoolNotEnabledError
 
         requests_mock.get(
             "https://test.gateway.io/api/v1/pool/status",
@@ -822,7 +822,7 @@ class TestGatewayClientPool:
 
     def test_acquire_stamp_acquisition_fails(self, requests_mock):
         """Tests handling acquisition failure."""
-        from swarm_provenance_uploader.exceptions import PoolAcquisitionError
+        from swarm_provenance_cli.exceptions import PoolAcquisitionError
 
         # Acquisition fails
         requests_mock.post(
@@ -941,7 +941,7 @@ class TestGatewayClientPool:
 
     def test_check_stamp_health_not_found(self, requests_mock):
         """Tests stamp health check when stamp not found."""
-        from swarm_provenance_uploader.exceptions import StampNotFoundError
+        from swarm_provenance_cli.exceptions import StampNotFoundError
 
         requests_mock.get(
             f"https://test.gateway.io/api/v1/stamps/{DUMMY_STAMP}/check",
@@ -981,7 +981,7 @@ class TestGatewayClientNotary:
 
     def test_get_notary_info_disabled(self, requests_mock):
         """Tests getting notary info when disabled (404)."""
-        from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
+        from swarm_provenance_cli.exceptions import NotaryNotEnabledError
 
         requests_mock.get(
             "https://test.gateway.io/api/v1/notary/info",
@@ -1073,7 +1073,7 @@ class TestGatewayClientNotary:
 
     def test_upload_with_signing_notary_not_enabled(self, requests_mock):
         """Tests upload when notary not enabled."""
-        from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
+        from swarm_provenance_cli.exceptions import NotaryNotEnabledError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/data/",
@@ -1088,7 +1088,7 @@ class TestGatewayClientNotary:
 
     def test_upload_with_signing_notary_not_configured(self, requests_mock):
         """Tests upload when notary not configured."""
-        from swarm_provenance_uploader.exceptions import NotaryNotConfiguredError
+        from swarm_provenance_cli.exceptions import NotaryNotConfiguredError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/data/",
@@ -1103,7 +1103,7 @@ class TestGatewayClientNotary:
 
     def test_upload_with_signing_invalid_document(self, requests_mock):
         """Tests upload with invalid document format."""
-        from swarm_provenance_uploader.exceptions import InvalidDocumentFormatError
+        from swarm_provenance_cli.exceptions import InvalidDocumentFormatError
 
         requests_mock.post(
             "https://test.gateway.io/api/v1/data/",
@@ -1424,7 +1424,7 @@ class TestPaidRequestOutcome:
         assert err.network == "base-sepolia"
 
     def test_read_timeout_after_payment_is_outcome_unknown(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ReadTimeout}])
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -1434,7 +1434,7 @@ class TestPaidRequestOutcome:
         self._assert_identifies_payment(exc_info.value)
 
     def test_dropped_connection_after_payment_is_outcome_unknown(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ConnectionError}])
         with pytest.raises(PaymentOutcomeUnknownError):
@@ -1442,7 +1442,7 @@ class TestPaidRequestOutcome:
 
     def test_connect_timeout_after_payment_is_plain_failure(self, paying_client, requests_mock):
         """Never connected, so the payment was never sent: not an unknown outcome."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ConnectTimeout}])
         with pytest.raises(ConnectionError) as exc_info:
@@ -1451,7 +1451,7 @@ class TestPaidRequestOutcome:
 
     @pytest.mark.parametrize("status", [500, 502, 504])
     def test_5xx_after_payment_is_outcome_unknown(self, paying_client, requests_mock, status):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": status, "text": "Bad gateway"}])
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -1460,7 +1460,7 @@ class TestPaidRequestOutcome:
         self._assert_identifies_payment(exc_info.value)
 
     def test_delivery_failed_after_payment_is_settled(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 500,
@@ -1478,7 +1478,7 @@ class TestPaidRequestOutcome:
         self._assert_identifies_payment(err)
 
     def test_settled_not_delivered_header_on_4xx_is_settled(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {
             "status_code": 400, "json": {"detail": "Stamp not usable"},
@@ -1489,7 +1489,7 @@ class TestPaidRequestOutcome:
         assert exc_info.value.transaction == TX_HASH
 
     def test_402_after_payment_is_rejected(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 402,
@@ -1505,7 +1505,7 @@ class TestPaidRequestOutcome:
             paying_client.purchase_stamp()
 
     def test_unknown_transaction_placeholder_dropped(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 500, "json": {"code": "DELIVERY_FAILED_AFTER_PAYMENT"},
@@ -1543,7 +1543,7 @@ class TestPurchasePending:
     }
 
     def test_202_raises_pending_without_validation_error(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 202, "json": self.PENDING}])
         with pytest.raises(StampPurchasePendingError) as exc_info:
@@ -1559,7 +1559,7 @@ class TestPurchasePending:
 
     def test_gateway_text_is_sanitized(self, paying_client, requests_mock):
         """The pending report is printed in full: gateway text must not redraw it (#151)."""
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         body = dict(self.PENDING, message="Pending\x1b[2K\x1b[1A\u202e" + "m" * 500,
                     label="x402\x1b[8m-abc", transaction=TX_HASH + "\x1b[2J")
@@ -1575,7 +1575,7 @@ class TestPurchasePending:
         assert err.transaction == TX_HASH + " [2J"
 
     def test_control_only_message_falls_back_to_default(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         body = dict(self.PENDING, message="\x1b\r\n\u200b")
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 202, "json": body}])
@@ -1583,7 +1583,7 @@ class TestPurchasePending:
             paying_client.purchase_stamp()
 
     def test_non_string_transaction_is_ignored(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         body = dict(self.PENDING, transaction={"hash": "0x" + "ee" * 32})
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
@@ -1594,7 +1594,7 @@ class TestPurchasePending:
 
     def test_header_transaction_is_sanitized(self, paying_client, requests_mock):
         """Without a body transaction, the header's is the one the report prints (#151)."""
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         body = {k: v for k, v in self.PENDING.items() if k != "transaction"}
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
@@ -1607,7 +1607,7 @@ class TestPurchasePending:
     @pytest.mark.parametrize("depth", ["17\x1b[8m", True, 17.5, [17]])
     def test_depth_other_than_int_is_dropped(self, paying_client, requests_mock, depth):
         """The report prints Depth just before the warning: only an int is kept (#151)."""
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         body = dict(self.PENDING, depth=depth)
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 202, "json": body}])
@@ -1663,7 +1663,7 @@ class TestPaidRequestTimeouts:
 # --- Hard auto-pay cap and confirmation (#128) ---
 
 def _option(amount="50000", network="base-sepolia"):
-    from swarm_provenance_uploader.models import X402PaymentOption
+    from swarm_provenance_cli.models import X402PaymentOption
 
     return X402PaymentOption(
         scheme="exact", network=network, maxAmountRequired=amount, resource="/api/v1/stamps/",
@@ -1696,7 +1696,7 @@ def _client_with(mock_x402, **kwargs):
 
 class TestAutoPayHardCap:
     def test_above_cap_without_callback_refuses_before_signing(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="5000000")  # $5
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "json": {"batchID": DUMMY_STAMP}}])
@@ -1710,7 +1710,7 @@ class TestAutoPayHardCap:
         assert requests_mock.call_count == 1  # never retried with a payment
 
     def test_just_above_cap_refused(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="1000001")  # $1.000001
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1759,7 +1759,7 @@ class TestAutoPayHardCap:
         mock_x402.sign_payment.assert_called_once()
 
     def test_one_unit_above_inexact_float_cap_refused(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="290001")  # $0.290001
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1789,7 +1789,7 @@ class TestAutoPayHugeLimit:
     @pytest.mark.parametrize("limit", ["1e22", "10000000000000000000000.000000"])
     def test_one_unit_above_28_digit_limit_refused(self, mock_x402, requests_mock, limit):
         """The amount side is exact too: 10**28 + 1 units is not rounded down to the limit."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount=str(10**28 + 1))
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1812,7 +1812,7 @@ class TestAutoPayHugeLimit:
         mock_x402.sign_payment.assert_called_once()
 
     def test_refusal_message_with_huge_limit(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="1" + "0" * 40)  # 1e34 USD
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1826,7 +1826,7 @@ class TestAutoPayHugeLimit:
 
     def test_refusal_message_shows_every_limit_decimal(self, mock_x402, requests_mock):
         """0.2999999 is not shown as $0.300000 next to a $0.300000 payment."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="300000")
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1839,7 +1839,7 @@ class TestAutoPayHugeLimit:
         mock_x402.sign_payment.assert_not_called()
 
     def test_refusal_message_keeps_six_decimals(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="5000000")
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1852,7 +1852,7 @@ class TestAutoPayHugeLimit:
 
     def test_refusal_message_with_tiny_limit_is_short(self, mock_x402, requests_mock):
         """#236: a limit such as 1e-100000000 is shown in scientific notation, not as 100 MB of zeros."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="50000")
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -1885,7 +1885,7 @@ class TestFormatAutoPayLimit:
         ("1.2345e-40", "1.2345E-40"),
     ])
     def test_format(self, limit, expected):
-        from swarm_provenance_uploader.core.gateway_client import (
+        from swarm_provenance_cli.core.gateway_client import (
             format_auto_pay_limit, parse_auto_pay_limit)
 
         assert format_auto_pay_limit(parse_auto_pay_limit(limit)) == expected
@@ -1893,7 +1893,7 @@ class TestFormatAutoPayLimit:
     @pytest.mark.parametrize("limit", ["1e-16", "3.1415926535e-20", "1e-100000000"])
     def test_scientific_form_is_exact(self, limit):
         from decimal import Decimal
-        from swarm_provenance_uploader.core.gateway_client import (
+        from swarm_provenance_cli.core.gateway_client import (
             format_auto_pay_limit, parse_auto_pay_limit)
 
         value = parse_auto_pay_limit(limit)
@@ -1907,7 +1907,7 @@ class TestAutoPayLimitValidation:
                                        "1e", ".", "", " ", "0x10", "1/2", "Infinity", "sNaN"])
     def test_only_plain_ascii_numbers_accepted(self, limit):
         """Underscores and non-ASCII digits, which Decimal() accepts, are refused (0_30 was read as 30)."""
-        from swarm_provenance_uploader.core.gateway_client import parse_auto_pay_limit
+        from swarm_provenance_cli.core.gateway_client import parse_auto_pay_limit
 
         with pytest.raises(ValueError, match="x402_max_auto_pay_usd must be a number"):
             parse_auto_pay_limit(limit)
@@ -1916,7 +1916,7 @@ class TestAutoPayLimitValidation:
                                               ("5.", "5"), ("+1", "1"), ("1e3", "1E+3"),
                                               ("2.5E-2", "0.025"), ("-0", "0")])
     def test_plain_numbers_accepted(self, limit, value):
-        from swarm_provenance_uploader.core.gateway_client import parse_auto_pay_limit
+        from swarm_provenance_cli.core.gateway_client import parse_auto_pay_limit
 
         assert parse_auto_pay_limit(limit) == Decimal(value)
 
@@ -1938,7 +1938,7 @@ class TestAutoPayLimitValidation:
 
     def test_limit_beyond_28_digits_is_exact(self):
         """No rounding to the default 28-digit Decimal precision."""
-        from swarm_provenance_uploader.core.gateway_client import parse_auto_pay_limit
+        from swarm_provenance_cli.core.gateway_client import parse_auto_pay_limit
 
         raw = "0.2999999999999999999999999999999"
         assert str(parse_auto_pay_limit(raw)) == raw
@@ -2000,7 +2000,7 @@ class TestPaymentSentHook:
         assert sent[0]["transaction"] == TX_HASH
 
     def test_hook_called_when_outcome_unknown(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         sent = []
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ReadTimeout}])
@@ -2013,7 +2013,7 @@ class TestPaymentSentHook:
         assert len(sent) == 1
 
     def test_hook_not_called_when_payment_rejected(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         sent = []
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, PAYMENT_REQUIRED])
@@ -2045,7 +2045,7 @@ class TestPaymentSentHook:
             "503-capacity", "503-spend-ceiling", "500-not-charged", "502-verify-failed"])
     def test_hook_not_called_when_refused_before_settlement(self, mock_x402, requests_mock, status, body):
         """#215: an answer the gateway sends before settling was not paid for."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         sent = []
         requests_mock.patch(f"{GW}/api/v1/stamps/{DUMMY_STAMP}/extend",
@@ -2085,7 +2085,7 @@ class TestPaymentSentHook:
     ], ids=["409-settled", "400-settled", "500-delivery-failed", "502", "503-other",
             "502-verify-failed-settled", "502-settlement-unavailable", "402-settled"])
     def test_hook_still_called_when_possibly_charged(self, mock_x402, requests_mock, answer, error):
-        from swarm_provenance_uploader import exceptions as exc
+        from swarm_provenance_cli import exceptions as exc
 
         sent = []
         requests_mock.patch(f"{GW}/api/v1/stamps/{DUMMY_STAMP}/extend", [PAYMENT_REQUIRED, answer])
@@ -2114,7 +2114,7 @@ class TestPaymentSentHook:
 class TestInsecureGatewayWarning:
     @pytest.mark.parametrize("url", ["http://gateway.example.com", "http://10.0.0.5:8000"])
     def test_plain_http_with_x402_warns(self, url):
-        from swarm_provenance_uploader.exceptions import InsecureGatewayWarning
+        from swarm_provenance_cli.exceptions import InsecureGatewayWarning
 
         with pytest.warns(InsecureGatewayWarning):
             GatewayClient(base_url=url, x402_enabled=True)
@@ -2128,7 +2128,7 @@ class TestInsecureGatewayWarning:
     ])
     def test_no_warning(self, url, x402):
         import warnings
-        from swarm_provenance_uploader.exceptions import InsecureGatewayWarning
+        from swarm_provenance_cli.exceptions import InsecureGatewayWarning
 
         with warnings.catch_warnings():
             warnings.simplefilter("error", InsecureGatewayWarning)
@@ -2147,7 +2147,7 @@ class TestPaymentDescription:
         assert seen == ['POST /api/v1/stamps/ (gateway says: "Stamp purchase")']
 
     def test_gateway_text_sanitized_and_truncated(self):
-        from swarm_provenance_uploader.models import X402PaymentOption
+        from swarm_provenance_cli.models import X402PaymentOption
 
         option = X402PaymentOption(
             scheme="exact", network="base-sepolia", maxAmountRequired="1", resource="/x",
@@ -2159,7 +2159,7 @@ class TestPaymentDescription:
         assert len(described) < 130
 
     def test_no_gateway_description(self):
-        from swarm_provenance_uploader.models import X402PaymentOption
+        from swarm_provenance_cli.models import X402PaymentOption
 
         option = X402PaymentOption(scheme="exact", network="base-sepolia", maxAmountRequired="1",
                                    resource="/x", payTo=PAY_TO)
@@ -2172,7 +2172,7 @@ class TestExpectedPayToPassedThrough:
 
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_private_key="0x" + "a" * 64,
                                x402_expected_pay_to=PAY_TO)
-        with patch("swarm_provenance_uploader.core.x402_client.X402Client") as cls:
+        with patch("swarm_provenance_cli.core.x402_client.X402Client") as cls:
             client._get_x402_client()
         assert cls.call_args.kwargs["expected_pay_to"] == PAY_TO
 
@@ -2181,7 +2181,7 @@ class TestPaidRequestOutcomeReviewCases:
     """Cases from the #127 review: interrupts, unreadable success, not-charged 5xx."""
 
     def test_keyboard_interrupt_after_payment_is_outcome_unknown(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"exc": KeyboardInterrupt}])
         with pytest.raises(PaymentOutcomeUnknownError, match="Interrupted") as exc_info:
@@ -2189,7 +2189,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert exc_info.value.nonce == NONCE
 
     def test_valid_before_extracted(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ReadTimeout}])
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -2198,7 +2198,7 @@ class TestPaidRequestOutcomeReviewCases:
 
     @pytest.mark.parametrize("body", [{"text": "<html>proxy page</html>"}, {"json": {"unexpected": True}}])
     def test_unreadable_success_after_payment_is_settled(self, paying_client, requests_mock, body):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, dict(status_code=201, **body)])
         with pytest.raises(PaymentSettledNotDeliveredError, match="could not be read") as exc_info:
@@ -2208,7 +2208,7 @@ class TestPaidRequestOutcomeReviewCases:
     @pytest.mark.parametrize("call", ["purchase", "extend", "pool", "upload"])
     def test_unreadable_success_after_payment_is_result_unreadable(self, paying_client, requests_mock, call):
         """#216: a paid 2xx with an unreadable body is its own case, still a settled-not-delivered one."""
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             PaymentResultUnreadableError, PaymentSettledNotDeliveredError)
 
         answer = {"status_code": 201, "text": "<html>proxy page</html>"}
@@ -2237,7 +2237,7 @@ class TestPaidRequestOutcomeReviewCases:
     ])
     def test_unreadable_purchase_keeps_the_label_prefix(self, paying_client, requests_mock, kwargs, prefix):
         """#216: the gateway names a paid batch <label>-<suffix> or paid-<suffix> (swarm_connect stamps.py)."""
-        from swarm_provenance_uploader.exceptions import PaymentResultUnreadableError
+        from swarm_provenance_cli.exceptions import PaymentResultUnreadableError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "text": "<html>"}])
         with pytest.raises(PaymentResultUnreadableError) as exc_info:
@@ -2248,7 +2248,7 @@ class TestPaidRequestOutcomeReviewCases:
 
     def test_unreadable_purchase_with_label_gives_its_prefix(self, paying_client, requests_mock):
         """A library call of purchase_stamp(label=...) gets "<label>-" (swarm_connect stamps.py:813-814)."""
-        from swarm_provenance_uploader.exceptions import PaymentResultUnreadableError
+        from swarm_provenance_cli.exceptions import PaymentResultUnreadableError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 201, "text": "<html>"}])
         with pytest.raises(PaymentResultUnreadableError) as exc_info:
@@ -2257,7 +2257,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert not hasattr(exc_info.value, "depth")
 
     def test_unreadable_pool_acquire_has_no_label(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentResultUnreadableError
+        from swarm_provenance_cli.exceptions import PaymentResultUnreadableError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, {"status_code": 200, "text": "<html>"}])
         with pytest.raises(PaymentResultUnreadableError) as exc_info:
@@ -2265,7 +2265,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert exc_info.value.label_prefix is None
 
     def test_settled_not_delivered_answer_is_not_result_unreadable(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             PaymentResultUnreadableError, PaymentSettledNotDeliveredError)
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
@@ -2281,21 +2281,21 @@ class TestPaidRequestOutcomeReviewCases:
             GatewayClient(base_url=GW).purchase_stamp()
 
     def test_paid_upload_without_reference_is_settled(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {"status_code": 200, "json": {"message": "ok"}}])
         with pytest.raises(PaymentSettledNotDeliveredError):
             paying_client.upload_data(b"x", DUMMY_STAMP)
 
     def test_paid_signed_upload_without_reference_is_settled(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {"status_code": 200, "json": {}}])
         with pytest.raises(PaymentSettledNotDeliveredError):
             paying_client.upload_data_with_signing(b"{}", DUMMY_STAMP)
 
     def test_paid_manifest_without_reference_is_settled(self, paying_client, requests_mock, tmp_path):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         tar = tmp_path / "c.tar"
         tar.write_bytes(b"tar")
@@ -2309,7 +2309,7 @@ class TestPaidRequestOutcomeReviewCases:
 
     def test_paid_pool_acquire_success_false_is_settled(self, mock_x402, requests_mock):
         """#209: the gateway settles a paid 2xx, so success:false means paid and not delivered."""
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             PaymentResultUnreadableError, PaymentSettledNotDeliveredError, PoolAcquisitionError)
 
         sent = []
@@ -2341,7 +2341,7 @@ class TestPaidRequestOutcomeReviewCases:
     ])
     def test_paid_pool_acquire_success_false_message_ends_in_one_period(
             self, paying_client, requests_mock, message, expected):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = {"status_code": 200, "json": {"success": False, "message": message, "fallback_used": False}}
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, answer])
@@ -2352,7 +2352,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert ".." not in text and "!." not in text and "?." not in text
 
     def test_unpaid_pool_acquire_success_false_message_ends_in_one_period(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PoolAcquisitionError
+        from swarm_provenance_cli.exceptions import PoolAcquisitionError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", json={
             "success": False, "message": "Not acquired.", "fallback_used": False})
@@ -2363,7 +2363,7 @@ class TestPaidRequestOutcomeReviewCases:
 
     def test_paid_pool_acquire_success_false_truncated_message_gets_no_period(self, paying_client, requests_mock):
         """A message cut to length ends in an ellipsis, with no period after it (#209)."""
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = {"status_code": 200, "json": {"success": False, "message": "x" * 5000, "fallback_used": False}}
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, answer])
@@ -2374,7 +2374,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert "\u2026." not in text
 
     def test_paid_pool_acquire_success_false_long_message_is_cut(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = {"status_code": 200, "json": {"success": False, "message": "x" * 5000, "fallback_used": False}}
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, answer])
@@ -2383,7 +2383,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert len(str(exc_info.value)) < 600
 
     def test_unpaid_pool_acquire_success_false_message_is_sanitized(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PoolAcquisitionError
+        from swarm_provenance_cli.exceptions import PoolAcquisitionError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", **self.POOL_NOT_ACQUIRED)
         with pytest.raises(PoolAcquisitionError) as exc_info:
@@ -2393,7 +2393,7 @@ class TestPaidRequestOutcomeReviewCases:
         assert "No [2K stamp handed over" in text
 
     def test_pool_acquire_timeout_after_payment_is_outcome_unknown(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, {"exc": requests.exceptions.ReadTimeout}])
         with pytest.raises(PaymentOutcomeUnknownError):
@@ -2404,7 +2404,7 @@ class TestPaidRequestOutcomeReviewCases:
         (500, {"detail": "Internal server error. You were not charged."}),
     ])
     def test_not_charged_5xx_is_plain_failure(self, paying_client, requests_mock, status, body):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": status, "json": body}])
         with pytest.raises(ConnectionError) as exc_info:
@@ -2489,7 +2489,7 @@ class TestGenericGateway5xxStaysPossiblyCharged:
 
     @pytest.mark.parametrize("call,answer", GENERIC_5XX, ids=GENERIC_5XX_IDS)
     def test_without_header_is_outcome_unknown_and_counted(self, mock_x402, requests_mock, call, answer):
-        from swarm_provenance_uploader.exceptions import (
+        from swarm_provenance_cli.exceptions import (
             PaymentOutcomeUnknownError, PaymentSettledNotDeliveredError)
 
         err, sent = self._run(mock_x402, requests_mock, call, answer)
@@ -2500,7 +2500,7 @@ class TestGenericGateway5xxStaysPossiblyCharged:
 
     @pytest.mark.parametrize("call,answer", GENERIC_5XX, ids=GENERIC_5XX_IDS)
     def test_with_settled_header_is_settled_and_counted(self, mock_x402, requests_mock, call, answer):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = dict(answer, headers={"X-Payment-Status": "settled_not_delivered",
                                        "X-Payment-Transaction": TX_HASH})
@@ -2517,7 +2517,7 @@ class TestNotChargedBeforeSettlement:
         SPEND_CEILING_503, SPEND_BUDGET_UNAVAILABLE_503, PRICING_FAILED_503, FACILITATOR_VERIFY_FAILED_502,
     ], ids=["spend-ceiling", "spend-budget-unavailable", "pricing-failed", "verify-failed"])
     def test_purchase_answer_is_plain_failure(self, paying_client, requests_mock, answer):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, answer])
         with pytest.raises(ConnectionError) as exc_info:
@@ -2529,7 +2529,7 @@ class TestNotChargedBeforeSettlement:
         FACILITATOR_VERIFY_FAILED_502,
     ], ids=["spend-ceiling", "spend-budget-unavailable", "bee-price-zero", "pricing-failed", "verify-failed"])
     def test_extend_answer_is_plain_failure(self, paying_client, requests_mock, answer):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.patch(f"{GW}/api/v1/stamps/{DUMMY_STAMP}/extend", [PAYMENT_REQUIRED, answer])
         with pytest.raises(ConnectionError) as exc_info:
@@ -2538,7 +2538,7 @@ class TestNotChargedBeforeSettlement:
 
     def test_pool_allowance_unavailable_is_plain_failure(self, mock_x402, requests_mock):
         """swarm_connect pool.py raises it for a paid acquire on a test network, before settle_payment."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         sent = []
         requests_mock.post(f"{GW}/api/v1/pool/acquire", [PAYMENT_REQUIRED, _gateway_503({
@@ -2562,7 +2562,7 @@ class TestNotChargedBeforeSettlement:
 
     def test_spend_ceiling_without_envelope_is_plain_failure(self, paying_client, requests_mock):
         """An older gateway sends the code only under detail."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 503, "json": {"detail": {"code": "GATEWAY_DAILY_SPEND_CEILING", "message": "x"}}}])
@@ -2578,7 +2578,7 @@ class TestNotChargedBeforeSettlement:
         {"status_code": 504, "text": "Gateway Timeout"},
     ], ids=["other-code", "other-text", "other-detail", "502", "504"])
     def test_other_5xx_is_still_outcome_unknown(self, paying_client, requests_mock, answer):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, answer])
         with pytest.raises(PaymentOutcomeUnknownError):
@@ -2586,7 +2586,7 @@ class TestNotChargedBeforeSettlement:
 
     def test_not_charged_code_with_settled_header_is_settled(self, paying_client, requests_mock):
         """The gateway's own settled_not_delivered header wins over the code."""
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = dict(SPEND_CEILING_503, headers={
             "X-Payment-Status": "settled_not_delivered", "X-Payment-Transaction": TX_HASH})
@@ -2600,7 +2600,7 @@ class TestHardCapReviewCases:
     """Cases from the #128 review."""
 
     def test_huge_amount_does_not_overflow_and_is_refused(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         mock_x402.select_payment_option.return_value = _option(amount="9" * 400)
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED])
@@ -2651,7 +2651,7 @@ class TestPresentationReviewCases:
         assert seen[0].startswith("POST /api/v1/stamps/ ")
 
     def test_bidi_and_zero_width_characters_stripped(self):
-        from swarm_provenance_uploader.core.gateway_client import _sanitize_gateway_text
+        from swarm_provenance_cli.core.gateway_client import _sanitize_gateway_text
 
         cleaned = _sanitize_gateway_text("abc\u202eevil\u200bX\u2066y\ufeff")
         for ch in "\u202e\u200b\u2066\ufeff":
@@ -2659,13 +2659,13 @@ class TestPresentationReviewCases:
 
     @pytest.mark.parametrize("url", ["http://127.0.0.2:8000", "http://LOCALHOST:8000", "http://[::1]:8000"])
     def test_loopback_variants_not_insecure(self, url):
-        from swarm_provenance_uploader.core.gateway_client import is_insecure_gateway_url
+        from swarm_provenance_cli.core.gateway_client import is_insecure_gateway_url
 
         assert not is_insecure_gateway_url(url)
 
     @pytest.mark.parametrize("url", ["http://localhost.evil.com", "HTTP://gateway.example.com", "http://128.0.0.1"])
     def test_non_loopback_insecure(self, url):
-        from swarm_provenance_uploader.core.gateway_client import is_insecure_gateway_url
+        from swarm_provenance_cli.core.gateway_client import is_insecure_gateway_url
 
         assert is_insecure_gateway_url(url)
 
@@ -2720,7 +2720,7 @@ def idem_x402(mock_x402):
 
 @pytest.fixture
 def no_sleep(mocker):
-    return mocker.patch("swarm_provenance_uploader.core.gateway_client.time.sleep")
+    return mocker.patch("swarm_provenance_cli.core.gateway_client.time.sleep")
 
 
 def _sent_payments(requests_mock):
@@ -2769,7 +2769,7 @@ class TestIdempotencyKeyRetries:
         assert sent[2][1] != sent[1][1]   # rotated after the timeout
 
     def test_signatures_per_operation_capped(self, idem_x402, requests_mock, no_sleep):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         timeout = {"exc": requests.exceptions.ReadTimeout}
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -2795,7 +2795,7 @@ class TestIdempotencyKeyRetries:
         {"status_code": 400, "json": {"detail": "bad request"}},
     ])
     def test_non_idempotency_answer_after_unknown_attempt_reports_it(self, idem_x402, requests_mock, no_sleep, answer):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         sent = []
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -2806,7 +2806,7 @@ class TestIdempotencyKeyRetries:
         assert [p["nonce"] for p in sent] == [NONCES[0]]  # and it is counted
 
     def test_interrupt_while_waiting_reports_outstanding(self, idem_x402, requests_mock, no_sleep):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         no_sleep.side_effect = [None, KeyboardInterrupt]  # Ctrl-C during the wait after the timeout
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -2816,7 +2816,7 @@ class TestIdempotencyKeyRetries:
         assert exc_info.value.nonce == NONCES[0]
 
     def test_replayed_answer_drops_unused_nonce(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         replay = {"status_code": 500, "headers": {"Idempotent-Replayed": "true", "X-Payment-Transaction": TX_HASH},
                   "json": {"code": "DELIVERY_FAILED_AFTER_PAYMENT", "transaction": TX_HASH}}
@@ -2851,7 +2851,7 @@ class TestIdempotencyKeyRetries:
         assert result == DUMMY_STAMP
 
     def test_unavailable_exhausted_is_not_charged(self, idem_x402, requests_mock, no_sleep):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         retries = GatewayClient.IDEMPOTENCY_UNAVAILABLE_RETRIES
         with pytest.raises(PaymentRejectedError, match="Nothing was charged"):
@@ -2859,7 +2859,7 @@ class TestIdempotencyKeyRetries:
         assert len(_sent_payments(requests_mock)) == retries + 1
 
     def test_in_progress_past_window_is_outcome_unknown(self, idem_x402, requests_mock, no_sleep, monkeypatch):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         monkeypatch.setattr(GatewayClient, "IDEMPOTENT_RETRY_WINDOW", 0)
         with pytest.raises(PaymentOutcomeUnknownError, match="still running") as exc_info:
@@ -2876,7 +2876,7 @@ class TestIdempotencyKeyRetries:
 
     def test_first_timeout_not_retried_automatically(self, idem_x402, requests_mock, no_sleep):
         """Until the gateway shows it honours the key, a retry could pay twice."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
             self._purchase(idem_x402, requests_mock, [{"exc": requests.exceptions.ReadTimeout}, CREATED])
@@ -2900,7 +2900,7 @@ class TestIdempotencyStopCodes:
         return exc_info.value
 
     def test_settlement_unknown_names_original_nonce(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         original = "0x" + "f" * 64
         err = self._stop(idem_x402, requests_mock,
@@ -2910,7 +2910,7 @@ class TestIdempotencyStopCodes:
         assert not err.settled
 
     def test_settled_pending_names_transaction(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         err = self._stop(idem_x402, requests_mock,
                          _idem("IDEMPOTENCY_KEY_SETTLED_PENDING", transaction=TX_HASH), PaymentSettledNotDeliveredError)
@@ -2919,7 +2919,7 @@ class TestIdempotencyStopCodes:
 
     def test_settlement_unknown_nonce_is_sanitized(self, idem_x402, requests_mock):
         """Gateway identifiers are printed in the do-not-re-run report (#151)."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         original = "0x" + "f" * 64
         err = self._stop(idem_x402, requests_mock,
@@ -2928,7 +2928,7 @@ class TestIdempotencyStopCodes:
         assert err.nonce == original + " [8m"
 
     def test_settled_pending_transaction_is_sanitized(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         answer = _idem("IDEMPOTENCY_KEY_SETTLED_PENDING", transaction=TX_HASH + "\x1b[2J\u200b")
         answer["headers"].pop("X-Payment-Transaction")  # the body value is the one read first
@@ -2936,14 +2936,14 @@ class TestIdempotencyStopCodes:
         assert err.transaction == TX_HASH + " [2J"
 
     def test_non_string_nonce_falls_back_to_ours(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         err = self._stop(idem_x402, requests_mock,
                          _idem("IDEMPOTENCY_KEY_SETTLEMENT_UNKNOWN", nonce=["0x1"]), PaymentOutcomeUnknownError)
         assert err.nonce == NONCES[0]
 
     def test_delivered_not_stored_is_its_own_error(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentDeliveredNotStoredError
+        from swarm_provenance_cli.exceptions import PaymentDeliveredNotStoredError
 
         err = self._stop(idem_x402, requests_mock,
                          _idem("IDEMPOTENCY_KEY_DELIVERED_NOT_STORED", transaction=TX_HASH),
@@ -2952,7 +2952,7 @@ class TestIdempotencyStopCodes:
         assert "succeeded and was paid once" in str(err)
 
     def test_reused_generated_key_says_client_bug(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+        from swarm_provenance_cli.exceptions import IdempotencyKeyError
 
         err = self._stop(idem_x402, requests_mock, _idem("IDEMPOTENCY_KEY_REUSED", 422), IdempotencyKeyError)
         assert "bug" in str(err) and "not in your input" in str(err)
@@ -2960,21 +2960,21 @@ class TestIdempotencyStopCodes:
 
     def test_reused_key_not_chosen_by_user_says_client_bug(self, idem_x402, requests_mock):
         """The CLI always passes its own key; that alone must not blame the user."""
-        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+        from swarm_provenance_cli.exceptions import IdempotencyKeyError
 
         err = self._stop(idem_x402, requests_mock, _idem("IDEMPOTENCY_KEY_REUSED", 422), IdempotencyKeyError,
                          idempotency_key="generated", idempotency_key_given=False)
         assert "bug" in str(err) and "--idempotency-key" not in str(err)
 
     def test_reused_given_key_names_the_option(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+        from swarm_provenance_cli.exceptions import IdempotencyKeyError
 
         err = self._stop(idem_x402, requests_mock, _idem("IDEMPOTENCY_KEY_REUSED", 422), IdempotencyKeyError,
                          idempotency_key="mine")
         assert "--idempotency-key" in str(err)
 
     def test_invalid_key(self, idem_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+        from swarm_provenance_cli.exceptions import IdempotencyKeyError
 
         err = self._stop(idem_x402, requests_mock, _idem("IDEMPOTENCY_KEY_INVALID", 400), IdempotencyKeyError)
         assert err.code == "IDEMPOTENCY_KEY_INVALID"
@@ -3043,7 +3043,7 @@ class TestIdempotencyPaymentTotal:
     ])
     def test_settled_answer_after_timeout_reports_timed_out_nonce(self, idem_x402, requests_mock, no_sleep,
                                                                   code, error_name):
-        from swarm_provenance_uploader import exceptions
+        from swarm_provenance_cli import exceptions
 
         sent = []
         requests_mock.post(f"{GW}/api/v1/stamps/", [
@@ -3077,7 +3077,7 @@ class TestReplayAfterOutstandingAttempt:
         return exc_info.value
 
     def test_replayed_purchase_pending_names_timed_out_nonce(self, idem_x402, requests_mock, no_sleep):
-        from swarm_provenance_uploader.exceptions import StampPurchasePendingError
+        from swarm_provenance_cli.exceptions import StampPurchasePendingError
 
         pending = {"status_code": 202, "headers": {"Idempotent-Replayed": "true"},
                    "json": dict(TestPurchasePending.PENDING)}
@@ -3086,7 +3086,7 @@ class TestReplayAfterOutstandingAttempt:
         assert err.transaction == TX_HASH
 
     def test_replayed_unreadable_success_names_timed_out_nonce(self, idem_x402, requests_mock, no_sleep):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         unreadable = {"status_code": 201, "text": "<html>proxy page</html>",
                       "headers": {"Idempotent-Replayed": "true", "X-Payment-Transaction": TX_HASH}}
@@ -3117,7 +3117,7 @@ class TestIdempotencyVerificationCases:
     def test_failed_payment_response_after_unknown_attempt_reports_it(self, idem_x402, requests_mock, no_sleep):
         import base64
         import json
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         failed = {"status_code": 200, "json": {"batchID": DUMMY_STAMP}, "headers": {
             "x-payment-response": base64.b64encode(json.dumps({"success": False, "errorReason": "x"}).encode()).decode()}}
@@ -3167,7 +3167,7 @@ class TestGatewayErrorMessages:
         assert "for url" not in text
 
     def test_cause_is_http_error_that_keeps_the_response(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import GatewayHTTPError
+        from swarm_provenance_cli.exceptions import GatewayHTTPError
 
         requests_mock.post(f"{GW}/api/v1/data/", status_code=403, json=_envelope(
             "STAMP_OWNERSHIP_DENIED", "Not yours."))
@@ -3193,7 +3193,7 @@ class TestGatewayErrorMessages:
             client.extend_stamp(DUMMY_STAMP, 1)
 
     def test_pool_allowance_exhausted(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PoolAcquisitionError
+        from swarm_provenance_cli.exceptions import PoolAcquisitionError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=429, json=_envelope(
             "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "Daily allowance used up.", resets_at="tomorrow"))
@@ -3381,7 +3381,7 @@ class TestGatewayErrorMessages:
 
     def test_special_cases_unchanged(self, requests_mock):
         """404 mappings still apply before the generic error."""
-        from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
+        from swarm_provenance_cli.exceptions import NotaryNotEnabledError
 
         requests_mock.get(f"{GW}/api/v1/stamps/{DUMMY_STAMP}", status_code=404, json=_envelope(
             "HTTP_404", "Not Found"))
@@ -3393,7 +3393,7 @@ class TestGatewayErrorMessages:
             client.get_notary_info()
 
     def test_notary_code_mapping_unchanged(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import NotaryNotEnabledError
+        from swarm_provenance_cli.exceptions import NotaryNotEnabledError
 
         requests_mock.post(f"{GW}/api/v1/data/", status_code=400, json=_envelope(
             "NOTARY_NOT_ENABLED", "Notary is off."))
@@ -3416,7 +3416,7 @@ class TestPaidFailureMessages:
     """Paid-path failures show the gateway code; gateway text is sanitised (#139, part of #151)."""
 
     def test_settlement_failed_shows_code(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 402,
@@ -3431,7 +3431,7 @@ class TestPaidFailureMessages:
                                   "The payment could not be settled (insufficient_funds).")
 
     def test_rejected_without_code_keeps_old_text(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 402, "json": {"error": "authorization expired"}}])
@@ -3441,7 +3441,7 @@ class TestPaidFailureMessages:
         assert str(exc.value) == "The gateway did not accept the payment: authorization expired"
 
     def test_rejected_text_is_sanitized(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRejectedError
+        from swarm_provenance_cli.exceptions import PaymentRejectedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 402,
@@ -3454,7 +3454,7 @@ class TestPaidFailureMessages:
         assert "evil" in text and "BAD" in text
 
     def test_outcome_unknown_suffix_is_sanitized(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 502, "json": {"code": "X", "message": "boom\x1b[2J\u202e"}}])
@@ -3466,7 +3466,7 @@ class TestPaidFailureMessages:
         assert "\x1b" not in text and "\u202e" not in text
 
     def test_settled_not_delivered_suffix_is_sanitized(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {
             "status_code": 500,
@@ -3480,7 +3480,7 @@ class TestPaidFailureMessages:
 
     def test_outcome_unknown_header_transaction_is_sanitized(self, paying_client, requests_mock):
         """The settlement transaction is printed in the do-not-re-run report (#151)."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 502, "json": {"code": "X", "message": "boom"},
@@ -3493,7 +3493,7 @@ class TestPaidFailureMessages:
     def test_settled_not_delivered_receipt_transaction_is_sanitized(self, paying_client, requests_mock):
         import base64
         import json
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         receipt = base64.b64encode(json.dumps({
             "success": True, "transaction": TX_HASH + "\x1b[2K\u202e",
@@ -3533,7 +3533,7 @@ class TestDefaultMode402:
     """A 402 with x402 off keeps the gateway's code and message (#139)."""
 
     def test_allowance_exhausted_shows_code_and_message(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=_allowance_402())
         client = GatewayClient(base_url=GW, x402_enabled=False)
@@ -3556,7 +3556,7 @@ class TestDefaultMode402:
         assert err.payment_options and err.payment_options[0]["maxAmountRequired"] == "50000"
 
     def test_per_client_allowance_is_treated_the_same(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
                            json=_allowance_402(code="DAILY_STAMP_ALLOWANCE_PER_CLIENT_EXHAUSTED"))
@@ -3572,7 +3572,7 @@ class TestDefaultMode402:
         assert "buy a stamp directly with --free, without --usePool" in str(exc.value)
 
     def test_gateway_text_is_sanitized(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         body = _allowance_402(resets_at="soon\x1b[2J\u202e")
         body["message"] = "used up\x1b[31m\u202e"
@@ -3588,7 +3588,7 @@ class TestDefaultMode402:
 
     def test_ordinary_402_keeps_generic_text(self, requests_mock):
         """The plain x402 payment request carries the placeholder code HTTP_402."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         accepts = [{"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000"}]
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
@@ -3621,7 +3621,7 @@ class TestFreeTier402:
     """A 402 to a --free request: the free tier is no way forward (#139)."""
 
     def test_free_tier_402_shows_gateway_message_and_no_free_hint(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/data/", status_code=402, json=_free_tier_disabled_402())
         client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
@@ -3637,7 +3637,7 @@ class TestFreeTier402:
         assert exc.value.code is None
 
     def test_same_402_without_free_keeps_generic_text(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/data/", status_code=402, json=_free_tier_disabled_402())
         client = GatewayClient(base_url=GW, x402_enabled=False)
@@ -3694,7 +3694,7 @@ class TestExtendStampPaid:
         assert paid.json() == {"duration_hours": 48}
 
     def test_402_without_x402_is_payment_required(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.patch(EXTEND_URL, status_code=402, json={"accepts": []})
         with pytest.raises(PaymentRequiredError):
@@ -3737,7 +3737,7 @@ class TestExtendStampPaid:
         assert requests_mock.last_request.headers["X-Payment-Mode"] == "free"
 
     def test_5xx_after_payment_is_outcome_unknown(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.patch(EXTEND_URL, [PAYMENT_REQUIRED, {"status_code": 502, "text": "Bad gateway"}])
         with pytest.raises(PaymentOutcomeUnknownError) as exc_info:
@@ -3746,7 +3746,7 @@ class TestExtendStampPaid:
         assert exc_info.value.idempotency_key
 
     def test_paid_success_with_unreadable_body_is_settled_not_delivered(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.patch(EXTEND_URL, [PAYMENT_REQUIRED, {"status_code": 200, "text": "<html>proxy</html>"}])
         with pytest.raises(PaymentSettledNotDeliveredError):
@@ -3818,7 +3818,7 @@ class TestNullableGatewayFields:
         assert cheque.totalBalance is None
 
     def test_download_response_accepts_null_content_type(self):
-        from swarm_provenance_uploader.models import DataDownloadResponse
+        from swarm_provenance_cli.models import DataDownloadResponse
 
         resp = DataDownloadResponse.model_validate(
             {"data": "eA==", "content_type": None, "size": 1, "reference": DUMMY_SWARM_REF})
@@ -3859,7 +3859,7 @@ class TestMissingReference:
             GatewayClient(base_url=GW).upload_manifest(_tar(tmp_path), DUMMY_STAMP)
 
     def test_paid_upload_without_reference_is_settled_not_delivered(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/data/", [PAYMENT_REQUIRED, {"status_code": 200, "json": {"reference": ""}}])
         with pytest.raises(PaymentSettledNotDeliveredError) as exc_info:
@@ -3878,7 +3878,7 @@ class TestFailedReceipt:
         The gateway sets the header only after a successful settlement and never
         falls back to the free tier, so the old "may have used free tier" text is gone.
         """
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {
             "status_code": 201, "json": {"batchID": DUMMY_STAMP},
@@ -3918,7 +3918,7 @@ class TestNotaryErrors:
 
     @pytest.mark.parametrize("shape", [0, 1])
     def test_invalid_document_format_is_text(self, requests_mock, shape):
-        from swarm_provenance_uploader.exceptions import InvalidDocumentFormatError
+        from swarm_provenance_cli.exceptions import InvalidDocumentFormatError
 
         body = self._bodies("INVALID_DOCUMENT_FORMAT", "Document must contain a 'data' field")[shape]
         requests_mock.post(f"{GW}/api/v1/data/", status_code=400, json=body)
@@ -3941,7 +3941,7 @@ class TestNotaryErrors:
         ("NOTARY_NOT_CONFIGURED", "NotaryNotConfiguredError"),
     ])
     def test_older_gateway_shape_is_mapped(self, requests_mock, code, exc_name):
-        from swarm_provenance_uploader import exceptions
+        from swarm_provenance_cli import exceptions
 
         requests_mock.post(f"{GW}/api/v1/data/", status_code=400, json=self._bodies(code, "Off.")[1])
         with pytest.raises(getattr(exceptions, exc_name)):
@@ -4031,7 +4031,7 @@ class TestFreeAllowanceRefusal402:
         return {**detail, "detail": detail}
 
     def test_text_names_reset_and_real_money(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
         client = GatewayClient(base_url=GW, x402_enabled=False, free_tier=True)
@@ -4048,7 +4048,7 @@ class TestFreeAllowanceRefusal402:
         assert exc.value.free_tier_used is True
 
     def test_caip2_mainnet_offer_counts_as_mainnet(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
                            json=self._body(network="eip155:8453"))
@@ -4058,7 +4058,7 @@ class TestFreeAllowanceRefusal402:
         assert exc.value.offers_mainnet is True
 
     def test_testnet_offer_is_not_mainnet(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402,
                            json=self._body(network="base-sepolia"))
@@ -4070,7 +4070,7 @@ class TestFreeAllowanceRefusal402:
 
     def test_without_free_the_direct_purchase_names_free(self, requests_mock):
         """Not sent on the free tier: a direct purchase needs --free (x402 off), so it is named."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/pool/acquire", status_code=402, json=self._body())
         client = GatewayClient(base_url=GW, x402_enabled=False)
@@ -4082,7 +4082,7 @@ class TestFreeAllowanceRefusal402:
 
     def test_coded_402_where_free_helps_puts_free_first(self, requests_mock):
         """#254: --free first, --x402 only with the real-money warning."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         accepts = [{"scheme": "exact", "network": "eip155:8453", "maxAmountRequired": "50000"}]
         detail = {"x402Version": 1, "error": "Pay for this.", "accepts": accepts,
@@ -4096,7 +4096,7 @@ class TestFreeAllowanceRefusal402:
                                   "Base mainnet.")
 
     def test_402_without_body_keeps_free_first(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="")
         client = GatewayClient(base_url=GW, x402_enabled=False)
@@ -4143,7 +4143,7 @@ class TestMainnetAutoPayNeedsExplicitCap:
 
     @pytest.mark.parametrize("network", ["base", "eip155:8453"])
     def test_default_cap_refused_on_mainnet(self, mock_x402, requests_mock, network):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         with pytest.raises(PaymentRequiredError) as exc_info:
             self._purchase(mock_x402, requests_mock, network=network, x402_auto_pay=True)
@@ -4156,7 +4156,7 @@ class TestMainnetAutoPayNeedsExplicitCap:
 
     def test_refused_also_with_a_callback(self, mock_x402, requests_mock):
         from unittest.mock import MagicMock
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         callback = MagicMock(return_value=True)
         with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
@@ -4166,7 +4166,7 @@ class TestMainnetAutoPayNeedsExplicitCap:
 
     @pytest.mark.parametrize("cap", [0, "0", "0.0", -0.0])
     def test_zero_cap_does_not_count_as_set(self, mock_x402, requests_mock, cap):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         with pytest.raises(PaymentRequiredError, match="X402_MAX_AUTO_PAY_USD"):
             self._purchase(mock_x402, requests_mock, amount="0", x402_auto_pay=True, x402_max_auto_pay_usd=cap)
@@ -4183,7 +4183,7 @@ class TestMainnetAutoPayNeedsExplicitCap:
         mock_x402.sign_payment.assert_called_once()
 
     def test_explicit_cap_still_limits_on_mainnet(self, mock_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         with pytest.raises(PaymentRequiredError, match="exceeds the auto-pay limit"):
             self._purchase(mock_x402, requests_mock, amount="60000", x402_auto_pay=True, x402_max_auto_pay_usd="0.05")
@@ -4266,7 +4266,7 @@ SHAPES = {
 def _parsing_x402_client():
     """A real X402Client for parsing and selection, without eth dependencies or a key."""
     from unittest.mock import MagicMock
-    from swarm_provenance_uploader.core.x402_client import USDC_CONTRACTS, X402Client
+    from swarm_provenance_cli.core.x402_client import USDC_CONTRACTS, X402Client
 
     client = object.__new__(X402Client)
     client.network = "base-sepolia"
@@ -4280,7 +4280,7 @@ class TestPaymentRequiredV2:
     """Both 402 shapes show the same price (#248); with the protocol set to v1, only v1 is paid (#249)."""
 
     def _disabled_error(self, requests_mock, shape, protocol=None):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
         with pytest.raises(PaymentRequiredError) as exc:
@@ -4316,7 +4316,7 @@ class TestPaymentRequiredV2:
     def test_x402_disabled_dual_shows_the_amount_like_the_prompt(self, requests_mock, protocol,
                                                                  shown, prompted):
         """When header and body disagree, the message shows what would be paid, as the prompt does."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         header = _payment_required_header({**V2_PAYMENT_REQUIRED, "accepts": [
             {**V2_PAYMENT_REQUIRED["accepts"][0], "amount": "70000"}]})
@@ -4356,7 +4356,7 @@ class TestPaymentRequiredV2:
     def test_x402_disabled_coded_402_names_the_protocol_that_pays(self, requests_mock):
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
             **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up."})
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
         with pytest.raises(PaymentRequiredError) as exc:
             GatewayClient(base_url=GW, x402_enabled=False, x402_protocol="v2").purchase_stamp()
         assert str(exc.value).count("--x402-protocol v1 (or auto)") == 1
@@ -4372,7 +4372,7 @@ class TestPaymentRequiredV2:
     ])
     def test_x402_disabled_coded_reason_ends_with_a_full_stop(self, requests_mock, reason, shown):
         """Review round 3: a full stop between the gateway's reason and the hint, never two."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
             **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": reason})
@@ -4402,7 +4402,7 @@ class TestPaymentRequiredV2:
 
     def test_x402_disabled_v2_only_says_enable_x402(self, requests_mock):
         """With x402 off nothing is paid, and this client can pay v2: --x402 or --free (#249)."""
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         error = self._disabled_error(requests_mock, "v2 only")
         assert not isinstance(error, X402VersionUnsupportedError)
@@ -4412,7 +4412,7 @@ class TestPaymentRequiredV2:
         assert len(error.payment_options) == 1
 
     def test_x402_disabled_header_only_with_a_non_json_body(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required",
                            headers={"PAYMENT-REQUIRED": _payment_required_header()})
@@ -4422,7 +4422,7 @@ class TestPaymentRequiredV2:
 
     def test_x402_disabled_hostile_header_is_not_shown(self, requests_mock):
         """A header that is not usable is ignored; the body's offer is shown."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         hostile = _payment_required_header({**V2_PAYMENT_REQUIRED, "x402Version": 1,
                                             "error": "\x1b[2Kevil"})
@@ -4435,7 +4435,7 @@ class TestPaymentRequiredV2:
 
     def test_x402_disabled_v2_body_copy_without_header(self, requests_mock):
         """A v2 body that does not parse strictly still shows its `amount`."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
             "x402Version": 2, "accepts": [{"scheme": "exact", "network": "eip155:84532",
@@ -4446,7 +4446,7 @@ class TestPaymentRequiredV2:
 
     @pytest.mark.parametrize("shape", ["v1 body", "dual"])
     def test_prompt_shows_the_same_price(self, requests_mock, shape):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         seen = []
 
@@ -4489,7 +4489,7 @@ class TestPaymentRequiredV2:
         assert "PAYMENT-SIGNATURE" not in requests_mock.request_history[1].headers
 
     def test_v2_only_402_is_refused_before_signing(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         callback_calls = []
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES["v2 only"])
@@ -4504,7 +4504,7 @@ class TestPaymentRequiredV2:
 
         assert "x402 v2" in str(exc.value)
         assert "Nothing was signed" in str(exc.value)
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
         assert isinstance(exc.value, X402VersionUnsupportedError)
         x402.sign_payment.assert_not_called()
         assert callback_calls == []
@@ -4512,7 +4512,7 @@ class TestPaymentRequiredV2:
 
     def test_header_only_402_with_non_json_body_is_parsed(self, requests_mock):
         """The body is not needed to read the offer, only to pay it with v1."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required",
                            headers={"PAYMENT-REQUIRED": _payment_required_header()})
@@ -4527,7 +4527,7 @@ class TestPaymentRequiredV2:
         x402.sign_payment.assert_not_called()
 
     def test_non_json_body_without_header_keeps_its_error(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, text="Payment Required")
         client = GatewayClient(base_url=GW, x402_enabled=True, x402_auto_pay=True)
@@ -4550,7 +4550,7 @@ def signing_x402():
     pytest.importorskip("eth_account")
     pytest.importorskip("web3")
     from eth_utils import keccak
-    from swarm_provenance_uploader.core import x402_client
+    from swarm_provenance_cli.core import x402_client
 
     x402_client._eth_account = x402_client._web3 = None  # not a mock cached by another test
 
@@ -4623,7 +4623,7 @@ class TestV2Payments:
     def test_wrong_version_is_refused_before_prompt_and_signing(self, signing_x402, requests_mock,
                                                                 protocol, shape, says):
         from unittest.mock import patch
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         asked = []
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, **SHAPES[shape])
@@ -4638,7 +4638,7 @@ class TestV2Payments:
         assert len(requests_mock.request_history) == 1
 
     def test_protocol_setting_reaches_the_x402_client(self, mocker):
-        constructor = mocker.patch("swarm_provenance_uploader.core.x402_client.X402Client")
+        constructor = mocker.patch("swarm_provenance_cli.core.x402_client.X402Client")
         GatewayClient(base_url=GW, x402_enabled=True, x402_protocol="v2")._get_x402_client()
         assert constructor.call_args.kwargs["protocol"] == "v2"
 
@@ -4668,7 +4668,7 @@ class TestV2Payments:
         assert _paid_client(signing_x402).purchase_stamp() == DUMMY_STAMP
 
     def test_failed_v2_receipt_is_an_unknown_outcome(self, signing_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [
             {"status_code": 402, **V2_ONLY},
@@ -4696,7 +4696,7 @@ class TestV2Payments:
         assert value not in capsys.readouterr().out
 
     def test_settled_not_delivered_is_reported_for_v2(self, signing_x402, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentSettledNotDeliveredError
+        from swarm_provenance_cli.exceptions import PaymentSettledNotDeliveredError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [
             {"status_code": 402, **V2_ONLY},
@@ -4766,7 +4766,7 @@ class TestIdempotencyVersionMismatch:
         return {"status_code": 409, "json": {"detail": body}}
 
     def _run(self, signing_x402, requests_mock, answer):
-        from swarm_provenance_uploader.exceptions import IdempotencyKeyError
+        from swarm_provenance_cli.exceptions import IdempotencyKeyError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [{"status_code": 402, **V2_ONLY}, answer, CREATED])
         client = _paid_client(signing_x402, idempotency_key="retry-123")
@@ -4875,7 +4875,7 @@ class TestPaymentRequiredV2PaidPath:
     RESETS_AT = "2026-11-30T00:00:00Z"
 
     def _refused(self, requests_mock, body, free_tier=False, header=V2_PAYMENT_REQUIRED):
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json=body,
                            headers={"PAYMENT-REQUIRED": _payment_required_header(header)})
@@ -4939,7 +4939,7 @@ class TestPaymentRequiredV2PaidPath:
         assert "free tier. Paying" not in text and "Z. Paying" not in text
 
     def test_mainnet_v1_offer_refused_by_protocol_v2_gets_the_mainnet_wording(self, requests_mock):
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         offer = {**V1_402["accepts"][0], "network": "base"}
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={**V1_402, "accepts": [offer]})
@@ -4980,7 +4980,7 @@ class TestPaymentRequiredV2PaidPath:
 
     def test_v1_only_with_protocol_v2_keeps_the_code(self, requests_mock):
         """The other direction (#249): a v1-only 402 refused by the v2 setting."""
-        from swarm_provenance_uploader.exceptions import X402VersionUnsupportedError
+        from swarm_provenance_cli.exceptions import X402VersionUnsupportedError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", status_code=402, json={
             **V1_402, "code": "DAILY_STAMP_ALLOWANCE_EXHAUSTED", "message": "Used up.",
@@ -5041,7 +5041,7 @@ class TestMainnetCapWithV2Offers:
         pytest.importorskip("web3")
         from unittest.mock import patch
         from eth_utils import keccak
-        from swarm_provenance_uploader.core import x402_client
+        from swarm_provenance_cli.core import x402_client
 
         x402_client._eth_account = x402_client._web3 = None
         client = x402_client.X402Client(private_key="0x" + keccak(text=V2_TEST_KEY_TEXT).hex(),
@@ -5059,7 +5059,7 @@ class TestMainnetCapWithV2Offers:
     def test_v2_mainnet_offer_refused_without_an_explicit_limit(self, requests_mock, mainnet_x402,
                                                                 network_setting):
         """With no network set, the production gateway's network (base) is followed (#257)."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         x402, sign = mainnet_x402
         base_url = PRODUCTION_GW if not network_setting else GW
@@ -5074,7 +5074,7 @@ class TestMainnetCapWithV2Offers:
 
     def test_refused_also_with_a_prompt_callback(self, requests_mock, mainnet_x402):
         from unittest.mock import MagicMock
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         x402, sign = mainnet_x402
         callback = MagicMock(return_value=True)
@@ -5085,7 +5085,7 @@ class TestMainnetCapWithV2Offers:
 
     def test_dual_402_on_mainnet_refused_too(self, requests_mock, mainnet_x402):
         """A dual 402 pays the v2 offer with auto; the cap applies before it is signed."""
-        from swarm_provenance_uploader.exceptions import PaymentRequiredError
+        from swarm_provenance_cli.exceptions import PaymentRequiredError
 
         v1_mainnet = {**V1_402, "accepts": [{**V1_402["accepts"][0], "network": "base", "asset": MAINNET_USDC,
                                              "extra": {"name": "USD Coin", "version": "2"}}]}
@@ -5171,7 +5171,7 @@ class TestPaidRequestRedirectNotFollowed:
 
     @pytest.mark.parametrize("status", [302, 307])
     def test_paid_redirect_is_outcome_unknown_and_not_followed(self, version_client, requests_mock, status):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         client, header_name = version_client
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, _redirect(status)])
@@ -5195,7 +5195,7 @@ class TestPaidRequestRedirectNotFollowed:
         assert err.idempotency_key == paid.headers["Idempotency-Key"]
 
     def test_location_is_redacted(self, paying_client, requests_mock):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         location = f"{REDIRECT_HOST}/secret-path/x?token=s3cr3t"
         requests_mock.post(f"{GW}/api/v1/stamps/", [PAYMENT_REQUIRED, {"status_code": 307, "headers": {"Location": location}}])
@@ -5207,7 +5207,7 @@ class TestPaidRequestRedirectNotFollowed:
 
     @pytest.mark.parametrize("call", ["upload", "extend", "pool"])
     def test_every_paid_route_refuses_the_redirect(self, paying_client, requests_mock, call):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         target = requests_mock.register_uri(requests_mock_ANY, requests_mock_any_host(REDIRECT_HOST), json={})
         if call == "upload":
@@ -5226,7 +5226,7 @@ class TestPaidRequestRedirectNotFollowed:
 
     def test_idempotency_retry_redirect_is_not_followed(self, idem_x402, requests_mock, no_sleep):
         """The resent authorization after IN_PROGRESS is not followed either."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/",
                            [PAYMENT_REQUIRED, _idem("IDEMPOTENCY_KEY_IN_PROGRESS"), _redirect(307)])
@@ -5246,7 +5246,7 @@ class TestPaidRequestRedirectNotFollowed:
 
     def test_resigned_retry_redirect_is_not_followed(self, idem_x402, requests_mock, no_sleep):
         """A retry signed anew after a timeout is not followed; the timed-out attempt is reported."""
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", [
             PAYMENT_REQUIRED, _idem("IDEMPOTENCY_KEY_IN_PROGRESS"),
@@ -5283,7 +5283,7 @@ class TestUnpaidRequestOnPayableRoute:
 
     @pytest.mark.parametrize("status", [302, 307])
     def test_redirected_402_is_never_signed(self, mock_x402, requests_mock, status):
-        from swarm_provenance_uploader.exceptions import PaymentOutcomeUnknownError
+        from swarm_provenance_cli.exceptions import PaymentOutcomeUnknownError
 
         requests_mock.post(f"{GW}/api/v1/stamps/", **_redirect(status))
         target = requests_mock.register_uri(

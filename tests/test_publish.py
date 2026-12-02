@@ -34,16 +34,23 @@ def _metadata(version, extras, name="swarm-provenance-cli"):
     return text + "".join(f"Provides-Extra: {extra}\n" for extra in extras[1:])
 
 
-REQUIRED = ("swarm_provenance_uploader/cli.py", "swarm_provenance_uploader/chain/abi/DataProvenance.json")
+REQUIRED = ("swarm_provenance_cli/cli.py", "swarm_provenance_cli/chain/abi/DataProvenance.json",
+            "swarm_provenance_cli/agent_docs/AGENTS.md",
+            "swarm_provenance_cli/agent_docs/swarm-provenance-cli-skill.md")
+
+
+def test_check_dist_requires_the_agent_docs(check_dist):
+    """The fake archives hold what check_dist.py requires, including the agent docs (#302)."""
+    assert check_dist.REQUIRED == REQUIRED
 
 
 def _write_wheel(dist, version="0.13.0", extras=("testing", "x402", "blockchain"),
-                 entry_point="swarm-prov-upload = swarm_provenance_uploader.cli:app", extra_files=(), omit=(),
+                 entry_point="swarm-prov-upload = swarm_provenance_cli.cli:app", extra_files=(), omit=(),
                  name="swarm-provenance-cli"):
     info = f"swarm_provenance_cli-{version}.dist-info"
     path = dist / f"swarm_provenance_cli-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
-        wheel.writestr("swarm_provenance_uploader/__init__.py", "")
+        wheel.writestr("swarm_provenance_cli/__init__.py", "")
         for required in REQUIRED:
             if required not in omit:
                 wheel.writestr(required, "")
@@ -58,7 +65,7 @@ def _write_sdist(dist, version="0.13.0", extra_files=(), omit=(), name="swarm-pr
     prefix = f"swarm_provenance_cli-{version}"
     path = dist / f"{prefix}.tar.gz"
     files = {f"{prefix}/PKG-INFO": _metadata(version, ("testing",), name),
-             f"{prefix}/swarm_provenance_uploader/__init__.py": ""}
+             f"{prefix}/swarm_provenance_cli/__init__.py": ""}
     files.update({f"{prefix}/{name}": "" for name in REQUIRED if name not in omit})
     files.update({f"{prefix}/{name}": "" for name in extra_files})
     with tarfile.open(path, "w:gz") as sdist:
@@ -95,7 +102,7 @@ def test_wheel_and_sdist_versions_must_agree(check_dist, tmp_path):
 
 @pytest.mark.parametrize("name", [
     ".env", ".env.local", ".env.production", "config/.env.test",
-    "wallet.key", "swarm_provenance_uploader/signer.key",
+    "wallet.key", "swarm_provenance_cli/signer.key",
     ".claude/settings.json", ".claude/settings.local.json",
     "tests/test_integration.py", "tests/conftest.py",
 ])
@@ -110,7 +117,7 @@ def test_forbidden_files_fail_in_either_archive(check_dist, tmp_path, name):
         assert all("must not ship" in p for p in problems), problems
 
 
-@pytest.mark.parametrize("name", [".env.example", "swarm_provenance_uploader/keys.py", "docs/testing.md"])
+@pytest.mark.parametrize("name", [".env.example", "swarm_provenance_cli/keys.py", "docs/testing.md"])
 def test_allowed_files_pass(check_dist, tmp_path, name):
     _write_wheel(tmp_path)
     _write_sdist(tmp_path, extra_files=(name,))
@@ -142,15 +149,15 @@ def test_required_files_must_be_in_the_sdist(check_dist, tmp_path, missing):
 
 def test_required_file_outside_the_sdist_prefix_does_not_count(check_dist, tmp_path):
     _write_wheel(tmp_path)
-    _write_sdist(tmp_path, omit=("swarm_provenance_uploader/cli.py",))
+    _write_sdist(tmp_path, omit=("swarm_provenance_cli/cli.py",))
     with tarfile.open(next(tmp_path.glob("*.tar.gz")), "r:gz") as sdist:
         members = [(m, sdist.extractfile(m).read() if m.isfile() else None) for m in sdist.getmembers()]
     with tarfile.open(next(tmp_path.glob("*.tar.gz")), "w:gz") as sdist:
         for member, data in members:
             sdist.addfile(member, io.BytesIO(data) if data is not None else None)
-        stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_uploader/cli.py")
+        stray = tarfile.TarInfo("other-0.13.0/swarm_provenance_cli/cli.py")
         sdist.addfile(stray, io.BytesIO(b""))
-    assert any("swarm_provenance_cli-0.13.0/swarm_provenance_uploader/cli.py is missing" in p
+    assert any("swarm_provenance_cli-0.13.0/swarm_provenance_cli/cli.py is missing" in p
                for p in _problems(check_dist, tmp_path))
 
 
@@ -172,11 +179,95 @@ def test_the_sdist_distribution_name_must_be_swarm_provenance_cli(check_dist, tm
         f"the sdist's distribution name is {name!r}, expected 'swarm-provenance-cli'"]
 
 
-def test_the_command_must_be_declared(check_dist, tmp_path):
-    _write_wheel(tmp_path, entry_point="other = swarm_provenance_uploader.cli:app")
+# The import package's name up to 0.13.0, built from parts so that this file
+# does not contain it (#112).
+OLD_PACKAGE = "swarm_provenance_" + "uploader"
+
+
+def test_the_wheels_top_level_package_is_swarm_provenance_cli(check_dist):
+    """The publish and CI package checks hold the wheel to the renamed package (#112)."""
+    assert check_dist.PACKAGE == "swarm_provenance_cli"
+    assert check_dist.ENTRY_POINT == "swarm-prov-upload = swarm_provenance_cli.cli:app"
+    assert all(required.startswith("swarm_provenance_cli/") for required in check_dist.REQUIRED)
+    pyproject = (ROOT / "pyproject.toml").read_text()
+    script = check_dist.ENTRY_POINT.split(" = ")
+    assert re.search(rf'(?m)^{re.escape(script[0])}\s*=\s*"{re.escape(script[1])}"\s*$', pyproject)
+
+
+@pytest.mark.parametrize("extra", [f"{OLD_PACKAGE}/__init__.py", f"{OLD_PACKAGE}/cli.py", f"{OLD_PACKAGE}.py"])
+def test_a_wheel_with_the_old_package_fails(check_dist, tmp_path, extra):
+    """A wheel that still ships the old import package (or an alias module) fails (#112)."""
+    _write_wheel(tmp_path, extra_files=(extra,))
     _write_sdist(tmp_path)
     assert _problems(check_dist, tmp_path) == [
-        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_uploader.cli:app"]
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+@pytest.mark.parametrize("scheme", ["purelib", "platlib"])
+@pytest.mark.parametrize("member", [f"{OLD_PACKAGE}/__init__.py", f"{OLD_PACKAGE}.py"])
+def test_a_wheel_with_the_old_package_in_its_data_directory_fails(check_dist, tmp_path, scheme, member):
+    """Installers put .data/purelib and .data/platlib at the top of site-packages too (#112)."""
+    _write_wheel(tmp_path, extra_files=(f"swarm_provenance_cli-0.13.0.data/{scheme}/{member}",))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+@pytest.mark.parametrize("member", [
+    "swarm_provenance_cli-0.13.0.data/purelib/swarm_provenance_cli/extra.py",
+    "swarm_provenance_cli-0.13.0.data/scripts/helper.sh",
+    "swarm_provenance_cli-0.13.0.data/data/share/doc.txt",
+])
+def test_a_wheel_data_directory_without_another_package_passes(check_dist, tmp_path, member):
+    _write_wheel(tmp_path, extra_files=(member,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == []
+
+
+@pytest.mark.parametrize("member", [
+    "alias.pth",
+    "swarm_provenance_cli-0.13.0.data/purelib/alias.pth",
+    "swarm_provenance_cli-0.13.0.data/platlib/alias.pth",
+])
+def test_a_wheel_with_a_pth_file_fails(check_dist, tmp_path, member):
+    """A .pth file runs code at every interpreter start and could alias the old name (#112)."""
+    _write_wheel(tmp_path, extra_files=(member,))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0-py3-none-any.whl: {member}: a .pth file must not ship"]
+
+
+def test_a_wheel_with_another_top_level_package_fails(check_dist, tmp_path):
+    _write_wheel(tmp_path, extra_files=("docs/__init__.py",))
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "swarm_provenance_cli-0.13.0-py3-none-any.whl: top-level 'docs' is not the package "
+        "'swarm_provenance_cli'"]
+
+
+def test_an_sdist_with_the_old_package_fails(check_dist, tmp_path):
+    _write_wheel(tmp_path)
+    _write_sdist(tmp_path, extra_files=(f"{OLD_PACKAGE}/__init__.py",))
+    assert _problems(check_dist, tmp_path) == [
+        f"swarm_provenance_cli-0.13.0.tar.gz: top-level package {OLD_PACKAGE!r} is not the package "
+        "'swarm_provenance_cli'"]
+
+
+def test_the_command_must_target_swarm_provenance_cli(check_dist, tmp_path):
+    """An entry point that still names the old package fails (#112)."""
+    _write_wheel(tmp_path, entry_point=f"swarm-prov-upload = {OLD_PACKAGE}.cli:app")
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_cli.cli:app"]
+
+
+def test_the_command_must_be_declared(check_dist, tmp_path):
+    _write_wheel(tmp_path, entry_point="other = swarm_provenance_cli.cli:app")
+    _write_sdist(tmp_path)
+    assert _problems(check_dist, tmp_path) == [
+        "the wheel does not declare the command: swarm-prov-upload = swarm_provenance_cli.cli:app"]
 
 
 def test_needs_exactly_one_wheel_and_one_sdist(check_dist, tmp_path):
@@ -323,3 +414,31 @@ def test_ci_examples_do_not_overstate_a_pypi_version_pin(name):
     assert "never replaces" not in text
     assert "can still pick up files added to that release later" in text
     assert "--require-hashes" in text
+
+
+# The release checklist (docs/releasing.md)
+
+def test_release_checklist_exists_and_is_linked():
+    """docs/releasing.md holds the release steps; CLAUDE.md and the README link it."""
+    checklist = ROOT / "docs" / "releasing.md"
+    assert checklist.is_file()
+    assert "](docs/releasing.md)" in (ROOT / "CLAUDE.md").read_text()
+    assert "](docs/releasing.md)" in (ROOT / "README.md").read_text()
+
+
+def test_release_checklist_names_the_tag_command_and_the_approval():
+    text = (ROOT / "docs" / "releasing.md").read_text()
+    # Fetch, check the commit, then tag: the check comes before the push
+    fetch = text.index("git fetch origin\n", text.index("## 6. Tag the release"))
+    check = text.index("git log -1 origin/main", fetch)
+    tag = text.index('git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z', check)
+    assert fetch < check < tag
+    for step in ("**Review deployments**", "**pypi**", "**Approve and deploy**"):
+        assert step in text
+    # The version file it names is the single version source
+    assert "`swarm_provenance_cli/__init__.py`" in text
+    assert (ROOT / "swarm_provenance_cli" / "__init__.py").is_file()
+
+
+def test_publish_workflow_points_to_the_release_checklist(workflow):
+    assert "docs/releasing.md" in workflow.split("\nname:", 1)[0]

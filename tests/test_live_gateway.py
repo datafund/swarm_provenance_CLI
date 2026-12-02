@@ -393,7 +393,7 @@ class TestPinnedGatewayEnv:
 
     def test_default_client_uses_staging(self):
         import os
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         with live_gateway.pinned_gateway_env():
             assert os.environ["PROVENANCE_GATEWAY_URL"] == STAGING
@@ -404,7 +404,7 @@ class TestPinnedGatewayEnv:
 
     def test_default_client_uses_the_selected_url(self, monkeypatch):
         import os
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         monkeypatch.setenv("INTEGRATION_GATEWAY_URL", "https://int.example")
         monkeypatch.setenv("PROVENANCE_GATEWAY_URL", "http://localhost:8000")
@@ -416,7 +416,7 @@ class TestPinnedGatewayEnv:
     @pytest.mark.parametrize("var", ["INTEGRATION_GATEWAY_URL", "PROVENANCE_GATEWAY_URL"])
     def test_refused_production_becomes_the_sentinel(self, monkeypatch, var):
         import os
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         monkeypatch.setenv(var, PRODUCTION)
         with live_gateway.pinned_gateway_env():
@@ -428,7 +428,7 @@ class TestPinnedGatewayEnv:
             assert "PROVENANCE_GATEWAY_URL" not in os.environ
 
     def test_production_with_opt_in(self, monkeypatch):
-        from swarm_provenance_uploader.core.gateway_client import GatewayClient
+        from swarm_provenance_cli.core.gateway_client import GatewayClient
 
         monkeypatch.setenv("PROVENANCE_GATEWAY_URL", PRODUCTION)
         monkeypatch.setenv("ALLOW_PRODUCTION_TESTS", "1")
@@ -491,7 +491,7 @@ class TestProductionDefaultGuard:
         ("url = GatewayClient.DEFAULT_URL\n", "uses DEFAULT_URL"),
         ("url = config.GATEWAY_DEFAULT_URL\n", "uses GATEWAY_DEFAULT_URL"),
         ("url = GATEWAY_DEFAULT_URL\n", "uses GATEWAY_DEFAULT_URL"),
-        ("from swarm_provenance_uploader.config import GATEWAY_DEFAULT_URL\n",
+        ("from swarm_provenance_cli.config import GATEWAY_DEFAULT_URL\n",
          "imports GATEWAY_DEFAULT_URL"),
         ("subprocess.run(cmd, env={'PATH': '/usr/bin'})\n", "builds a subprocess env from scratch"),
         ("subprocess.run(cmd, env=dict(PATH='/usr/bin'))\n", "builds a subprocess env from scratch"),
@@ -521,7 +521,7 @@ class TestPinnedInProcessCli:
 
     def _wallet_hosts(self):
         from typer.testing import CliRunner
-        from swarm_provenance_uploader.cli import app
+        from swarm_provenance_cli.cli import app
 
         with requests_mock_lib.Mocker() as mocker:
             _refuse_unregistered(mocker)
@@ -529,7 +529,7 @@ class TestPinnedInProcessCli:
             return set(_hosts(mocker))
 
     def test_cli_wallet_requests_only_the_pinned_host(self):
-        from swarm_provenance_uploader import cli, config
+        from swarm_provenance_cli import cli, config
 
         with live_gateway.pinned_gateway_env():
             assert config.GATEWAY_URL == STAGING
@@ -545,7 +545,7 @@ class TestPinnedInProcessCli:
         assert PRODUCTION_HOST not in hosts
 
     def test_restores_config_and_backend_config(self, monkeypatch):
-        from swarm_provenance_uploader import cli, config
+        from swarm_provenance_cli import cli, config
 
         monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
         monkeypatch.setitem(cli._backend_config, "gateway_url", "https://cli-before.example")
@@ -555,7 +555,7 @@ class TestPinnedInProcessCli:
         assert cli._backend_config["gateway_url"] == "https://cli-before.example"
 
     def test_restores_after_an_error(self, monkeypatch):
-        from swarm_provenance_uploader import cli, config
+        from swarm_provenance_cli import cli, config
 
         monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
         monkeypatch.setitem(cli._backend_config, "gateway_url", "https://cli-before.example")
@@ -567,17 +567,17 @@ class TestPinnedInProcessCli:
 
     def test_cli_imported_inside_the_pin_gets_the_old_value_after(self, monkeypatch):
         import sys
-        from swarm_provenance_uploader import config
+        from swarm_provenance_cli import config
 
-        cli_module = sys.modules.pop("swarm_provenance_uploader.cli", None)
+        cli_module = sys.modules.pop("swarm_provenance_cli.cli", None)
         try:
             monkeypatch.setattr(config, "GATEWAY_URL", "https://before.example")
             with live_gateway.pinned_gateway_env():
-                import swarm_provenance_uploader.cli as fresh_cli
+                import swarm_provenance_cli.cli as fresh_cli
                 assert fresh_cli._backend_config["gateway_url"] == STAGING
             assert fresh_cli._backend_config["gateway_url"] == "https://before.example"
         finally:
             if cli_module is not None:
-                sys.modules["swarm_provenance_uploader.cli"] = cli_module
-                import swarm_provenance_uploader
-                swarm_provenance_uploader.cli = cli_module
+                sys.modules["swarm_provenance_cli.cli"] = cli_module
+                import swarm_provenance_cli
+                swarm_provenance_cli.cli = cli_module

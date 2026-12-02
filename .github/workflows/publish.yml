@@ -1,8 +1,8 @@
 # Publishes swarm-provenance-cli to PyPI with trusted publishing (OIDC):
 # no API token is stored anywhere. PyPI trusts this workflow file
 # (publish.yml) in the GitHub environment `pypi`; both names are entered on
-# PyPI, so renaming either breaks publishing. Setup steps: CLAUDE.md,
-# "Publishing to PyPI".
+# PyPI, so renaming either breaks publishing. Release steps and the one-time
+# setup: docs/releasing.md.
 #
 # - A pushed tag vX.Y.Z on a commit that is on main publishes to PyPI.
 # - A manual run builds and checks the packages. With "testpypi" checked it

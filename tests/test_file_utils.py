@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from swarm_provenance_uploader.core.file_utils import (
+from swarm_provenance_cli.core.file_utils import (
     create_tar_from_directory,
     calculate_directory_hash_and_files,
 )
