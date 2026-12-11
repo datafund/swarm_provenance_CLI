@@ -276,38 +276,63 @@ def redact_urls(text: Optional[str]) -> Optional[str]:
 # replaced on their own: "v1" or "api" would also match ordinary text.
 MIN_GATEWAY_PIECE_LENGTH = 4
 
+# A path segment or query value is replaced only where it stands alone: with
+# one of these characters (or the start or end of the text) on each side. A
+# segment such as "beef" or "2026" inside a hash, an address or a timestamp
+# ("0xdeadbeef…", "2026-01-21") is left as it is.
+_PIECE_BOUNDARY = r"\s/?&=#'\"_,;()<>\[\]{}|\u2026"
 
-def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
+
+def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[str]]:
     """
-    The parts of a gateway URL that must not be shown: user:password, the
-    password, the path, the query and the fragment, the path with query and
-    fragment, and each path segment and query value of at least
-    MIN_GATEWAY_PIECE_LENGTH characters. Empty when the URL has nothing to hide (no
-    user info, no path but "/", no query, no fragment), so a normal gateway
-    URL such as ``https://provenance-gateway.datafund.io`` keeps printing as is.
+    The parts of a gateway URL that must not be shown.
+
+    Returns:
+        (whole, pieces). ``whole`` is replaced wherever it appears: the path,
+        the query, the fragment, the path with query and fragment, and with
+        user info ``user:password`` and the password, or ``user@`` when there
+        is no password. The user name alone is never replaced: it is often an
+        ordinary word. ``pieces`` are the path segments and query values of at
+        least MIN_GATEWAY_PIECE_LENGTH characters, replaced only where they
+        stand alone (see _PIECE_BOUNDARY), so a text that holds only part of
+        the path (cut to length) still loses them. Both are empty when the URL
+        has nothing to hide (no user info, no path but "/", no query, no
+        fragment), so a normal gateway URL such as
+        ``https://provenance-gateway.datafund.io`` keeps printing as is.
     """
     if not gateway_url or not isinstance(gateway_url, str):
-        return []
+        return [], []
     rest_of_url = _SCHEME_RE.sub("", gateway_url.strip(), count=1)
     authority, rest = re.match(r"([^/?#]*)(.*)", rest_of_url, re.DOTALL).groups()
-    parts: List[str] = []
+    whole: List[str] = []
+    pieces: List[str] = []
     if "@" in authority:
         userinfo = authority.rsplit("@", 1)[0]
-        password = userinfo.partition(":")[2]
-        # The user name alone is not replaced: it is often an ordinary word
-        parts.extend([userinfo, password])
+        user, colon, password = userinfo.partition(":")
+        if colon:
+            whole.extend([userinfo, password])
+        else:
+            whole.append(f"{userinfo}@")
     if rest not in ("", "/"):
         before_fragment, _, fragment = rest.partition("#")
         path, _, query = before_fragment.partition("?")
-        parts.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
+        whole.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
         if rest.endswith(("?", "#")) and not (query or fragment):
-            parts.append(rest[-1])
-        # Each path segment and query value on its own too, so a text that
-        # holds only part of the path (cut to length) still loses them
-        pieces = [seg for seg in path.split("/")]
-        pieces += [pair.partition("=")[2] for pair in query.split("&")]
-        parts.extend(piece for piece in pieces if len(piece) >= MIN_GATEWAY_PIECE_LENGTH)
-    return [p for p in parts if p]
+            whole.append(rest[-1])
+        candidates = path.split("/") + [pair.partition("=")[2] for pair in query.split("&")]
+        pieces.extend(c for c in candidates if len(c) >= MIN_GATEWAY_PIECE_LENGTH)
+    return [p for p in whole if p], pieces
+
+
+def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
+    """All secret parts of a gateway URL (see _gateway_secret_parts); empty when it has none."""
+    whole, pieces = _gateway_secret_parts(gateway_url)
+    return whole + pieces
+
+
+def _forms(part: str) -> set:
+    """``part`` as given, percent-decoded, percent-encoded and HTML-escaped."""
+    return {part, unquote(part), quote(part, safe="/"), quote(part, safe=""), html.escape(part)}
 
 
 def redact_gateway_url(gateway_url: Optional[str]) -> Optional[str]:
@@ -331,7 +356,10 @@ def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Opti
     Otherwise every URL in the text is shortened with :func:`redact_urls`, and
     the gateway URL's user info, path, query and fragment are then replaced
     wherever they still appear, for example the bare path in
-    ``POST /prefix/api/v1/data/``.
+    ``POST /prefix/api/v1/data/``. Its path segments and query values are
+    replaced only where they stand alone, never inside a longer word, hash,
+    address or timestamp. Use it for free text (messages, errors), not for
+    structured values, which must print exactly.
 
     Args:
         text: A message, or ``str()`` of an exception.
@@ -342,16 +370,16 @@ def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Opti
     """
     if not text:
         return text
-    hidden = _gateway_hidden_parts(gateway_url)
-    if not hidden:
+    whole, pieces = _gateway_secret_parts(gateway_url)
+    if not whole and not pieces:
         return text
     text = redact_urls(str(text))
-    forms = set()
-    for part in hidden:
-        for form in (part, unquote(part), quote(part, safe="/"), quote(part, safe=""), html.escape(part)):
-            if len(form) >= 2 and form.strip("/?#"):
-                forms.add(form)
-    for form in sorted(forms, key=len, reverse=True):
+    whole_forms = {f for part in whole for f in _forms(part) if len(f) >= 2 and f.strip("/?#@")}
+    for form in sorted(whole_forms, key=len, reverse=True):
         if form in text:
             text = text.replace(form, f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER)
+    piece_forms = {f for part in pieces for f in _forms(part) if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    for form in sorted(piece_forms, key=len, reverse=True):
+        text = re.sub(rf"(?:^|(?<=[{_PIECE_BOUNDARY}])){re.escape(form)}(?=[{_PIECE_BOUNDARY}]|$)",
+                      PLACEHOLDER, text)
     return text

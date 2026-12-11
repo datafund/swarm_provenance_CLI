@@ -564,3 +564,150 @@ def test_tracebacks_do_not_show_local_variables():
     from swarm_provenance_cli.cli import app
 
     assert app.pretty_exceptions_show_locals is False
+
+
+# --- Review round 3: the gateway code, structured values, a user with no password ---
+
+CODE_SECRET_GW = "https://user:secret@gw.example.org/prefix/s3cr3tpath?key=abc"
+CODE_LEAKS = LEAKS + ("s3cr3t",)
+ECHOING_CODE = "E__prefix_s3cr3tpath_api_v1_stamps_"
+
+CODE_COMMANDS = [
+    ("upload", lambda t: ["upload", "--file", str(_data_file(t))]),
+    ("upload -v", lambda t: ["upload", "--file", str(_data_file(t)), "-v"]),
+    ("upload-collection", lambda t: ["upload-collection", str(_collection_dir(t))]),
+    ("upload-collection -v", lambda t: ["upload-collection", str(_collection_dir(t)), "-v"]),
+    ("upload-collection --json", lambda t: ["upload-collection", str(_collection_dir(t)), "--json"]),
+    ("stamps extend", lambda t: ["stamps", "extend", STAMP, "--duration-hours", "24"]),
+    ("stamps extend -v", lambda t: ["stamps", "extend", STAMP, "--duration-hours", "24", "-v"]),
+]
+
+
+@pytest.mark.parametrize("name, args", CODE_COMMANDS, ids=[c[0] for c in CODE_COMMANDS])
+def test_a_402_code_that_echoes_the_path_is_redacted(requests_mock, tmp_path, name, args):
+    requests_mock.register_uri(requests_mock_module.ANY, _any_gateway_request(), status_code=402,
+                               json={"detail": {"code": ECHOING_CODE, "message": "Daily allowance used up"}})
+
+    result = _invoke(args(tmp_path), gateway_url=CODE_SECRET_GW)
+
+    assert result.exit_code == 1
+    assert "Payment required (E__…_…_api_v1_stamps_)" in result.output, result.output
+    for leaked in CODE_LEAKS:
+        assert leaked not in result.output, f"{leaked!r} printed:\n{result.output}"
+    if "--json" in name:
+        document = _json_document(result.stdout)
+        assert document["code"] == "E__…_…_api_v1_stamps_"
+        for leaked in CODE_LEAKS:
+            assert leaked not in json.dumps(document)
+
+
+# Values that hold the gateway path segment ("beef" or "2026") inside them: a
+# hex address, hash and signature, a timestamp, an amount and a stamp ID.
+HEX_SIGNER = "0x1111beef2222beef3333beef4444beef2026aaaa"
+HEX_HASH = "beef2026" * 8
+HEX_SIGNATURE = "0x" + "beef2026" * 16 + "1b"
+TIMESTAMP = "2026-01-21T16:30:00+00:00"
+AMOUNT = "2026000000beef"
+BEEF_STAMP = "beef2026" * 8
+
+
+def _structured_document():
+    import base64
+    import hashlib
+
+    data = b"test provenance data"
+    return {"data": base64.b64encode(data).decode(), "content_hash": hashlib.sha256(data).hexdigest(),
+            "stamp_id": BEEF_STAMP, "provenance_standard": "TEST-V1",
+            "signatures": [{"type": "notary", "signer": HEX_SIGNER, "timestamp": TIMESTAMP,
+                            "data_hash": HEX_HASH, "signature": HEX_SIGNATURE, "hashed_fields": ["data"],
+                            "signed_message_format": "{data_hash}|{timestamp}"}]}
+
+
+def _structured_client(mocker):
+    import sys
+    from swarm_provenance_cli.models import NotaryInfoResponse, StampDetails, StampListResponse
+
+    if "eth_account" not in sys.modules:
+        try:
+            import eth_account  # noqa: F401
+        except ImportError:
+            mocker.patch.dict(sys.modules, {"eth_account": mocker.MagicMock()})
+    stamp = StampDetails(batchID=BEEF_STAMP, usable=True, label="beef", depth=17, amount=AMOUNT,
+                         bucketDepth=16, batchTTL=3600, utilizationPercent=20.26)
+    client = mocker.MagicMock()
+    client.download_data.return_value = json.dumps(_structured_document()).encode()
+    client.get_notary_info.return_value = NotaryInfoResponse(enabled=True, available=True, address=HEX_SIGNER,
+                                                             message="Notary ready")
+    client.list_stamps.return_value = StampListResponse(stamps=[stamp], total_count=1)
+    client.get_stamp.return_value = stamp
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.core.notary_utils.verify_notary_signature", return_value=(True, None))
+
+
+STRUCTURED_COMMANDS = [
+    ("notary verify --address", lambda t: ["notary", "verify", "--file", str(_structured_file(t)),
+                                           "--address", HEX_SIGNER, "-v"]),
+    ("notary verify", lambda t: ["notary", "verify", "--file", str(_structured_file(t)), "-v"]),
+    ("notary info", lambda t: ["notary", "info", "-v"]),
+    ("download", lambda t: ["download", REFERENCE, "--output-dir", str(t), "-v"]),
+    ("stamps list", lambda t: ["stamps", "list", "--full", "-v"]),
+    ("stamps info", lambda t: ["stamps", "info", BEEF_STAMP, "-v"]),
+]
+
+
+def _structured_file(tmp_path):
+    path = tmp_path / "signed.json"
+    path.write_text(json.dumps(_structured_document()))
+    return path
+
+
+@pytest.mark.parametrize("segment", ["beef", "2026"])
+@pytest.mark.parametrize("name, args", STRUCTURED_COMMANDS, ids=[c[0] for c in STRUCTURED_COMMANDS])
+def test_structured_values_print_exactly_as_with_a_normal_url(mocker, tmp_path, _dirs, name, args, segment):
+    """A gateway path segment inside an address, hash, signature, timestamp or amount is never replaced."""
+    _structured_client(mocker)
+    normal = _invoke(args(tmp_path / "normal"), gateway_url="https://gw.example.org")
+    _structured_client(mocker)
+    special = _invoke(args(tmp_path / "special"), gateway_url=f"https://gw.example.org/{segment}")
+
+    assert normal.exit_code == special.exit_code == 0, special.output
+    expected = normal.output.replace("https://gw.example.org", "<gateway>").replace(str(tmp_path / "normal"), "<dir>")
+    shown = special.output.replace("https://gw.example.org/…", "<gateway>").replace(str(tmp_path / "special"), "<dir>")
+    assert shown == expected
+    assert "…" not in shown.replace("<gateway>", "")
+
+
+@pytest.fixture
+def _dirs(tmp_path):
+    (tmp_path / "normal").mkdir()
+    (tmp_path / "special").mkdir()
+
+
+@pytest.mark.parametrize("text", [
+    "signer 0xdeadbeef11 failed",
+    "timestamp 2026-01-21T16:30:00+00:00",
+    "hash beef2026beef2026",
+    "the word beefy and 20260",
+])
+@pytest.mark.parametrize("segment", ["beef", "2026"])
+def test_a_path_segment_inside_a_longer_value_is_not_replaced(text, segment):
+    assert redact_gateway_text(text, f"https://gw.example.org/{segment}") == text
+
+
+@pytest.mark.parametrize("text, gone", [
+    ("GET /prefix/sk9abc12…", "prefix"),
+    ("code E__prefix_x", "prefix"),
+    ("at /beef/api", "beef"),
+    ("value=zzsecretpart&x", "zzsecretpart"),
+])
+def test_a_bounded_path_segment_is_replaced(text, gone):
+    assert gone not in redact_gateway_text(text, LONG_SECRET_GW.replace("/prefix/", "/prefix/beef/"))
+
+
+def test_a_user_name_without_password_is_not_replaced_as_a_word():
+    url = "https://user@gw.example.org"
+
+    assert redact_gateway_text("declined by user", url) == "declined by user"
+    redacted = redact_gateway_text("for https://user@gw.example.org/x and user@gw", url)
+    assert "user@" not in redacted
+    assert redact_gateway_url(url) == "https://gw.example.org/…"
