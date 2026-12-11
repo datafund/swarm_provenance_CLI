@@ -1083,3 +1083,31 @@ def test_a_gateway_url_with_a_path_of_only_slashes_prints_unchanged(requests_moc
 
     assert "Getting wallet info from https://gw.example.org//..." in result.output, result.output
     assert "…" not in result.output
+
+
+@pytest.mark.parametrize("stop", ["'", '"', "<", ">"], ids=["apostrophe", "quote", "lt", "gt"])
+def test_a_secret_already_split_by_redact_urls_loses_its_tail(stop):
+    """The CLI runs redact_urls before the gateway redaction in some places (_gw_err(redact_urls(...)))."""
+    from swarm_provenance_cli.chain.redact import redact_urls
+
+    gw = f"http://user:pa{stop}ss9wd@127.0.0.1:18999/pre{stop}fix9seg/k3ysegment"
+    text = redact_urls(f"failed: http://user:pa{stop}ss9wd@127.0.0.1:18999/pre{stop}fix9seg/api/v1/x")
+
+    redacted = redact_gateway_text(text, gw)
+
+    assert "ss9wd" not in redacted and "fix9seg" not in redacted, redacted
+
+
+@pytest.mark.parametrize("output_json", [False, True], ids=["text", "json"])
+def test_an_apostrophe_secret_in_an_upload_collection_error_is_hidden(mocker, tmp_path, output_json):
+    client = mocker.MagicMock()
+    client.purchase_stamp.side_effect = RuntimeError(
+        "failed at http://user:pa'ss9wd@127.0.0.1:18999/pre'fix9seg/api/v1/stamps/")
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+
+    result = _invoke(["upload-collection", str(_collection_dir(tmp_path))] + (["--json"] if output_json else []),
+                     gateway_url=QUOTE_GW)
+
+    assert result.exit_code == 1
+    assert "Failed acquiring stamp:" in result.output, result.output
+    _assert_no_quote_leak(result.output)
