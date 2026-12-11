@@ -7,6 +7,14 @@ on:
     branches: [main, development]
   workflow_dispatch:
 
+# uv installs the locked dependency versions from uv.lock (#308). Like
+# gitleaks below, it is the release binary, pinned and checksum-verified.
+# uv uses the Python that setup-python installed and never downloads one.
+env:
+  UV_VERSION: "0.11.17"
+  UV_SHA256: "0017ccecaeb4d431d7f93b583ebff0c5c38e00eb734fcf13d05f72ca419125fe"
+  UV_PYTHON_DOWNLOADS: never
+
 jobs:
   test:
     # ubuntu-latest is Ubuntu 26.04, where setup-python has no Python 3.9
@@ -28,13 +36,126 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
-        run: pip install -e ".[${{ matrix.extras }}]"
+      - name: Install uv
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o uv.tgz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tgz" | sha256sum -c -
+          tar xzf uv.tgz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # Exactly the versions in uv.lock (#308); --locked fails when the lock
+      # is out of date with pyproject.toml. The project is installed editable.
+      - name: Install the locked dependencies
+        env:
+          EXTRAS: ${{ matrix.extras }}
+        run: |
+          set -euo pipefail
+          args=()
+          for extra in ${EXTRAS//,/ }; do args+=(--extra "$extra"); done
+          uv sync --locked --python "$(command -v python)" "${args[@]}"
 
       # Unit tests only: anything marked `integration` talks to real services
       # (and the example demos upload to the production gateway).
       - name: Run unit tests
-        run: pytest tests/ --ignore=tests/test_integration.py -m "not integration" -v
+        run: uv run --no-sync pytest tests/ --ignore=tests/test_integration.py -m "not integration" -v
+
+  # Fails when uv.lock does not match pyproject.toml (#308): after a change
+  # to the dependencies, run `uv lock` and commit uv.lock.
+  lock-check:
+    runs-on: ubuntu-24.04
+    name: Lock check
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o uv.tgz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tgz" | sha256sum -c -
+          tar xzf uv.tgz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check that uv.lock is up to date
+        run: uv lock --check
+
+  # Checks the locked versions against known advisories with pip-audit (#308).
+  # pip-audit evaluates the lock's environment markers for the Python it runs
+  # on, so it runs once per Python resolution in the lock. The audit of the
+  # Python 3.10 and 3.13 resolutions fails the job on a known advisory. The
+  # Python 3.9 resolution has known advisories whose fixes need Python 3.10
+  # or later (aiohttp, multidict, pytest, python-dotenv, requests, urllib3),
+  # so its audit only reports them as warnings.
+  audit:
+    runs-on: ubuntu-24.04
+    name: Dependency audit
+    permissions:
+      contents: read
+    env:
+      PIP_AUDIT_VERSION: "2.10.1"
+      # The last pip-audit release that runs on Python 3.9
+      PIP_AUDIT_PY39_VERSION: "2.9.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: |
+            3.9
+            3.10
+            3.13
+
+      - name: Install uv
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o uv.tgz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tgz" | sha256sum -c -
+          tar xzf uv.tgz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # Every locked package, of every extra and dependency group, with hashes
+      - name: Export the locked versions
+        run: uv export --frozen --all-extras --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/locked.txt"
+
+      - name: Audit the Python 3.10 and 3.13 resolutions
+        run: |
+          set -euo pipefail
+          for py in 3.10 3.13; do
+            echo "Auditing the locked versions for Python $py"
+            uv tool run --python "$py" --from "pip-audit==${PIP_AUDIT_VERSION}" \
+              pip-audit --strict -r "$RUNNER_TEMP/locked.txt" --require-hashes --disable-pip
+          done
+
+      # Not blocking: the fixes need Python 3.10 or later. The advisories stay
+      # in the log and appear as warnings in the run summary.
+      - name: Audit the Python 3.9 resolution (warnings only)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          status=0
+          uv tool run --python 3.9 --from "pip-audit==${PIP_AUDIT_PY39_VERSION}" \
+            pip-audit --strict -r "$RUNNER_TEMP/locked.txt" --require-hashes --disable-pip \
+            | tee "$RUNNER_TEMP/audit-py39.txt" || status=$?
+          # One warning per package (GitHub shows at most 10 per step); the
+          # table above lists every advisory ID and its fix versions.
+          # Columns: name, version, advisory ID, fix versions (after 2 header lines)
+          awk 'NR > 2 && NF >= 3 { n[$1 " " $2]++ }
+               END { for (p in n) print "::warning title=Python 3.9 advisory::" p ": known advisories: " n[p] "; the fixes need Python 3.10 or later" }' \
+            "$RUNNER_TEMP/audit-py39.txt"
+          exit "$status"
 
   # Fails the build on a committed secret (#131). gitleaks is the open-source
   # binary, pinned and checksum-verified (its GitHub Action needs a license
@@ -117,24 +238,39 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install uv
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o uv.tgz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  uv.tgz" | sha256sum -c -
+          tar xzf uv.tgz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # The same locked, hash-checked build tools as publish.yml (#308)
       - name: Install the build tools
-        run: python -m pip install "build==1.6.1" "twine==7.0.0"
+        run: |
+          set -euo pipefail
+          uv export --locked --only-group release --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/release-tools.txt"
+          python -m pip install --require-hashes --no-deps -r "$RUNNER_TEMP/release-tools.txt"
 
       - name: Build and check the sdist and the wheel
-        run: python -m build && twine check --strict dist/* && python scripts/check_dist.py dist
+        run: python -m build --no-isolation && twine check --strict dist/* && python scripts/check_dist.py dist
 
   # One stable check name to require on protected branches, whatever the matrix.
   ci-passed:
     if: always()
-    needs: [test, secret-scan, package]
+    needs: [test, secret-scan, package, lock-check, audit]
     runs-on: ubuntu-latest
     name: CI passed
     steps:
-      - name: All test jobs, the secret scan and the package check succeeded
+      - name: All test jobs, the secret scan, the package check, the lock check and the audit succeeded
         run: |
           test "${{ needs.test.result }}" = "success"
           test "${{ needs.secret-scan.result }}" = "success"
           test "${{ needs.package.result }}" = "success"
+          test "${{ needs.lock-check.result }}" = "success"
+          test "${{ needs.audit.result }}" = "success"
 
   integration:
     runs-on: ubuntu-latest
@@ -148,6 +284,8 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Not from uv.lock: this manual job also needs pytest-timeout, which
+      # the lock does not hold. The unit test jobs above use the lock (#308).
       - name: Install dependencies
         run: pip install -e ".[x402,blockchain,testing]" pytest-timeout
 
