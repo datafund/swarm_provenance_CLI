@@ -1771,7 +1771,8 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
         except exceptions.NotaryNotEnabledError:
             expected_address = None
         except Exception as e:
-            fail(f"Could not fetch the gateway's notary address: {e}",
+            fail("Could not fetch the gateway's notary address: "
+                 f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
                  "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
         source = f"from {gateway_url}"
     else:
@@ -1780,20 +1781,25 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
         fail("Cannot verify the notary signature: no expected notary address.",
              "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
 
-    signer = str(notary_sig.get("signer", ""))
-    typer.echo(f"  Type:      {notary_sig.get('type', 'unknown')}")
-    typer.echo(f"  Signer:    {signer}")
-    typer.echo(f"  Expected:  {expected_address} ({source})")
-    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'unknown')}")
+    # Fields of the record and the gateway's address: control characters
+    # removed before printing (#276)
+    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
+    typer.echo(f"  Signer:    {_sanitize_gateway_text(notary_sig.get('signer')) or ''}")
+    typer.echo(f"  Expected:  {_sanitize_gateway_text(expected_address) or ''} ({source})")
+    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
     if verbose:
-        if notary_sig.get("hashed_fields"):
-            typer.echo(f"  Hashed fields: {notary_sig.get('hashed_fields')}")
-        if notary_sig.get("signed_message_format"):
-            typer.echo(f"  Message format: {notary_sig.get('signed_message_format')}")
+        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
+        if hashed_fields:
+            typer.echo(f"  Hashed fields: {hashed_fields}")
+        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
+        if msg_format:
+            typer.echo(f"  Message format: {msg_format}")
 
     is_valid, error_msg = verify_notary_signature(raw_document, expected_address)
     if not is_valid:
-        typer.secho(f"  Signature: ✗ FAILED - {error_msg}", fg=typer.colors.RED)
+        # error_msg can quote the signer, a value from the record
+        typer.secho(f"  Signature: ✗ FAILED - {_sanitize_gateway_text(error_msg, limit=500) or ''}",
+                    fg=typer.colors.RED)
         fail("Notary signature verification failed; nothing was saved.",
              "Use --no-verify to download without checking the signature.")
     typer.secho("  Signature: ✓ Verified", fg=typer.colors.GREEN)
@@ -3134,21 +3140,26 @@ def notary_info(
         typer.echo(f"  Available: {available_str}")
 
         # Address
-        if info.address:
-            typer.echo(f"  Address:   {info.address}")
+        # Gateway text: control characters removed before printing (#276)
+        address = _sanitize_gateway_text(info.address)
+        if address:
+            typer.echo(f"  Address:   {address}")
         else:
             typer.echo(f"  Address:   {typer.style('Not configured', fg=typer.colors.YELLOW)}")
 
         # Message
-        if info.message:
-            typer.echo(f"  Message:   {info.message}")
+        message = _sanitize_gateway_text(info.message, limit=200)
+        if message:
+            typer.echo(f"  Message:   {message}")
 
         typer.echo("")
 
     except exceptions.NotaryNotEnabledError:
         typer.secho("Notary signing is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get notary info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho("ERROR: Failed to get notary info: "
+                    f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                    fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -3173,8 +3184,10 @@ def notary_status(
 
         if status.available:
             typer.secho(f"✓ Notary service: Available", fg=typer.colors.GREEN)
-            if status.address:
-                addr_short = f"{status.address[:10]}...{status.address[-4:]}"
+            # Gateway text: cleaned before it is shortened (#276)
+            address = _sanitize_gateway_text(status.address)
+            if address:
+                addr_short = f"{address[:10]}...{address[-4:]}"
                 typer.echo(f"  Address: {addr_short}")
         else:
             typer.secho(f"✗ Notary service: Not available", fg=typer.colors.RED)
@@ -3190,7 +3203,9 @@ def notary_status(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"✗ Notary service: Error - {e}", fg=typer.colors.RED, err=True)
+        typer.secho("✗ Notary service: Error - "
+                    f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                    fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -3258,28 +3273,34 @@ def notary_verify(
         except typer.Exit:
             raise
         except Exception as e:
-            typer.secho(f"ERROR: Failed to get notary address: {e}", fg=typer.colors.RED, err=True)
+            typer.secho("ERROR: Failed to get notary address: "
+                        f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                        fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
     # Display signature info
     typer.echo(f"\nSignature Verification:")
     typer.echo("-" * 50)
-    typer.echo(f"  Type:      {notary_sig.get('type', 'unknown')}")
+    # Fields of the file: control characters removed before printing, and
+    # before shortening, so a cut cannot split or keep a sequence (#276)
+    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
 
     signer = notary_sig.get("signer", "")
-    signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
+    shown_signer = _sanitize_gateway_text(signer) or ""
+    signer_short = (f"{shown_signer[:10]}...{shown_signer[-4:]}"
+                    if len(shown_signer) > 14 else shown_signer)
     typer.echo(f"  Signer:    {signer_short}")
-    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'unknown')}")
+    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
 
     if verbose:
-        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'unknown')}")
-        sig_value = notary_sig.get("signature", "")
+        typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'unknown'}")
+        sig_value = _sanitize_gateway_text(notary_sig.get("signature"), limit=500) or ""
         sig_short = f"{sig_value[:20]}...{sig_value[-8:]}" if len(sig_value) > 28 else sig_value
         typer.echo(f"  Signature: {sig_short}")
-        hashed_fields = notary_sig.get("hashed_fields")
+        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = notary_sig.get("signed_message_format")
+        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
@@ -3292,7 +3313,8 @@ def notary_verify(
             typer.echo(f"             Signer matches gateway notary")
     else:
         typer.secho(f"\n  Result:    ✗ FAILED", fg=typer.colors.RED, bold=True)
-        typer.echo(f"             {error_msg}")
+        # error_msg can quote the signer, a value from the file
+        typer.echo(f"             {_sanitize_gateway_text(error_msg, limit=500) or ''}")
         raise typer.Exit(code=1)
 
 
