@@ -272,11 +272,17 @@ def redact_urls(text: Optional[str]) -> Optional[str]:
     return text
 
 
+# Path segments and query values of a gateway URL shorter than this are not
+# replaced on their own: "v1" or "api" would also match ordinary text.
+MIN_GATEWAY_PIECE_LENGTH = 4
+
+
 def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
     """
     The parts of a gateway URL that must not be shown: user:password, the
-    password, the path, the query and the fragment, and the
-    path with query and fragment. Empty when the URL has nothing to hide (no
+    password, the path, the query and the fragment, the path with query and
+    fragment, and each path segment and query value of at least
+    MIN_GATEWAY_PIECE_LENGTH characters. Empty when the URL has nothing to hide (no
     user info, no path but "/", no query, no fragment), so a normal gateway
     URL such as ``https://provenance-gateway.datafund.io`` keeps printing as is.
     """
@@ -296,6 +302,11 @@ def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
         parts.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
         if rest.endswith(("?", "#")) and not (query or fragment):
             parts.append(rest[-1])
+        # Each path segment and query value on its own too, so a text that
+        # holds only part of the path (cut to length) still loses them
+        pieces = [seg for seg in path.split("/")]
+        pieces += [pair.partition("=")[2] for pair in query.split("&")]
+        parts.extend(piece for piece in pieces if len(piece) >= MIN_GATEWAY_PIECE_LENGTH)
     return [p for p in parts if p]
 
 

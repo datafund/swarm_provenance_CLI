@@ -19,7 +19,7 @@ from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
 from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
 from .core.gateway_client import _offers_mainnet
-from .core.gateway_client import _sanitize_gateway_text
+from .core.gateway_client import _sanitize_gateway_text as _sanitize_text
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, RawProvenanceMetadata, ValidationError
 from . import exceptions
@@ -38,6 +38,19 @@ def _gw_url(url: Optional[str]) -> Optional[str]:
     only its scheme, host and port.
     """
     return redact_gateway_url(url)
+
+
+def _gw_clean(text, limit: int = 80) -> Optional[str]:
+    """Gateway-authored text, first without the gateway URL's secret parts
+    (#275), then cleaned of control characters and cut to ``limit``.
+
+    Redacting before the cut matters: a path cut to length no longer matches
+    the path it has to hide. For a gateway URL with nothing to hide this is
+    _sanitize_gateway_text unchanged.
+    """
+    if text is None or text == "":
+        return None
+    return _sanitize_text(_gw_err(text), limit=limit)
 
 
 def _gw_err(e) -> str:
@@ -242,7 +255,9 @@ class _JsonErrorsGroup(TyperGroup):
             raise
 
 
-app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.", cls=_JsonErrorsGroup)
+# No local variables in a traceback: they hold the gateway URL and keys (#275)
+app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.",
+                  cls=_JsonErrorsGroup, pretty_exceptions_show_locals=False)
 stamps_app = typer.Typer(help="Manage postage stamps.")
 app.add_typer(stamps_app, name="stamps")
 x402_app = typer.Typer(help="x402 payment configuration and status.")
@@ -525,7 +540,7 @@ def _wait_for_stamp_usable(stamp_id: str, get_stamp_info, stamp_source: str,
 
                 if verbose:
                     ttl_str = f"{batch_ttl_seconds // 60}m {batch_ttl_seconds % 60}s" if batch_ttl_seconds is not None else "N/A"
-                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={_sanitize_gateway_text(str(usable)) or ''}, "
+                    typer.echo(f"    Attempt {i+1}: Stamp found - Usable={_gw_clean(str(usable)) or ''}, "
                                f"TTL={ttl_str}")
 
                 # Only the usable flag decides; the gateway may send it as null
@@ -841,7 +856,7 @@ def _allowance_refusal(e: Exception) -> Optional[dict]:
     if isinstance(body, dict):
         detail = body.get("detail") if isinstance(body.get("detail"), dict) else {}
         resets_at = body.get("resets_at") or detail.get("resets_at")
-    resets_at = _sanitize_gateway_text(str(resets_at), limit=64) if resets_at else None
+    resets_at = _gw_clean(str(resets_at), limit=64) if resets_at else None
     return {"code": cause.code, **({"resets_at": resets_at} if resets_at else {})}
 
 
@@ -1258,7 +1273,7 @@ def upload(
             if verbose:
                 typer.echo(f"    Stamp ID Received: {stamp_id} (Length: {len(stamp_id)})")
                 typer.echo(f"    Depth: {acquire_result.depth}, "
-                           f"Size: {_sanitize_gateway_text(acquire_result.size_name) or 'N/A'}")
+                           f"Size: {_gw_clean(acquire_result.size_name) or 'N/A'}")
                 if acquire_result.fallback_used:
                     typer.secho(f"    Note: Larger stamp substituted (fallback used)", fg=typer.colors.YELLOW)
             else:
@@ -1472,11 +1487,10 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     succeeded either way: this never exits.
     """
     from .core.notary_utils import extract_notary_signature, verify_notary_signature
-    from .core.gateway_client import _sanitize_gateway_text
 
     def _error_text(e: Exception) -> str:
         # Text from the network: no credentials in URLs, no control or bidi characters
-        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
+        return _gw_clean(_gw_err(redact_urls(str(e))), limit=200) or type(e).__name__
 
     def unconfirmed(reason: str):
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
@@ -1505,20 +1519,20 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     if not is_valid:
         # error_msg can quote the signer, a value from the stored record
         return unconfirmed("the signature of the stored record was not verified "
-                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
+                           f"({_gw_clean(error_msg, limit=200)}).")
 
     # Fields of the stored record: control characters removed before printing
     typer.echo("\nSignature added (verified on the stored record):")
-    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'notary'}")
-    typer.echo(f"  Signer:    {_sanitize_gateway_text(notary_sig.get('signer')) or ''} "
+    typer.echo(f"  Type:      {_gw_clean(notary_sig.get('type')) or 'notary'}")
+    typer.echo(f"  Signer:    {_gw_clean(notary_sig.get('signer')) or ''} "
                f"(the notary of {_gateway_base(gateway_url)})")
-    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'N/A'}")
+    typer.echo(f"  Timestamp: {_gw_clean(notary_sig.get('timestamp')) or 'N/A'}")
     if verbose:
-        typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'N/A'}")
-        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
+        typer.echo(f"  Data hash: {_gw_clean(notary_sig.get('data_hash')) or 'N/A'}")
+        hashed_fields = _gw_clean(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
+        msg_format = _gw_clean(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
@@ -1789,7 +1803,7 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
             expected_address = None
         except Exception as e:
             fail("Could not fetch the gateway's notary address: "
-                 f"{_sanitize_gateway_text(_gw_err(e), limit=500) or type(e).__name__}",
+                 f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                  "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
         source = f"from {_gw_url(gateway_url)}"
     else:
@@ -1800,22 +1814,22 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
 
     # Fields of the record and the gateway's address: control characters
     # removed before printing (#276)
-    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
-    typer.echo(f"  Signer:    {_sanitize_gateway_text(notary_sig.get('signer')) or ''}")
-    typer.echo(f"  Expected:  {_sanitize_gateway_text(expected_address) or ''} ({source})")
-    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
+    typer.echo(f"  Type:      {_gw_clean(notary_sig.get('type')) or 'unknown'}")
+    typer.echo(f"  Signer:    {_gw_clean(notary_sig.get('signer')) or ''}")
+    typer.echo(f"  Expected:  {_gw_clean(expected_address) or ''} ({source})")
+    typer.echo(f"  Timestamp: {_gw_clean(notary_sig.get('timestamp')) or 'unknown'}")
     if verbose:
-        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
+        hashed_fields = _gw_clean(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
+        msg_format = _gw_clean(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
     is_valid, error_msg = verify_notary_signature(raw_document, expected_address)
     if not is_valid:
         # error_msg can quote the signer, a value from the record
-        typer.secho(f"  Signature: ✗ FAILED - {_sanitize_gateway_text(error_msg, limit=500) or ''}",
+        typer.secho(f"  Signature: ✗ FAILED - {_gw_clean(error_msg, limit=500) or ''}",
                     fg=typer.colors.RED)
         fail("Notary signature verification failed; nothing was saved.",
              "Use --no-verify to download without checking the signature.")
@@ -2503,7 +2517,7 @@ def stamps_info(
             typer.echo(f"  Local:       {'Unknown' if stamp.local is None else 'Yes' if stamp.local else 'No'}")
             typer.echo(f"  TTL:         {_format_ttl(stamp.batchTTL)}")
             typer.echo(f"  Depth:       {stamp.depth}")
-            typer.echo(f"  Amount:      {_sanitize_gateway_text(stamp.amount) or 'N/A'}")
+            typer.echo(f"  Amount:      {_gw_clean(stamp.amount) or 'N/A'}")
             typer.echo(f"  Utilization: {_format_utilization(stamp.utilizationPercent)}")
             if stamp.label:
                 typer.echo(f"  Label:       {_sanitize_label(stamp.label)}")
@@ -2520,8 +2534,8 @@ def stamps_info(
             ttl = stamp_info.get('batchTTL')
             typer.echo(f"  TTL:         {_format_ttl(ttl) if ttl else 'N/A'}")
             # Bee-sent values: cleaned of control characters before printing
-            typer.echo(f"  Depth:       {_sanitize_gateway_text(str(stamp_info.get('depth', 'N/A'))) or 'N/A'}")
-            typer.echo(f"  Amount:      {_sanitize_gateway_text(str(stamp_info.get('amount', 'N/A'))) or 'N/A'}")
+            typer.echo(f"  Depth:       {_gw_clean(str(stamp_info.get('depth', 'N/A'))) or 'N/A'}")
+            typer.echo(f"  Amount:      {_gw_clean(str(stamp_info.get('amount', 'N/A'))) or 'N/A'}")
 
     except typer.Exit:
         raise
@@ -2688,23 +2702,23 @@ def stamps_pool_status(
         size_names = {"17": "small", "20": "medium", "22": "large"}
         for depth_str, count in status.current_levels.items():
             # Gateway-sent text below is cleaned of control characters before printing
-            size_name = size_names.get(depth_str, f"depth-{_sanitize_gateway_text(str(depth_str), limit=10) or ''}")
+            size_name = size_names.get(depth_str, f"depth-{_gw_clean(str(depth_str), limit=10) or ''}")
             target = status.reserve_config.get(depth_str, 0)
             available = len(status.available_stamps.get(depth_str, []))
             status_color = typer.colors.GREEN if available > 0 else typer.colors.RED
-            typer.echo(f"    {size_name:<8} (depth {_sanitize_gateway_text(str(depth_str), limit=10) or ''}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
+            typer.echo(f"    {size_name:<8} (depth {_gw_clean(str(depth_str), limit=10) or ''}): {typer.style(str(available), fg=status_color)} available / {count} total (target: {target})")
 
         # Maintenance info
         if status.last_check:
-            typer.echo(f"\n  Last check:   {_sanitize_gateway_text(status.last_check) or ''}")
+            typer.echo(f"\n  Last check:   {_gw_clean(status.last_check) or ''}")
         if status.next_check:
-            typer.echo(f"  Next check:   {_sanitize_gateway_text(status.next_check) or ''}")
+            typer.echo(f"  Next check:   {_gw_clean(status.next_check) or ''}")
 
         # Errors
         if status.errors:
             typer.echo(f"\n  Errors:")
             for error in status.errors:
-                typer.secho(f"    - {_sanitize_gateway_text(str(error), limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    - {_gw_clean(str(error), limit=500) or ''}", fg=typer.colors.RED)
 
     except exceptions.PoolNotEnabledError:
         typer.secho("Pool is not enabled on this gateway.", fg=typer.colors.YELLOW)
@@ -2751,33 +2765,33 @@ def stamps_check(
         if health.errors:
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.RED)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
-                                   f"{_sanitize_gateway_text(str(value), limit=200) or ''}")
+                        typer.echo(f"      {_gw_clean(str(key)) or ''}: "
+                                   f"{_gw_clean(str(value), limit=200) or ''}")
 
         # Warnings (non-blocking)
         if health.warnings:
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
-                        typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
-                                   f"{_sanitize_gateway_text(str(value), limit=200) or ''}")
+                        typer.echo(f"      {_gw_clean(str(key)) or ''}: "
+                                   f"{_gw_clean(str(value), limit=200) or ''}")
 
         # Detailed status (verbose only)
         if health.status and verbose:
             typer.echo(f"\n  Detailed status:")
             for key, value in health.status.items():
-                typer.echo(f"    {_sanitize_gateway_text(str(key)) or ''}: {_sanitize_gateway_text(str(value), limit=200) or ''}")
+                typer.echo(f"    {_gw_clean(str(key)) or ''}: {_gw_clean(str(value), limit=200) or ''}")
 
         # Exit with error code if can't upload
         if not health.can_upload:
@@ -3158,14 +3172,14 @@ def notary_info(
 
         # Address
         # Gateway text: control characters removed before printing (#276)
-        address = _sanitize_gateway_text(info.address)
+        address = _gw_clean(info.address)
         if address:
             typer.echo(f"  Address:   {address}")
         else:
             typer.echo(f"  Address:   {typer.style('Not configured', fg=typer.colors.YELLOW)}")
 
         # Message
-        message = _sanitize_gateway_text(info.message, limit=200)
+        message = _gw_clean(info.message, limit=200)
         if message:
             typer.echo(f"  Message:   {message}")
 
@@ -3175,7 +3189,7 @@ def notary_info(
         typer.secho("Notary signing is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
         typer.secho("ERROR: Failed to get notary info: "
-                    f"{_sanitize_gateway_text(_gw_err(e), limit=500) or type(e).__name__}",
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                     fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
@@ -3202,7 +3216,7 @@ def notary_status(
         if status.available:
             typer.secho(f"✓ Notary service: Available", fg=typer.colors.GREEN)
             # Gateway text: cleaned before it is shortened (#276)
-            address = _sanitize_gateway_text(status.address)
+            address = _gw_clean(status.address)
             if address:
                 addr_short = f"{address[:10]}...{address[-4:]}"
                 typer.echo(f"  Address: {addr_short}")
@@ -3221,7 +3235,7 @@ def notary_status(
         raise
     except Exception as e:
         typer.secho("✗ Notary service: Error - "
-                    f"{_sanitize_gateway_text(_gw_err(e), limit=500) or type(e).__name__}",
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                     fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
@@ -3291,7 +3305,7 @@ def notary_verify(
             raise
         except Exception as e:
             typer.secho("ERROR: Failed to get notary address: "
-                        f"{_sanitize_gateway_text(_gw_err(e), limit=500) or type(e).__name__}",
+                        f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                         fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
@@ -3300,24 +3314,24 @@ def notary_verify(
     typer.echo("-" * 50)
     # Fields of the file: control characters removed before printing, and
     # before shortening, so a cut cannot split or keep a sequence (#276)
-    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
+    typer.echo(f"  Type:      {_gw_clean(notary_sig.get('type')) or 'unknown'}")
 
     signer = notary_sig.get("signer", "")
-    shown_signer = _sanitize_gateway_text(signer) or ""
+    shown_signer = _gw_clean(signer) or ""
     signer_short = (f"{shown_signer[:10]}...{shown_signer[-4:]}"
                     if len(shown_signer) > 14 else shown_signer)
     typer.echo(f"  Signer:    {signer_short}")
-    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
+    typer.echo(f"  Timestamp: {_gw_clean(notary_sig.get('timestamp')) or 'unknown'}")
 
     if verbose:
-        typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'unknown'}")
-        sig_value = _sanitize_gateway_text(notary_sig.get("signature"), limit=500) or ""
+        typer.echo(f"  Data hash: {_gw_clean(notary_sig.get('data_hash')) or 'unknown'}")
+        sig_value = _gw_clean(notary_sig.get("signature"), limit=500) or ""
         sig_short = f"{sig_value[:20]}...{sig_value[-8:]}" if len(sig_value) > 28 else sig_value
         typer.echo(f"  Signature: {sig_short}")
-        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
+        hashed_fields = _gw_clean(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
+        msg_format = _gw_clean(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
@@ -3331,7 +3345,7 @@ def notary_verify(
     else:
         typer.secho(f"\n  Result:    ✗ FAILED", fg=typer.colors.RED, bold=True)
         # error_msg can quote the signer, a value from the file
-        typer.echo(f"             {_sanitize_gateway_text(error_msg, limit=500) or ''}")
+        typer.echo(f"             {_gw_clean(error_msg, limit=500) or ''}")
         raise typer.Exit(code=1)
 
 
@@ -4978,7 +4992,7 @@ def main(
     gateway_url: Annotated[Optional[str], typer.Option(
         "--gateway-url",
         help="Gateway URL (when backend=gateway).",
-        show_default=config.GATEWAY_URL,  # shown in --help (#144)
+        show_default=redact_gateway_url(config.GATEWAY_URL),  # shown in --help (#144), redacted (#275)
     )] = None,
     x402: Annotated[Optional[bool], typer.Option(
         "--x402/--no-x402",
@@ -5051,7 +5065,7 @@ def main(
     _x402_session.update(spent=0, payments=0, reported=False,
                          idempotency_key=None, idempotency_key_given=False)
     if config.DOTENV_PATH:
-        shown_path = _sanitize_gateway_text(config.DOTENV_PATH, limit=500)
+        shown_path = _gw_clean(config.DOTENV_PATH, limit=500)
         typer.echo(f"Loaded settings from {shown_path}", err=True)
         if config.DOTENV_PAYMENT_SETTINGS:
             typer.secho(f"Payment settings taken from that file: {', '.join(config.DOTENV_PAYMENT_SETTINGS)}",

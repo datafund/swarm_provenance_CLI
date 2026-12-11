@@ -436,3 +436,124 @@ def test_the_verbose_traceback_removes_a_path_the_gateway_echoed(capsys):
     printed = capsys.readouterr().err
     assert "Traceback" in printed and "refused for /…" in printed
     _assert_no_leak(printed)
+
+
+# --- Review round 2: --help, 402 debug body, cut messages, tracebacks -------------
+
+# Environment variables that may hold a wallet; removed for the child process
+WALLET_ENV_NAMES = [
+    "X402_PRIVATE_KEY",
+    "SWARM_X402_PRIVATE_KEY",
+    "PROVENANCE_WALLET_KEY",
+]
+
+
+def test_help_does_not_show_the_secret_of_a_configured_gateway_url():
+    """--help shows the PROVENANCE_GATEWAY_URL default, read at import: run in a fresh process."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    for name in WALLET_ENV_NAMES:  # the child never sees a wallet
+        env.pop(name, None)
+    env.update(PROVENANCE_GATEWAY_URL=SECRET_GW, PYTHONPATH=str(root), COLUMNS="400", NO_COLOR="1",
+               TERM="dumb")
+    result = subprocess.run([sys.executable, "-c", "from swarm_provenance_cli.cli import app; app()", "--help"],
+                            cwd=str(root), env=env, capture_output=True, text=True, timeout=120)
+
+    assert result.returncode == 0, result.stderr
+    assert "https://gw.example.org/…" in result.stdout, result.stdout
+    _assert_no_leak(result.stdout + result.stderr)
+
+
+def test_the_402_debug_body_does_not_show_the_resource_url(requests_mock, mocker, capsys):
+    offer = {"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+             "resource": "https://gw.example.org/prefix/api/v1/stamps/?key=abc", "description": "Stamp purchase",
+             "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
+             "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
+    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/stamps/$"), status_code=402,
+                       json={"x402Version": 1, "accepts": [offer], "error": "Payment required"})
+    client = GatewayClient(base_url=SECRET_GW, x402_enabled=True, x402_auto_pay=False)
+    # No key: the x402 client is a stub that stops right after the debug lines
+    stub = mocker.MagicMock()
+    stub.parse_402_response.side_effect = RuntimeError("stop")
+    mocker.patch.object(client, "_get_x402_client", return_value=stub)
+
+    with pytest.raises(Exception):
+        client.purchase_stamp(verbose=True)
+
+    printed = capsys.readouterr().out
+    assert "DEBUG: Payment options:" in printed and "gw.example.org/…" in printed
+    _assert_no_leak(printed)
+
+
+# A gateway URL whose path has a long secret segment, and a gateway message
+# that repeats it after 478 characters: cut to length, only part of the path
+# would be left, and that part no longer matches the whole path.
+LONG_SECRET_GW = "https://user:secret@gw.example.org/prefix/sk9abc12zzsecretpart?key=abc"
+CUT_LEAKS = LEAKS + ("sk9abc12", "zzsecretpart")
+
+
+def _long_message():
+    return "e" * 478 + " GET /prefix/sk9abc12zzsecretpart/api/v1/wallet?key=abc"
+
+
+@pytest.mark.parametrize("args, endpoint", [
+    (["wallet", "-v"], r"/api/v1/wallet$"),
+    (["stamps", "list", "-v"], r"/api/v1/stamps/(\?.*)?$"),
+], ids=["wallet", "stamps list"])
+def test_a_long_gateway_message_is_redacted_before_it_is_cut(requests_mock, args, endpoint):
+    # The client joins API paths to the gateway path: match them anywhere below the host
+    requests_mock.get(re.compile(r".*gw\.example\.org/.*" + endpoint.lstrip("/")), status_code=500,
+                      json={"detail": {"code": "INTERNAL", "message": _long_message()}})
+
+    result = _invoke(args, gateway_url=LONG_SECRET_GW)
+
+    assert result.exit_code == 1
+    assert "HTTP 500 INTERNAL" in result.output, result.output
+    for leaked in CUT_LEAKS:
+        assert leaked not in result.output, f"{leaked!r} printed:\n{result.output}"
+
+
+def test_a_long_notary_message_is_redacted_before_the_cli_cuts_it(requests_mock):
+    message = "e" * 180 + " GET /prefix/sk9abc12zzsecretpart/api/v1/notary?key=abc"
+    requests_mock.get(re.compile(r".*gw\.example\.org/.*api/v1/notary/info$"),
+                      json={"enabled": True, "available": True, "address": SIGNER, "message": message})
+
+    result = _invoke(["notary", "info"], gateway_url=LONG_SECRET_GW)
+
+    assert result.exit_code == 0, result.output
+    assert "Message:" in result.output
+    for leaked in CUT_LEAKS:
+        assert leaked not in result.output, f"{leaked!r} printed:\n{result.output}"
+
+
+def test_a_cut_path_still_loses_the_segments_of_the_gateway_path():
+    cut = "GET /prefix/sk9abc12zzsecretpart/api/v1/x?key=abc"[:20] + "…"  # "GET /prefix/sk9abc12…"
+    redacted = redact_gateway_text(f"{cut} and zzsecretpart", LONG_SECRET_GW)
+
+    assert "prefix" not in redacted and "zzsecretpart" not in redacted
+
+
+def test_the_read_back_error_of_a_signed_upload_loses_an_echoed_path(mocker, capsys):
+    from swarm_provenance_cli import cli
+
+    mocker.patch.dict(cli._backend_config, {"gateway_url": SECRET_GW})
+    client = mocker.MagicMock()
+    client.download_data.side_effect = RuntimeError(ECHOED)
+
+    cli._report_upload_signature(client, SECRET_GW, REFERENCE, False, uploaded={"data": "x", "content_hash": "y"})
+
+    printed = capsys.readouterr()
+    output = printed.out + printed.err
+    assert "could not be read back" in output and "refused for /…" in output, output
+    _assert_no_leak(output)
+
+
+def test_tracebacks_do_not_show_local_variables():
+    from swarm_provenance_cli.cli import app
+
+    assert app.pretty_exceptions_show_locals is False

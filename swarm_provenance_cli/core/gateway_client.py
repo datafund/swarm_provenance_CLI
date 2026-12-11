@@ -510,6 +510,17 @@ class GatewayClient:
         """
         return redact_gateway_text(str(text), self.base_url) or ""
 
+    def _clean(self, text, limit: int = 80) -> Optional[str]:
+        """Gateway-authored text, first without the gateway URL's secret parts
+        (#275), then cleaned and cut (_sanitize_gateway_text).
+
+        Redacting before the cut matters: a path cut to length no longer
+        matches the path it has to hide.
+        """
+        if text is None or text == "":
+            return None
+        return _sanitize_gateway_text(self._redact(text), limit=limit)
+
     def _make_url(self, path: str) -> str:
         """Construct full URL from path."""
         return urljoin(self.base_url + "/", path.lstrip("/"))
@@ -643,7 +654,7 @@ class GatewayClient:
 
         if verbose:
             print(f"DEBUG: Received 402 Payment Required")
-            print(f"DEBUG: Payment options: {body}")
+            print(f"DEBUG: Payment options: {self._redact(body)}")
 
         # Parse and select payment option
         requirements = x402_client.parse_402_response(body, headers=response.headers)
@@ -722,7 +733,8 @@ class GatewayClient:
                                    protocol=getattr(refused, "protocol", None))
 
     @staticmethod
-    def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None) -> str:
+    def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None,
+                          redact=None) -> str:
         """
         What a payment is for, as shown to the user.
 
@@ -734,8 +746,11 @@ class GatewayClient:
         if isinstance(method, str) and isinstance(url, str):
             described = f"{method} {urlparse(url).path or '/'}"
         else:
-            described = f"API request to {_sanitize_gateway_text(option.resource) or 'unknown resource'}"
-        note = _sanitize_gateway_text(option.description)
+            resource = redact(option.resource) if redact and option.resource else option.resource
+            described = f"API request to {_sanitize_gateway_text(resource) or 'unknown resource'}"
+        # redact: removes the gateway URL's secret parts before the text is cut (#275)
+        description = redact(option.description) if redact and option.description else option.description
+        note = _sanitize_gateway_text(description)
         if note:
             described += f' (gateway says: "{note}")'
         return described
@@ -745,7 +760,7 @@ class GatewayClient:
         """Ask the payment callback, passing the option if it accepts one."""
         callback = self._x402_payment_callback
         # The path holds the gateway URL's own path, which may be secret (#275)
-        description = self._redact(self._describe_request(option, method, url))
+        description = self._redact(self._describe_request(option, method, url, redact=self._redact))
         try:
             params = inspect.signature(callback).parameters.values()
             # Only a callback that names an `option` parameter gets it; one with
@@ -807,7 +822,7 @@ class GatewayClient:
             decoded = base64.b64decode(header_value)
             data = json.loads(decoded)
             if verbose:
-                print(f"DEBUG: x-payment-response: {data}")
+                print(f"DEBUG: x-payment-response: {self._redact(data)}")
             return X402PaymentResponse.model_validate(data)
         except (ValueError, json.JSONDecodeError) as e:
             if verbose:
@@ -956,7 +971,7 @@ class GatewayClient:
                     raise unknown("A retry's payment failed, which does not say what happened "
                                   "to an earlier attempt.")
                 outstanding = payment
-                reason = _sanitize_gateway_text(payment_result.errorReason, limit=100) or "no reason given"
+                reason = self._clean(payment_result.errorReason, limit=100) or "no reason given"
                 raise unknown(
                     f"The gateway answered HTTP {response.status_code}, but its payment receipt "
                     f"says the payment failed ({reason}). The two contradict each other."
@@ -1050,8 +1065,7 @@ class GatewayClient:
     # How many FastAPI validation errors (422) to name before "and N more".
     _MAX_VALIDATION_ERRORS_SHOWN = 3
 
-    @classmethod
-    def _gateway_error(cls, response: requests.Response) -> Tuple[Optional[str], Optional[str]]:
+    def _gateway_error(self, response: requests.Response) -> Tuple[Optional[str], Optional[str]]:
         """
         The gateway's (code, message) for an error response, either may be None.
 
@@ -1089,24 +1103,25 @@ class GatewayClient:
 
         if isinstance(detail, list) and detail:
             fields = []
-            for item in detail[: cls._MAX_VALIDATION_ERRORS_SHOWN]:
+            for item in detail[: self._MAX_VALIDATION_ERRORS_SHOWN]:
                 if isinstance(item, dict):
                     loc = ".".join(str(part) for part in item.get("loc") or [])
                     msg = str(item.get("msg") or "invalid")
                     # Each field message in full (#193); only the list as a whole is cut.
-                    fields.append(_sanitize_gateway_text(f"{loc}: {msg}" if loc else msg,
-                                                         limit=cls._GATEWAY_MESSAGE_LIMIT))
+                    fields.append(self._clean(f"{loc}: {msg}" if loc else msg,
+                                              limit=self._GATEWAY_MESSAGE_LIMIT))
             if fields:
-                more = len(detail) - cls._MAX_VALIDATION_ERRORS_SHOWN
+                more = len(detail) - self._MAX_VALIDATION_ERRORS_SHOWN
                 suffix = f"; and {more} more" if more > 0 else ""
-                head = _sanitize_gateway_text(message, limit=100) if message else None
+                head = self._clean(message, limit=100) if message else None
                 # Leave room for the head and "; and N more" within the limit below.
-                room = cls._GATEWAY_MESSAGE_LIMIT - len(suffix) - (len(head) + 3 if head else 0)
+                room = self._GATEWAY_MESSAGE_LIMIT - len(suffix) - (len(head) + 3 if head else 0)
                 listed = _sanitize_gateway_text("; ".join(fields), limit=max(room, 20)) + suffix
                 message = f"{head} ({listed})" if head else listed
 
+        # Redacted before it is cut (#275)
         return (_sanitize_gateway_text(code, limit=64),
-                _sanitize_gateway_text(message, limit=cls._GATEWAY_MESSAGE_LIMIT))
+                self._clean(message, limit=self._GATEWAY_MESSAGE_LIMIT))
 
     # Not to be confused with _retry_after below: this one is the raw value,
     # shown to the user in an error message (None when the header is missing);
@@ -1120,8 +1135,7 @@ class GatewayClient:
             return None
         return seconds if seconds >= 0 else None
 
-    @classmethod
-    def _raise_for_gateway_error(cls, response: requests.Response) -> None:
+    def _raise_for_gateway_error(self, response: requests.Response) -> None:
         """
         Raise for a non-2xx response with the gateway's code and message (#139).
 
@@ -1132,8 +1146,8 @@ class GatewayClient:
         """
         if response.status_code < 400:
             return
-        code, message = cls._gateway_error(response)
-        retry_after = cls._retry_after_header(response)
+        code, message = self._gateway_error(response)
+        retry_after = self._retry_after_header(response)
         if not code and not message:
             response.raise_for_status()
             return
@@ -1418,7 +1432,7 @@ class GatewayClient:
             # The first request with this key was paid in the other x402
             # version (#249). Gateway text, cleaned; the version is read only
             # as the int 1 or 2.
-            gateway_message = _sanitize_gateway_text(body.get("message"), limit=500)
+            gateway_message = self._clean(body.get("message"), limit=500)
             original = body.get("original_x402_version")
             original = original if type(original) is int and original in (1, 2) else None
             # The gateway's message gives the advice (retry with a newly signed
@@ -1480,7 +1494,7 @@ class GatewayClient:
         body = self._error_body(response)
         code = str(body.get("code") or "") or None
         # Gateway-authored text, cleaned before it is shown (#139; wider in #151)
-        gateway_message = _sanitize_gateway_text(body.get("message"), limit=300)
+        gateway_message = self._clean(body.get("message"), limit=300)
         shown_code = _sanitize_gateway_text(code, limit=64)
 
         if code and code.startswith("IDEMPOTENCY"):
@@ -1494,7 +1508,7 @@ class GatewayClient:
                 status_code=status_code, code=code, **payment,
             )
         if status_code == 402:
-            reason = (gateway_message or _sanitize_gateway_text(body.get("error"), limit=300)
+            reason = (gateway_message or self._clean(body.get("error"), limit=300)
                       or "no reason given")
             raise PaymentRejectedError(
                 "The gateway did not accept the payment"
@@ -1701,7 +1715,7 @@ class GatewayClient:
         label = body.get("label")
         depth = body.get("depth")
         raise StampPurchasePendingError(
-            _sanitize_gateway_text(body.get("message"), limit=300)
+            self._clean(body.get("message"), limit=300)
             or "Payment received, but the stamp purchase is not confirmed yet.",
             label=_sanitize_gateway_text(label, limit=64) if isinstance(label, str) else label,
             depth=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
@@ -2326,7 +2340,7 @@ class GatewayClient:
                 # Gateway-authored text, cleaned before it is shown (#209, as #151)
                 # One closing mark: a period is added unless it ends in !, ? or
                 # the ellipsis of a message cut to length (#209)
-                message = (_sanitize_gateway_text(result.message, limit=300) or "").rstrip(". ") \
+                message = (self._clean(result.message, limit=300) or "").rstrip(". ") \
                     or "no reason given"
                 end = "" if message.endswith(("!", "?", "\u2026")) else "."
                 payment = getattr(response, "x402_payment", None)
