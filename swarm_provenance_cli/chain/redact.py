@@ -326,7 +326,7 @@ def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[s
             whole.extend([userinfo, password])
         else:
             whole.append(f"{userinfo}@")
-    if rest not in ("", "/"):
+    if rest.strip("/"):  # a path of only "/" has nothing to hide
         before_fragment, _, fragment = rest.partition("#")
         path, _, query = before_fragment.partition("?")
         whole.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
@@ -394,26 +394,76 @@ def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Opti
     whole, pieces = _gateway_secret_parts(gateway_url)
     if not whole and not pieces:
         return text
-    text = redact_urls(str(text))
+    text = str(text)
+    forms = _gateway_forms(whole, pieces)
+    host = _gateway_host_text(gateway_url)
+    host_pattern = f"{re.escape(host)}(?::\\d+)?" if host else None
 
-    # The scheme://host:port of each URL (redact_urls has already shortened
-    # it) and the gateway's own host are never rewritten: set them aside,
-    # behind a marker with a random token that the text does not contain
+    # First the gateway's own URL and parts, before redact_urls: a quote or
+    # another character that ends a URL for _URL_RE (' " < > and whitespace)
+    # inside the password or the path would otherwise split them, and the
+    # part after it would never be replaced. Host names stay as they are.
+    for form in sorted(_forms(gateway_url.strip()) | _forms(gateway_url.strip().rstrip("/")), key=len,
+                       reverse=True):
+        text = re.sub(re.escape(form), redact_url(gateway_url), text, flags=re.IGNORECASE)
+    text = _replace_gateway_forms(text, forms, [_URL_HOST_RE.pattern] + ([host_pattern] if host_pattern else []))
+    text = redact_urls(text)
+    # Then again: the scheme://host:port of each URL (redact_urls has already
+    # shortened it) and the gateway's own host are never rewritten
+    return _replace_gateway_forms(text, forms, [_URL_RE.pattern] + ([host_pattern] if host_pattern else []))
+
+
+# The host (and port) of a URL, after any user info: set aside, never rewritten
+_URL_HOST_RE = re.compile(r"(?<=://)(?:[^/?#\s@]*@)?(?P<host>[^/?#\s@'\"<>:]+(?::\d+)?)")
+
+# Characters that end a URL for _URL_RE, and a backtick: a secret part that
+# holds one is also hidden by the text after it
+_URL_STOP_CHARS = "'\"<>`"
+
+
+def _gateway_forms(whole: List[str], pieces: List[str]) -> set:
+    """Every form of the secret parts to replace (see redact_gateway_text)."""
+    def tails(part: str, minimum: int) -> List[str]:
+        found = []
+        for i, ch in enumerate(part):
+            if ch in _URL_STOP_CHARS or ch.isspace():
+                tail = part[i + 1:]
+                if len(tail) >= minimum:
+                    found.append(tail)
+        return found
+
+    forms = {f for part in whole for f in _forms(part) if len(f) >= 2 and f.strip("/?#@")}
+    forms |= {f for part in pieces for f in _forms(part) if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    forms |= {f for part in whole for t in tails(part, 2) for f in _forms(t) if len(f) >= 2 and f.strip("/?#@")}
+    forms |= {f for part in pieces for t in tails(part, MIN_GATEWAY_PIECE_LENGTH) for f in _forms(t)
+              if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    return forms
+
+
+def _replace_gateway_forms(text: str, forms: set, protected: List[str]) -> str:
+    """Replace each form where it stands alone, with the ``protected`` spans set aside.
+
+    A protected pattern with a ``host`` group sets aside only that group.
+    The spans are set aside behind a marker with a random token that the
+    text does not contain, so text from the gateway cannot forge one.
+    """
     token = secrets.token_hex(8)
     while token in text:
         token = secrets.token_hex(8)
     kept: List[str] = []
 
-    def keep(match: "re.Match") -> str:
-        kept.append(match.group(0))
+    def mark(value: str) -> str:
+        kept.append(value)
         return f"\x00{token}{len(kept) - 1}\x00"
 
-    host = _gateway_host_text(gateway_url)
-    protected = _URL_RE.pattern + (f"|{re.escape(host)}(?::\\d+)?" if host else "")
-    text = re.sub(protected, keep, text, flags=re.IGNORECASE)
+    def keep(match: "re.Match") -> str:
+        if match.groupdict().get("host") is not None:
+            start = match.start("host") - match.start()
+            return match.group(0)[:start] + mark(match.group("host"))
+        return mark(match.group(0))
 
-    forms = {f for part in whole for f in _forms(part) if len(f) >= 2 and f.strip("/?#@")}
-    forms |= {f for part in pieces for f in _forms(part) if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    for pattern in protected:
+        text = re.sub(pattern, keep, text, flags=re.IGNORECASE)
     # Longest first, so a longer part is replaced before a part of it
     for form in sorted(forms, key=len, reverse=True):
         text = re.sub(_standalone_pattern(form), f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER,

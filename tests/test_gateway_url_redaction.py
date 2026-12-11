@@ -1002,3 +1002,84 @@ def test_a_falsy_pending_message_gives_the_fallback_text(value):
         GatewayClient(base_url="https://provenance-gateway.datafund.io")._raise_purchase_pending(response)
 
     assert str(exc_info.value).startswith("Payment received, but the stamp purchase is not confirmed yet.")
+
+
+# --- Final review: characters that end a URL inside a secret, a path of only "/" ----
+
+QUOTE_GW = "http://user:pa'ss9wd@127.0.0.1:18999/pre'fix9seg/k3ysegment?key=abc123"
+QUOTE_LEAKS = ("user:", "pa'ss", "ss9wd", "pre'fix", "fix9seg", "k3ysegment", "key=abc123", "abc123")
+
+
+def _assert_no_quote_leak(output):
+    for leaked in QUOTE_LEAKS:
+        assert leaked not in output, f"{leaked!r} printed:\n{output}"
+
+
+def _echo_request_url(status):
+    def answer(request, context):
+        context.status_code = status
+        return {"detail": {"code": "NOT_FOUND" if status == 404 else "INTERNAL",
+                           "message": f"no route for {request.url} (path {request.path_url})"}}
+    return answer
+
+
+@pytest.mark.parametrize("status", [404, 500])
+@pytest.mark.parametrize("args", [["wallet", "-v"], ["stamps", "list", "-v"]], ids=["wallet", "stamps list"])
+def test_an_apostrophe_in_the_password_or_path_does_not_split_the_secret(requests_mock, args, status):
+    requests_mock.get(_any_gateway_request("127.0.0.1"), json=_echo_request_url(status))
+
+    result = _invoke(args, gateway_url=QUOTE_GW)
+
+    assert result.exit_code == 1
+    assert "URL: GET http://127.0.0.1:18999/…" in result.output, result.output
+    assert "no route for" in result.output
+    _assert_no_quote_leak(result.output)
+
+
+def test_an_apostrophe_in_the_secret_does_not_split_a_connection_error(requests_mock):
+    requests_mock.get(_any_gateway_request("127.0.0.1"), exc=requests.exceptions.ConnectionError(
+        "HTTPConnectionPool(host='127.0.0.1', port=18999): Max retries exceeded with url "
+        "http://user:pa'ss9wd@127.0.0.1:18999/pre'fix9seg/api/v1/wallet?key=abc123"))
+
+    result = _invoke(["wallet", "-v"], gateway_url=QUOTE_GW)
+
+    assert result.exit_code == 1
+    assert "host='127.0.0.1', port=18999" in result.output, result.output
+    _assert_no_quote_leak(result.output)
+
+
+@pytest.mark.parametrize("stop", ["'", '"', "<", ">", "`", " "], ids=["apostrophe", "quote", "lt", "gt", "backtick",
+                                                                    "space"])
+@pytest.mark.parametrize("template", [
+    "GET {url}/api/v1/x",
+    "url {url}/api failed",
+    "<a href='{url}'>",
+    "{url}",
+    "path /{seg}/api and password {pw}",
+])
+def test_a_character_that_ends_a_url_cannot_split_a_gateway_secret(stop, template):
+    password = f"pa{stop}ss9wd"
+    segment = f"pre{stop}fix9seg"
+    gw = f"http://user:{password}@127.0.0.1:18999/{segment}/k3ysegment?key=abc123"
+    text = template.format(url=f"http://user:{password}@127.0.0.1:18999/{segment}", seg=segment, pw=password)
+
+    redacted = redact_gateway_text(text, gw)
+
+    for leaked in ("ss9wd", "fix9seg", f"pa{stop}ss", f"pre{stop}fix"):
+        assert leaked not in redacted, redacted
+
+
+@pytest.mark.parametrize("url", ["http://host//", "http://host///", "https://gw.example.org//"])
+def test_a_path_of_only_slashes_has_nothing_to_hide(url):
+    assert redact_gateway_url(url) == url
+    text = f"500 Server Error for url: {url}api/v1/x"
+    assert redact_gateway_text(text, url) == text
+
+
+def test_a_gateway_url_with_a_path_of_only_slashes_prints_unchanged(requests_mock):
+    requests_mock.get(_any_gateway_request("gw.example.org"), status_code=500, text="Internal Server Error")
+
+    result = _invoke(["wallet", "-v"], gateway_url="https://gw.example.org//")
+
+    assert "Getting wallet info from https://gw.example.org//..." in result.output, result.output
+    assert "…" not in result.output
