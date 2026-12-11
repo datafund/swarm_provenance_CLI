@@ -328,3 +328,97 @@ def test_redact_gateway_text_removes_full_and_bare_forms():
 def test_redact_gateway_text_keeps_the_user_name_alone():
     """The user name alone is often an ordinary word: only user:password is removed."""
     assert redact_gateway_text("the user said no", SECRET_GW) == "the user said no"
+
+
+# --- Gateway messages that echo the request path (#275 review) ---------------------
+
+# A gateway may repeat the path and query it received in its own message
+ECHOED = "refused for /prefix/api/v1/x?key=abc (user:secret)"
+USABLE_STAMP = {"batchID": STAMP, "usable": True, "exists": True, "depth": 17, "amount": "1000000000",
+                "bucketDepth": 16, "blockNumber": 1, "immutableFlag": False, "batchTTL": 3600, "utilization": 0}
+
+
+def _gateway_error_body(code):
+    return {"detail": {"code": code, "message": ECHOED}}
+
+
+def _json_document(output):
+    return json.loads(re.search(r"^\{\n.*?^\}$", output, re.S | re.M).group(0))
+
+
+PAYMENT_REQUIRED_COMMANDS = [
+    ("upload -v", lambda t: ["upload", "--file", str(_data_file(t)), "-v"]),
+    ("upload-collection -v", lambda t: ["upload-collection", str(_collection_dir(t)), "-v"]),
+    ("upload-collection --json", lambda t: ["upload-collection", str(_collection_dir(t)), "--json"]),
+    ("stamps extend", lambda t: ["stamps", "extend", STAMP, "--duration-hours", "24"]),
+]
+
+
+@pytest.mark.parametrize("free", [False, True], ids=["paid", "free"])
+@pytest.mark.parametrize("name, args", PAYMENT_REQUIRED_COMMANDS, ids=[c[0] for c in PAYMENT_REQUIRED_COMMANDS])
+def test_a_402_message_that_echoes_the_path_is_redacted(requests_mock, tmp_path, name, args, free):
+    requests_mock.register_uri(requests_mock_module.ANY, _any_gateway_request(), status_code=402,
+                               json=_gateway_error_body("DAILY_STAMP_ALLOWANCE_EXCEEDED"))
+
+    result = _invoke((["--free"] if free else []) + args(tmp_path))
+
+    assert result.exit_code == 1
+    assert "DAILY_STAMP_ALLOWANCE_EXCEEDED" in result.output, result.output
+    assert "refused for /…" in result.output, result.output
+    _assert_no_leak(result.output)
+    if "--json" in name:
+        _assert_no_leak(json.dumps(_json_document(result.stdout)))
+
+
+def test_an_owner_access_refusal_that_echoes_the_path_is_redacted(requests_mock, tmp_path):
+    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=USABLE_STAMP)
+    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/data/.*"), status_code=403, json={
+        "detail": {"code": "STAMP_OWNERSHIP_DENIED", "message": f"stamp owned by {SIGNER}; {ECHOED}"}})
+
+    result = _invoke(["upload", "--file", str(_data_file(tmp_path)), "--stamp-id", STAMP,
+                      "--stamp-interval", "0"])
+
+    assert result.exit_code == 1
+    assert "Upload refused" in result.output, result.output
+    assert "refused for /…" in result.output, result.output
+    _assert_no_leak(result.output)
+
+
+@pytest.mark.parametrize("output_json", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize("step, endpoint, args", [
+    ("stamp", r"/api/v1/stamps/$", []),
+    ("upload", r"/api/v1/data/manifest.*", ["--stamp-id", STAMP, "--stamp-interval", "0"]),
+], ids=["stamp", "upload"])
+def test_an_upload_collection_error_that_echoes_the_path_is_redacted(requests_mock, tmp_path, step, endpoint,
+                                                                       args, output_json):
+    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=USABLE_STAMP)
+    requests_mock.register_uri(requests_mock_module.ANY, re.compile(r".*gw\.example\.org" + endpoint),
+                               status_code=500, json=_gateway_error_body("INTERNAL"))
+
+    result = _invoke(["upload-collection", str(_collection_dir(tmp_path)), *args]
+                     + (["--json"] if output_json else []))
+
+    assert result.exit_code == 1
+    assert "refused for /…" in result.output, result.output
+    _assert_no_leak(result.output)
+    if output_json:
+        document = _json_document(result.stdout)
+        assert document["step"] == step
+        _assert_no_leak(json.dumps(document))
+
+
+def test_the_verbose_traceback_removes_a_path_the_gateway_echoed(capsys):
+    from swarm_provenance_cli.cli import _backend_config, _print_chain_traceback
+
+    _backend_config["gateway_url"] = SECRET_GW
+    try:
+        try:
+            raise ValueError(ECHOED)
+        except ValueError as cause:
+            raise RuntimeError("upload failed") from cause
+    except RuntimeError as e:
+        _print_chain_traceback(e, verbose=True)
+
+    printed = capsys.readouterr().err
+    assert "Traceback" in printed and "refused for /…" in printed
+    _assert_no_leak(printed)

@@ -115,7 +115,7 @@ def _upload_collection_command(func):
                 raise
             except Exception as e:
                 _print_chain_traceback(e, bool(kwargs.get("verbose")))
-                detail = redact_urls(str(e))
+                detail = _gw_err(redact_urls(str(e)))
                 message = f"Upload failed: {type(e).__name__}" + (f": {detail}" if detail else "")
                 _json_error("upload_failed", message)
                 typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
@@ -925,7 +925,7 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
         # The gateway's own reason for the 402 (#139): a spent pool allowance,
         # or a request on the free tier that the gateway still refused
         typer.secho("\nERROR: Payment required" + (f" ({e.code})" if e.code else "")
-                    + (f": {e.gateway_message}" if e.gateway_message else "."),
+                    + (f": {_gw_err(e.gateway_message)}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
             typer.echo(USE_FREE_TIER, err=True)
@@ -1676,7 +1676,7 @@ def _report_owner_access_error(e: Exception, proof) -> None:
             return
     else:
         return
-    text = f"{headline}: {redact_urls(str(cause))}"
+    text = f"{headline}: {_gw_err(redact_urls(str(cause)))}"
     _json_error("upload_failed", text, step="upload", code=cause.code, status=cause.status_code, hint=hint)
     typer.secho(f"ERROR: {text}", fg=typer.colors.RED, err=True)
     typer.echo(hint, err=True)
@@ -2250,9 +2250,9 @@ def upload_collection(
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             refusal = _allowance_refusal(e)
-            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp",
+            _json_error("upload_failed", f"Failed acquiring stamp: {_gw_err(redact_urls(str(e)))}", step="stamp",
                         **(refusal or {}))
-            typer.secho(f"ERROR: Failed acquiring stamp: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp: {_gw_err(redact_urls(str(e)))}", fg=typer.colors.RED, err=True)
             if refusal:
                 _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
@@ -2291,9 +2291,9 @@ def upload_collection(
                                         missing="Swarm reference")
         except Exception as e:
             _report_owner_access_error(e, proof)
-            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload",
+            _json_error("upload_failed", f"Failed uploading collection: {_gw_err(redact_urls(str(e)))}", step="upload",
                         **_gateway_error_fields(e))
-            typer.secho(f"ERROR: Failed uploading collection: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed uploading collection: {_gw_err(redact_urls(str(e)))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:
         # Remove the temp folder with the TAR on every exit
@@ -3377,14 +3377,15 @@ def _print_chain_traceback(e: Exception, verbose: bool) -> None:
     """With verbose, print the traceback of a chain error to stderr, URLs redacted.
 
     Local variables are not printed. ChainClient redacts the exception chain
-    of the chain errors it raises (#187); redact_urls also covers the rest.
+    of the chain errors it raises (#187); redact_urls also covers the rest,
+    and the secret parts of the gateway URL are removed too (#275).
     """
     if not verbose:
         return
     import traceback
 
     trace = "".join(traceback.format_exception(type(e), e, e.__traceback__))
-    typer.echo(redact_urls(trace), err=True)
+    typer.echo(_gw_err(redact_urls(trace)), err=True)
 
 
 def _report_unexpected_chain_error(e: Exception, verbose: bool = False) -> None:
