@@ -92,7 +92,10 @@ jobs:
   # Checks the locked versions against known advisories with pip-audit (#308).
   # pip-audit evaluates the lock's environment markers for the Python it runs
   # on, so it runs once per Python resolution in the lock. The audit of the
-  # Python 3.10 and 3.13 resolutions fails the job on a known advisory. The
+  # Python 3.10, 3.11 and 3.13 resolutions fails the job on a known advisory
+  # (3.11 has entries of its own, such as importlib-metadata). The runner is
+  # Linux, so entries for Windows only (for example colorama and pywin32) are
+  # not audited. The
   # Python 3.9 resolution has known advisories whose fixes need Python 3.10
   # or later (aiohttp, multidict, pytest, python-dotenv, requests, urllib3),
   # so its audit only reports them as warnings.
@@ -115,6 +118,7 @@ jobs:
           python-version: |
             3.9
             3.10
+            3.11
             3.13
 
       - name: Install uv
@@ -126,21 +130,28 @@ jobs:
           tar xzf uv.tgz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
-      # Every locked package, of every extra and dependency group, with hashes
+      # Every locked package, of every extra and dependency group, with hashes.
+      # An empty export would make every audit below pass, so it fails here.
       - name: Export the locked versions
-        run: uv export --frozen --all-extras --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/locked.txt"
-
-      - name: Audit the Python 3.10 and 3.13 resolutions
         run: |
           set -euo pipefail
-          for py in 3.10 3.13; do
+          uv export --quiet --frozen --all-extras --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/locked.txt"
+          test -s "$RUNNER_TEMP/locked.txt" || { echo "::error::The export of uv.lock is empty"; exit 1; }
+
+      - name: Audit the Python 3.10, 3.11 and 3.13 resolutions
+        run: |
+          set -euo pipefail
+          for py in 3.10 3.11 3.13; do
             echo "Auditing the locked versions for Python $py"
             uv tool run --python "$py" --from "pip-audit==${PIP_AUDIT_VERSION}" \
               pip-audit --strict -r "$RUNNER_TEMP/locked.txt" --require-hashes --disable-pip
           done
 
       # Not blocking: the fixes need Python 3.10 or later. The advisories stay
-      # in the log and appear as warnings in the run summary.
+      # in the log and appear as warnings in the run summary, and the step
+      # succeeds. Any other pip-audit failure (exit code 1 without its
+      # "Found N known vulnerabilities" summary, or another exit code) fails
+      # the step; continue-on-error keeps that from failing the job.
       - name: Audit the Python 3.9 resolution (warnings only)
         continue-on-error: true
         run: |
@@ -148,14 +159,21 @@ jobs:
           status=0
           uv tool run --python 3.9 --from "pip-audit==${PIP_AUDIT_PY39_VERSION}" \
             pip-audit --strict -r "$RUNNER_TEMP/locked.txt" --require-hashes --disable-pip \
-            | tee "$RUNNER_TEMP/audit-py39.txt" || status=$?
+            > "$RUNNER_TEMP/audit-py39.txt" 2> "$RUNNER_TEMP/audit-py39.err" || status=$?
+          cat "$RUNNER_TEMP/audit-py39.err" "$RUNNER_TEMP/audit-py39.txt"
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -ne 1 ] || ! grep -Eq '^Found [0-9]+ known vulnerabilit' "$RUNNER_TEMP/audit-py39.err"; then
+            echo "::error::pip-audit failed on Python 3.9 (exit code $status) without an advisory report"
+            exit "$status"
+          fi
           # One warning per package (GitHub shows at most 10 per step); the
           # table above lists every advisory ID and its fix versions.
           # Columns: name, version, advisory ID, fix versions (after 2 header lines)
           awk 'NR > 2 && NF >= 3 { n[$1 " " $2]++ }
                END { for (p in n) print "::warning title=Python 3.9 advisory::" p ": known advisories: " n[p] "; the fixes need Python 3.10 or later" }' \
             "$RUNNER_TEMP/audit-py39.txt"
-          exit "$status"
 
   # Fails the build on a committed secret (#131). gitleaks is the open-source
   # binary, pinned and checksum-verified (its GitHub Action needs a license

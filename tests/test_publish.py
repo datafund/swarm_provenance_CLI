@@ -459,14 +459,22 @@ def test_ci_audits_the_locked_versions(ci_workflow):
     assert UV_INSTALL in job
     assert re.search(r'(?m)^      PIP_AUDIT_VERSION: "2\.10\.1"$', job)
     assert re.search(r'(?m)^      PIP_AUDIT_PY39_VERSION: "\d+\.\d+\.\d+"$', job)
+    # Every Python whose resolution is audited is installed
+    setup = re.search(r"(?ms)python-version: \|\n(.*?)\n\n", job).group(1).split()
+    assert setup == ["3.9", "3.10", "3.11", "3.13"]
     export = _step(job, "Export the locked versions")
-    for flag in ("uv export --frozen", "--all-extras", "--all-groups", "--no-emit-project", "--format requirements-txt"):
+    # An empty export would pass every audit
+    assert 'test -s "$RUNNER_TEMP/locked.txt" || {' in export
+    assert re.search(r'(?m)^\s*uv export .*-o "\$RUNNER_TEMP/locked\.txt"$', export)
+    for flag in ("--frozen", "--all-extras", "--all-groups", "--no-emit-project", "--format requirements-txt"):
         assert flag in export, flag
     audit_flags = ("pip-audit --strict", "--require-hashes", "--disable-pip", '-r "$RUNNER_TEMP/locked.txt"')
     # Blocking: no continue-on-error, and every Python it names is audited
-    blocking = _step(job, "Audit the Python 3.10 and 3.13 resolutions")
-    assert "continue-on-error" not in blocking
-    assert "for py in 3.10 3.13; do" in blocking
+    blocking = _step(job, "Audit the Python 3.10, 3.11 and 3.13 resolutions")
+    assert "continue-on-error:" not in blocking
+    assert "for py in 3.10 3.11 3.13; do" in blocking
+    # Without --python, every run would audit the same default interpreter
+    assert re.search(r'(?m)^\s*uv tool run --python "\$py" ', blocking)
     assert '--from "pip-audit==${PIP_AUDIT_VERSION}"' in blocking
     assert "|| true" not in blocking
     for flag in audit_flags:
@@ -476,7 +484,11 @@ def test_ci_audits_the_locked_versions(ci_workflow):
     assert "continue-on-error: true" in py39
     assert "--python 3.9" in py39
     assert '--from "pip-audit==${PIP_AUDIT_PY39_VERSION}"' in py39
-    assert "tee " in py39 and "::warning" in py39
+    assert "::warning" in py39
+    # The output stays in the log; found advisories exit 0, other failures do not
+    assert 'cat "$RUNNER_TEMP/audit-py39.err" "$RUNNER_TEMP/audit-py39.txt"' in py39
+    assert """if [ "$status" -ne 1 ] || ! grep -Eq '^Found [0-9]+ known vulnerabilit' "$RUNNER_TEMP/audit-py39.err"; then""" in py39
+    assert 'exit "$status"' in py39
     for flag in audit_flags:
         assert flag in py39, flag
 
