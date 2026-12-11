@@ -385,25 +385,39 @@ def test_an_owner_access_refusal_that_echoes_the_path_is_redacted(requests_mock,
 
 
 @pytest.mark.parametrize("output_json", [False, True], ids=["text", "json"])
-@pytest.mark.parametrize("step, endpoint, args", [
-    ("stamp", r"/api/v1/stamps/$", []),
-    ("upload", r"/api/v1/data/manifest.*", ["--stamp-id", STAMP, "--stamp-interval", "0"]),
-], ids=["stamp", "upload"])
-def test_an_upload_collection_error_that_echoes_the_path_is_redacted(requests_mock, tmp_path, step, endpoint,
-                                                                       args, output_json):
-    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=USABLE_STAMP)
-    requests_mock.register_uri(requests_mock_module.ANY, re.compile(r".*gw\.example\.org" + endpoint),
-                               status_code=500, json=_gateway_error_body("INTERNAL"))
+@pytest.mark.parametrize("step, args", [
+    ("stamp", []),
+    ("upload", ["--stamp-id", STAMP, "--stamp-interval", "0"]),
+    (None, ["--stamp-id", STAMP, "--stamp-interval", "0"]),
+], ids=["stamp", "upload", "unexpected"])
+def test_an_upload_collection_error_that_echoes_the_path_is_redacted(mocker, tmp_path, step, args, output_json):
+    """An error that GatewayClient did not word itself (it redacts its own) still loses the path."""
+    from swarm_provenance_cli.models import StampDetails
+
+    client = mocker.MagicMock()
+    client.get_stamp.return_value = StampDetails(**USABLE_STAMP)
+    if step == "stamp":
+        client.purchase_stamp.side_effect = RuntimeError(ECHOED)
+    elif step == "upload":
+        client.upload_manifest.side_effect = RuntimeError(ECHOED)
+    else:
+        # Not handled by the command: the upload-collection wrapper reports it
+        mocker.patch("swarm_provenance_cli.cli._wait_for_stamp_usable", side_effect=RuntimeError(ECHOED))
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
 
     result = _invoke(["upload-collection", str(_collection_dir(tmp_path)), *args]
                      + (["--json"] if output_json else []))
 
     assert result.exit_code == 1
     assert "refused for /…" in result.output, result.output
+    expected = {"stamp": "Failed acquiring stamp:", "upload": "Failed uploading collection:",
+                None: "Upload failed: RuntimeError:"}[step]
+    assert expected in result.output, result.output
     _assert_no_leak(result.output)
     if output_json:
         document = _json_document(result.stdout)
-        assert document["step"] == step
+        if step:
+            assert document["step"] == step
         _assert_no_leak(json.dumps(document))
 
 
