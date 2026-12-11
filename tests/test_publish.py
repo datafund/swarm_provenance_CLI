@@ -394,6 +394,132 @@ def test_ci_passed_requires_the_package_check(ci_workflow):
     assert 'test "${{ needs.package.result }}" = "success"' in job
 
 
+# The lockfile (#308): CI installs from uv.lock, checks that it is current and
+# audits it; the release build installs its tools from it.
+
+LOCK = ROOT / "uv.lock"
+UV_INSTALL = 'echo "${UV_SHA256}  uv.tgz" | sha256sum -c -'
+
+
+def _step(job, name):
+    """The text of the step called NAME in a job, up to the next step."""
+    match = re.search(rf"(?ms)^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)", job)
+    assert match, name
+    return match.group(1)
+
+
+def _uv_is_pinned(workflow_text):
+    env = re.search(r"(?ms)^env:\n(.*?)(?=^\S)", workflow_text).group(1)
+    assert re.search(r'(?m)^  UV_VERSION: "\d+\.\d+\.\d+"$', env)
+    assert re.search(r'(?m)^  UV_SHA256: "[0-9a-f]{64}"$', env)
+    assert re.search(r"(?m)^  UV_PYTHON_DOWNLOADS: never$", env)
+
+
+def test_the_lockfile_covers_every_supported_python_and_extra():
+    text = LOCK.read_text()
+    assert re.search(r'(?m)^requires-python = ">=3\.9"$', text)
+    project = re.search(r'(?ms)^\[\[package\]\]\nname = "swarm-provenance-cli"\n(.*?)(?=^\[\[package\]\]|\Z)', text).group(1)
+    assert 'source = { editable = "." }' in project
+    assert 'provides-extras = ["testing", "x402", "blockchain"]' in project
+    assert re.search(r"(?m)^release = \[", project)
+
+
+def test_the_release_tools_are_a_dependency_group_not_an_extra():
+    """Dependency groups are not in the published metadata; extras are."""
+    text = (ROOT / "pyproject.toml").read_text()
+    group = re.search(r"(?ms)^\[dependency-groups\]\nrelease = \[\n(.*?)^\]", text).group(1)
+    for tool in ('"build==', '"twine==', '"setuptools>='):
+        assert tool in group, tool
+    extras = re.search(r"(?ms)^\[project\.optional-dependencies\]\n(.*?)(?=^\[)", text).group(1)
+    names = re.findall(r"(?m)^([\w-]+)\s*=\s*\[", extras)
+    assert names == ["testing", "x402", "blockchain"]
+
+
+def test_ci_tests_install_the_locked_versions(ci_workflow):
+    _uv_is_pinned(ci_workflow)
+    job = _job(ci_workflow, "test")
+    assert 'python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]' in job
+    assert 'extras: ["testing", "x402,blockchain,testing"]' in job
+    assert UV_INSTALL in _step(job, "Install uv")
+    install = _step(job, "Install the locked dependencies")
+    assert "EXTRAS: ${{ matrix.extras }}" in install
+    assert re.search(r"(?m)^\s*uv sync --locked .*\$\{args\[@\]\}", install)
+    assert "pip install" not in job
+    assert "uv run --no-sync pytest tests/ --ignore=tests/test_integration.py" in job
+
+
+def test_ci_fails_when_the_lock_is_out_of_date(ci_workflow):
+    job = _job(ci_workflow, "lock-check")
+    assert UV_INSTALL in job
+    assert re.search(r"(?m)^\s*run: uv lock --check$", job)
+
+
+def test_ci_audits_the_locked_versions(ci_workflow):
+    job = _job(ci_workflow, "audit")
+    assert UV_INSTALL in job
+    assert re.search(r'(?m)^      PIP_AUDIT_VERSION: "2\.10\.1"$', job)
+    assert re.search(r'(?m)^      PIP_AUDIT_PY39_VERSION: "\d+\.\d+\.\d+"$', job)
+    # Every Python whose resolution is audited is installed
+    setup = re.search(r"(?ms)python-version: \|\n(.*?)\n\n", job).group(1).split()
+    assert setup == ["3.9", "3.10", "3.11", "3.13"]
+    export = _step(job, "Export the locked versions")
+    # An empty export would pass every audit
+    assert 'test -s "$RUNNER_TEMP/locked.txt" || {' in export
+    assert re.search(r'(?m)^\s*uv export .*-o "\$RUNNER_TEMP/locked\.txt"$', export)
+    for flag in ("--frozen", "--all-extras", "--all-groups", "--no-emit-project", "--format requirements-txt"):
+        assert flag in export, flag
+    audit_flags = ("pip-audit --strict", "--require-hashes", "--disable-pip", '-r "$RUNNER_TEMP/locked.txt"')
+    # Blocking: no continue-on-error, and every Python it names is audited
+    blocking = _step(job, "Audit the Python 3.10, 3.11 and 3.13 resolutions")
+    assert "continue-on-error:" not in blocking
+    assert "for py in 3.10 3.11 3.13; do" in blocking
+    # Without --python, every run would audit the same default interpreter
+    assert re.search(r'(?m)^\s*uv tool run --python "\$py" ', blocking)
+    assert '--from "pip-audit==${PIP_AUDIT_VERSION}"' in blocking
+    assert "|| true" not in blocking
+    for flag in audit_flags:
+        assert flag in blocking, flag
+    # Python 3.9: reported, not blocking, and its output stays in the log
+    py39 = _step(job, "Audit the Python 3.9 resolution (warnings only)")
+    assert "continue-on-error: true" in py39
+    assert "--python 3.9" in py39
+    assert '--from "pip-audit==${PIP_AUDIT_PY39_VERSION}"' in py39
+    assert "::warning" in py39
+    # The output stays in the log; found advisories exit 0, other failures do not
+    assert 'cat "$RUNNER_TEMP/audit-py39.err" "$RUNNER_TEMP/audit-py39.txt"' in py39
+    assert """if [ "$status" -ne 1 ] || ! grep -Eq '^Found [0-9]+ known vulnerabilit' "$RUNNER_TEMP/audit-py39.err"; then""" in py39
+    assert 'exit "$status"' in py39
+    for flag in audit_flags:
+        assert flag in py39, flag
+
+
+def test_ci_passed_requires_the_lock_check_and_the_audit(ci_workflow):
+    job = _job(ci_workflow, "ci-passed")
+    needs = [n.strip() for n in re.search(r"(?m)^    needs:\s*\[(.*)\]", job).group(1).split(",")]
+    for name in ("test", "secret-scan", "package", "lock-check", "audit"):
+        assert name in needs, name
+        assert f'test "${{{{ needs.{name}.result }}}}" = "success"' in job
+
+
+@pytest.mark.parametrize("which", ["publish", "ci"])
+def test_the_release_build_uses_the_locked_tools(which, workflow, ci_workflow):
+    text = workflow if which == "publish" else ci_workflow
+    job = _job(text, "build" if which == "publish" else "package")
+    _uv_is_pinned(text)
+    assert UV_INSTALL in job
+    tools = _step(job, "Install the build tools")
+    assert "uv export --locked --only-group release --no-emit-project --format requirements-txt" in tools
+    assert "python -m pip install --require-hashes --no-deps -r" in tools
+    assert '"build==' not in job and '"twine==' not in job
+    assert "python -m build --no-isolation" in job
+    assert job.index("Install the build tools") < job.index("python -m build --no-isolation")
+
+
+def test_the_lock_is_not_shipped():
+    """MANIFEST.in does not include uv.lock, and setuptools does not add it."""
+    assert "uv.lock" not in (ROOT / "MANIFEST.in").read_text()
+
+
 def test_changelog_lists_pypi_publishing_under_0_13_0():
     """The first PyPI release is 0.13.0, so the entry is in that section, not [Unreleased]."""
     changelog = (ROOT / "CHANGELOG.md").read_text()

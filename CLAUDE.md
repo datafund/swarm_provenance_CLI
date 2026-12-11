@@ -71,12 +71,36 @@ The Swarm Provenance Uploader is a Python CLI toolkit that wraps provenance data
 ## Development commands
 
 ### Setup
+`uv.lock` holds the exact dependency versions that CI tests, for Python 3.9 to 3.13 and every extra (#308). With [uv](https://docs.astral.sh/uv/), install those versions:
+```bash
+uv sync --all-extras          # creates .venv and installs the project (editable) with every extra
+source .venv/bin/activate
+cp .env.example .env
+```
+`uv sync --locked --all-extras` also fails when `uv.lock` is out of date with `pyproject.toml`. Use `--extra testing` instead of `--all-extras` for the test tools only.
+
+Without uv, pip installs the newest versions that `pyproject.toml` allows, which can differ from the locked ones:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 cp .env.example .env
 pip install -e .[testing]
 ```
+
+### Dependencies and the lockfile
+- The version ranges stay in `pyproject.toml`, and the published package uses only those. `uv.lock` is for development, CI and the release build.
+- After you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.lock`. CI's `Lock check` job runs `uv lock --check` and fails when they differ.
+- `uv lock --upgrade` moves every locked package to the newest version that the ranges allow; `uv lock --upgrade-package NAME` moves one package.
+- The `release` dependency group in `pyproject.toml` holds the release build tools: build, twine and setuptools. They are locked too, and the group is not part of the published package.
+- CI's `Dependency audit` job runs pip-audit on the locked versions. pip-audit checks only the lock entries whose environment markers match the Python and the system it runs on, so the job runs it once for each Python resolution in the lock. A known advisory in the Python 3.10, 3.11 or 3.13 resolution fails the job. The Python 3.9 resolution is audited with pip-audit 2.9.0, the last release that runs on Python 3.9, and reported as warnings only: on Python 3.9, aiohttp, multidict, pytest, python-dotenv, requests and urllib3 are at versions with known advisories, because their fixed versions need Python 3.10 or later.
+- The CI runners are Linux, so lock entries for Windows only (colorama, pywin32 and pywin32-ctypes) are not audited.
+- To run the audit yourself:
+  ```bash
+  uv export --frozen --all-extras --all-groups --no-emit-project --format requirements-txt -o /tmp/locked.txt
+  for py in 3.10 3.11 3.13; do
+    uvx --python "$py" --from pip-audit==2.10.1 pip-audit --strict -r /tmp/locked.txt --require-hashes --disable-pip
+  done
+  ```
 
 After pulling the package rename (#112), clean up an existing checkout: run `rm -rf swarm_provenance_uploader` (git leaves its ignored `__pycache__` bytecode directories behind), run `pip uninstall swarm-provenance-uploader` if the environment has an install from before 0.13.0, and run `pip install -e ".[x402,blockchain,testing]"` again. An editable install made before the rename keeps an import finder and a `swarm-prov-upload` script that point at the old package.
 
@@ -88,8 +112,12 @@ pytest
 # Run only unit tests (what CI runs; nothing talks to real services)
 pytest --ignore=tests/test_integration.py -m "not integration"
 
+# The same with the locked versions, without activating .venv
+uv run pytest --ignore=tests/test_integration.py -m "not integration"
+
 # Payment and chain tests need the real signing libraries, or they skip
-pip install -e .[x402,blockchain,testing]
+uv sync --all-extras                        # the locked versions
+pip install -e .[x402,blockchain,testing]   # or with pip
 
 # Run only integration tests (requires real backends). They use the staging
 # gateway unless INTEGRATION_GATEWAY_URL or PROVENANCE_GATEWAY_URL is set; a
