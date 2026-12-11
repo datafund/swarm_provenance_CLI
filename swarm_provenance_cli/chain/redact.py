@@ -277,10 +277,19 @@ def redact_urls(text: Optional[str]) -> Optional[str]:
 MIN_GATEWAY_PIECE_LENGTH = 4
 
 # A path segment or query value is replaced only where it stands alone: with
-# one of these characters (or the start or end of the text) on each side. A
+# one of these characters, a percent-encoded separator (%2F, %3F, %26, %3D,
+# %23, %20, either case) or the start or end of the text on each side. A
 # segment such as "beef" or "2026" inside a hash, an address or a timestamp
 # ("0xdeadbeef…", "2026-01-21") is left as it is.
-_PIECE_BOUNDARY = r"\s/?&=#'\"_,;()<>\[\]{}|\u2026"
+_PIECE_BOUNDARY = r"\s/?&=#'\"_,;()<>\[\]{}|+\u2026"
+_ENCODED_BOUNDARY = r"%(?i:2F|3F|26|3D|23|20)"
+_LEFT_BOUNDARY = rf"(?:^|(?<=[{_PIECE_BOUNDARY}])|(?<={_ENCODED_BOUNDARY}))"
+_RIGHT_BOUNDARY = rf"(?=[{_PIECE_BOUNDARY}]|{_ENCODED_BOUNDARY}|$)"
+
+# Whole parts shorter than this (a short password, query or fragment) are
+# replaced only where they stand alone, like the pieces: as a substring, "00"
+# or "beef" would also change "HTTP 500", a port or a stamp ID.
+MIN_SUBSTRING_PART_LENGTH = 8
 
 
 def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[str]]:
@@ -312,6 +321,7 @@ def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[s
         if colon:
             whole.extend([userinfo, password])
         else:
+            # "user@" only: the "@" bounds it on the right
             whole.append(f"{userinfo}@")
     if rest not in ("", "/"):
         before_fragment, _, fragment = rest.partition("#")
@@ -328,6 +338,14 @@ def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
     """All secret parts of a gateway URL (see _gateway_secret_parts); empty when it has none."""
     whole, pieces = _gateway_secret_parts(gateway_url)
     return whole + pieces
+
+
+def _gateway_host_text(gateway_url: Optional[str]) -> Optional[str]:
+    """The host of the gateway URL as written, or None."""
+    try:
+        return urlsplit(gateway_url.strip()).hostname or None
+    except (AttributeError, ValueError):
+        return None
 
 
 def _forms(part: str) -> set:
@@ -370,6 +388,46 @@ def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Opti
     """
     if not text:
         return text
+    whole, pieces = _gateway_secret_parts(gateway_url)
+    if not whole and not pieces:
+        return text
+    text = redact_urls(str(text))
+
+    # The scheme://host:port of each URL (redact_urls has already shortened
+    # it) and the gateway's own host are never rewritten: set them aside
+    kept: List[str] = []
+
+    def keep(match: "re.Match") -> str:
+        kept.append(match.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+
+    host = _gateway_host_text(gateway_url)
+    protected = _URL_RE.pattern + (f"|{re.escape(host)}(?::\\d+)?" if host else "")
+    text = re.sub(protected, keep, text, flags=re.IGNORECASE)
+
+    def bounded(form: str, right: bool = True) -> str:
+        return _LEFT_BOUNDARY + re.escape(form) + (_RIGHT_BOUNDARY if right else "")
+
+    patterns = []
+    for part in whole:
+        for form in _forms(part):
+            if len(form) < 2 or not form.strip("/?#@"):
+                continue
+            if form.endswith("@"):
+                patterns.append((form, bounded(form, right=False)))
+            elif len(form) < MIN_SUBSTRING_PART_LENGTH and not form.startswith("/"):
+                patterns.append((form, bounded(form)))
+            else:
+                patterns.append((form, re.escape(form)))
+    for part in pieces:
+        for form in _forms(part):
+            if len(form) >= MIN_GATEWAY_PIECE_LENGTH:
+                patterns.append((form, bounded(form)))
+    # Longest first, so a longer part is replaced before a part of it
+    for form, pattern in sorted(patterns, key=lambda fp: len(fp[0]), reverse=True):
+        text = re.sub(pattern, f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER, text,
+                      flags=re.IGNORECASE)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
     whole, pieces = _gateway_secret_parts(gateway_url)
     if not whole and not pieces:
         return text

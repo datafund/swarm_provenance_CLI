@@ -540,9 +540,9 @@ def test_a_long_notary_message_is_redacted_before_the_cli_cuts_it(requests_mock)
 
 def test_a_cut_path_still_loses_the_segments_of_the_gateway_path():
     cut = "GET /prefix/sk9abc12zzsecretpart/api/v1/x?key=abc"[:20] + "…"  # "GET /prefix/sk9abc12…"
-    redacted = redact_gateway_text(f"{cut} and zzsecretpart", LONG_SECRET_GW)
+    redacted = redact_gateway_text(f"{cut} and sk9abc12zzsecretpart", LONG_SECRET_GW)
 
-    assert "prefix" not in redacted and "zzsecretpart" not in redacted
+    assert "prefix" not in redacted and "sk9abc12zzsecretpart" not in redacted
 
 
 def test_the_read_back_error_of_a_signed_upload_loses_an_echoed_path(mocker, capsys):
@@ -700,7 +700,7 @@ def test_a_path_segment_inside_a_longer_value_is_not_replaced(text, segment):
     ("GET /prefix/sk9abc12…", "prefix"),
     ("code E__prefix_x", "prefix"),
     ("at /beef/api", "beef"),
-    ("value=zzsecretpart&x", "zzsecretpart"),
+    ("value=sk9abc12zzsecretpart&x", "sk9abc12zzsecretpart"),
 ])
 def test_a_bounded_path_segment_is_replaced(text, gone):
     assert gone not in redact_gateway_text(text, LONG_SECRET_GW.replace("/prefix/", "/prefix/beef/"))
@@ -713,3 +713,146 @@ def test_a_user_name_without_password_is_not_replaced_as_a_word():
     redacted = redact_gateway_text("for https://user@gw.example.org/x and user@gw", url)
     assert "user@" not in redacted
     assert redact_gateway_url(url) == "https://gw.example.org/…"
+
+
+# --- Review round 4: percent-encoded echoes, short passwords ------------------------
+
+ENCODED_GW = "https://gw.example.org/prefixseg/key123abc"
+ENCODED_LEAKS = ("prefixseg", "key123abc")
+
+
+def _echo_encoded(lower):
+    """A gateway that repeats the path it received, percent-encoded (optionally in lowercase)."""
+    from urllib.parse import quote, urlsplit
+
+    def answer(request, context):
+        context.status_code = 500
+        encoded = quote(urlsplit(request.url).path, safe="")
+        return {"detail": {"code": "INTERNAL", "message": f"no route for {encoded.lower() if lower else encoded}"}}
+    return answer
+
+
+def _assert_no_encoded_leak(output):
+    for leaked in ENCODED_LEAKS:
+        assert leaked not in output.lower(), f"{leaked!r} printed:\n{output}"
+
+
+@pytest.mark.parametrize("lower", [False, True], ids=["%2F", "%2f"])
+@pytest.mark.parametrize("args", [["wallet", "-v"], ["stamps", "list", "-v"]], ids=["wallet", "stamps list"])
+def test_a_percent_encoded_echo_of_the_request_path_is_redacted(requests_mock, args, lower):
+    # The request path (/prefixseg/api/v1/...) differs from the configured one (/prefixseg/key123abc)
+    requests_mock.get(_any_gateway_request(), json=_echo_encoded(lower))
+
+    result = _invoke(args, gateway_url=ENCODED_GW)
+
+    assert result.exit_code == 1
+    assert "no route for" in result.output, result.output
+    _assert_no_encoded_leak(result.output)
+
+
+@pytest.mark.parametrize("lower", [False, True], ids=["%2F", "%2f"])
+def test_a_percent_encoded_resource_in_the_402_debug_body_is_redacted(requests_mock, mocker, capsys, lower):
+    from urllib.parse import quote
+
+    encoded = quote("/prefixseg/api/v1/stamps/", safe="")
+    encoded = encoded.lower() if lower else encoded
+    offer = {"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+             "resource": encoded, "description": f"Stamp purchase at {encoded}",
+             "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
+             "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
+    requests_mock.post(_any_gateway_request(), status_code=402,
+                       json={"x402Version": 1, "accepts": [offer], "error": "Payment required"})
+    client = GatewayClient(base_url=ENCODED_GW, x402_enabled=True, x402_auto_pay=False)
+    stub = mocker.MagicMock()
+    stub.parse_402_response.side_effect = RuntimeError("stop")
+    mocker.patch.object(client, "_get_x402_client", return_value=stub)
+
+    with pytest.raises(Exception):
+        client.purchase_stamp(verbose=True)
+
+    printed = capsys.readouterr().out
+    assert "DEBUG: Payment options:" in printed
+    _assert_no_encoded_leak(printed)
+
+
+@pytest.mark.parametrize("text", [
+    "GET %2fkey123abc%2fv2%2fapi",
+    "GET %2Fkey123abc%2Fv2%2Fapi",
+    "GET %2Fother%2Fkey123abc%2Fapi",
+    "GET %2fother%2fkey123abc%3fq%3d1",
+    "q=key123abc+more",
+    "x%20key123abc%20y",
+])
+def test_percent_encoded_and_form_encoded_separators_bound_a_segment(text):
+    redacted = redact_gateway_text(text, "https://gw.example.org/key123abc/v2/")
+
+    assert "key123abc" not in redacted.lower(), redacted
+
+
+@pytest.mark.parametrize("text", ["0xkey123abcdef", "key123abcd", "%2Fkey123abcd"])
+def test_an_encoded_boundary_does_not_hide_a_longer_value(text):
+    assert redact_gateway_text(text, "https://gw.example.org/key123abc/v2/") == text
+
+
+SHORT_PASSWORDS = ["beef", "2026", "ab", "00"]
+
+
+def _short_password_gw(password):
+    return f"https://user:{password}@gw.example.org:18900"
+
+
+def _stand_alone_echo(password):
+    return {"detail": {"code": "INTERNAL", "message": f"rejected credential {password} for this request"}}
+
+
+@pytest.mark.parametrize("password", SHORT_PASSWORDS)
+def test_a_short_password_does_not_change_a_stamp_id_the_status_or_the_port(requests_mock, password):
+    stamp = (password * 64)[:64] if password != "ab" else "ab" * 32
+    requests_mock.get(_any_gateway_request(), status_code=500, json=_stand_alone_echo(password))
+
+    result = _invoke(["stamps", "info", stamp, "-v"], gateway_url=_short_password_gw(password))
+
+    assert result.exit_code == 1
+    assert f"Failed to get stamp {stamp}" in result.output, result.output
+    assert "HTTP 500 INTERNAL" in result.output
+    assert "URL: GET https://gw.example.org:18900/…" in result.output
+    assert "rejected credential … for this request" in result.output
+    assert f"user:{password}" not in result.output
+
+
+@pytest.mark.parametrize("password", SHORT_PASSWORDS)
+def test_a_short_password_does_not_change_a_reference(requests_mock, tmp_path, password):
+    reference = ("ab00" * 16) + ("beef2026" * 8)
+    requests_mock.get(_any_gateway_request(), status_code=500, json=_stand_alone_echo(password))
+
+    result = _invoke(["download", reference, "--output-dir", str(tmp_path)], gateway_url=_short_password_gw(password))
+
+    assert result.exit_code == 1
+    assert f"Failed to download {reference}" in result.output, result.output
+    assert "HTTP 500 INTERNAL" in result.output
+    assert "rejected credential … for this request" in result.output
+
+
+@pytest.mark.parametrize("password", SHORT_PASSWORDS)
+def test_a_short_password_is_hidden_where_it_stands_alone(password):
+    gw = _short_password_gw(password)
+
+    assert redact_gateway_text(f"key {password}; user:{password} at :18900", gw) == "key …; … at :18900"
+    assert redact_gateway_text("HTTP 500 at port 18900, stamp beef2026ab00", gw) == \
+        "HTTP 500 at port 18900, stamp beef2026ab00"
+
+
+def test_a_password_that_is_part_of_the_host_does_not_change_the_host(requests_mock):
+    gw = "https://ops:datafund@provenance-gateway.datafund.io"
+    requests_mock.get(_any_gateway_request("provenance-gateway.datafund.io"),
+                      exc=requests.exceptions.ConnectionError(
+                          "HTTPSConnectionPool(host='provenance-gateway.datafund.io', port=443): Max retries "
+                          "exceeded (Caused by password datafund refused)"))
+
+    result = _invoke(["wallet", "-v"], gateway_url=gw)
+
+    assert result.exit_code == 1
+    assert "Getting wallet info from https://provenance-gateway.datafund.io/…" in result.output, result.output
+    assert "host='provenance-gateway.datafund.io'" in result.output
+    assert "ops:datafund" not in result.output
+    assert "datafund" not in result.output.replace("provenance-gateway.datafund.io", "")
