@@ -459,14 +459,21 @@ def test_help_does_not_show_the_secret_of_a_configured_gateway_url():
     env = dict(os.environ)
     for name in WALLET_ENV_NAMES:  # the child never sees a wallet
         env.pop(name, None)
-    env.update(PROVENANCE_GATEWAY_URL=SECRET_GW, PYTHONPATH=str(root), COLUMNS="400", NO_COLOR="1",
-               TERM="dumb")
+    # Typer gives Rich TERMINAL_WIDTH as the width. With GITHUB_ACTIONS set (as in CI)
+    # Rich is forced to act as a colour terminal: ANSI codes are removed below, and
+    # TERM must not be "dumb", which would fix the width at 80 columns
+    env.update(PROVENANCE_GATEWAY_URL=SECRET_GW, PYTHONPATH=str(root), TERMINAL_WIDTH="400",
+               COLUMNS="400", TERM="xterm")
     result = subprocess.run([sys.executable, "-c", "from swarm_provenance_cli.cli import app; app()", "--help"],
                             cwd=str(root), env=env, capture_output=True, text=True, timeout=120)
 
     assert result.returncode == 0, result.stderr
-    assert "https://gw.example.org/…" in result.stdout, result.stdout
-    _assert_no_leak(result.stdout + result.stderr)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", result.stdout + result.stderr)
+    # Wrapped over lines or panel columns: the same text with whitespace and box characters removed
+    joined = re.sub(r"[\s\u2500-\u257f]", "", text)
+    assert "https://gw.example.org/…" in text or "https://gw.example.org/…" in joined, text
+    _assert_no_leak(text)
+    _assert_no_leak(joined)
 
 
 def test_the_402_debug_body_does_not_show_the_resource_url(requests_mock, mocker, capsys):
