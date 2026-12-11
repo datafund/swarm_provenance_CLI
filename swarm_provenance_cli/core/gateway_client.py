@@ -172,11 +172,21 @@ def gateway_error_text(error, gateway_url: Optional[str]) -> str:
     A pydantic ValidationError repeats the gateway's values (input_value=...),
     shortened in the middle, so the start and end of a secret path segment
     would survive the redaction. When the gateway URL has something to hide,
-    it is described by its failing fields only; otherwise str(error).
+    it is described by its failing fields only, also where an error repeats
+    the text of a ValidationError in its __cause__ or __context__ chain;
+    otherwise str(error).
     """
-    if isinstance(error, _PydanticValidationError) and redact_gateway_url(gateway_url) != gateway_url:
-        return f"{error.title} {_validation_failure(error)}"
-    return str(error)
+    text = str(error)
+    if not isinstance(error, BaseException) or redact_gateway_url(gateway_url) == gateway_url:
+        return text
+    seen, link = set(), error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, _PydanticValidationError):
+            shown = f"{link.title} {_validation_failure(link)}"
+            text = shown if link is error else text.replace(str(link), shown)
+        link = link.__cause__ or link.__context__
+    return text
 
 
 def _same_host(url_a: Optional[str], url_b: Optional[str]) -> bool:
@@ -672,7 +682,7 @@ class GatewayClient:
             print(f"DEBUG: Payment options: {self._redact(body)}")
 
         # Parse and select payment option
-        requirements = x402_client.parse_402_response(body, headers=response.headers)
+        requirements = x402_client.parse_402_response(body, headers=response.headers, gateway_url=self.base_url)
         # The one place that chooses the x402 version paid (#249). A refusal
         # keeps the gateway's code, reason and reset time (#139, #248).
         try:

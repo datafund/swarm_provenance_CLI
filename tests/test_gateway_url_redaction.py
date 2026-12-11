@@ -1197,3 +1197,119 @@ def test_a_validation_error_prints_as_before_for_a_normal_gateway_url(requests_m
 
     assert result.exit_code == 1
     assert "input_value=['/abc/api/v1/wallet']" in result.output, result.output
+
+
+# --- Narrow final review: a validation error inside another error's message ----------
+
+PR_GW = "https://gw.example.org/tenantSECRETseg9876/keyKEY12345"
+PR_LEAKS = ("tenantSECRET", "SECRETseg", "seg9876", "keyKEY", "EY12345", "KEY12345")
+PR_OFFER = {"scheme": "exact", "network": "base-sepolia", "maxAmountRequired": "50000",
+            "resource": "https://gw.example.org/tenantSECRETseg9876/api/v1/stamps/" + "x" * 40,
+            "description": "Stamp purchase", "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678",
+            "maxTimeoutSeconds": 300, "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
+
+
+def _broken_402_body(missing):
+    offer = {k: v for k, v in PR_OFFER.items() if k != missing}
+    return {"x402Version": 1, "accepts": [offer], "error": "Payment required"}
+
+
+def _assert_no_pr_leak(text):
+    for leaked in PR_LEAKS:
+        assert leaked not in text, f"{leaked!r} in:\n{text}"
+
+
+@pytest.mark.parametrize("missing", ["scheme", "network", "payTo", "maxAmountRequired"])
+def test_parse_payment_required_describes_a_broken_body_without_its_values(missing):
+    from swarm_provenance_cli.core.x402_client import parse_payment_required
+    from swarm_provenance_cli.exceptions import PaymentRequiredError
+
+    with pytest.raises(PaymentRequiredError) as exc_info:
+        parse_payment_required(_broken_402_body(missing), gateway_url=PR_GW)
+
+    message = str(exc_info.value)
+    assert message.startswith("Failed to parse 402 response: fails validation:"), message
+    assert missing in message
+    _assert_no_pr_leak(message)
+
+
+@pytest.mark.parametrize("missing", ["scheme", "payTo"])
+def test_parse_payment_required_is_unchanged_for_a_normal_gateway_url(missing):
+    from swarm_provenance_cli.core.x402_client import parse_payment_required
+    from swarm_provenance_cli.exceptions import PaymentRequiredError
+
+    for gateway_url in (None, "https://provenance-gateway.datafund.io"):
+        with pytest.raises(PaymentRequiredError) as exc_info:
+            parse_payment_required(_broken_402_body(missing), gateway_url=gateway_url)
+        assert "validation error for X402PaymentRequirements" in str(exc_info.value)
+        assert "input_value=" in str(exc_info.value)
+
+
+def _x402_stub(mocker):
+    from swarm_provenance_cli.core.x402_client import parse_payment_required
+
+    stub = mocker.MagicMock()
+    # The real parser; signing is never reached, so no key is needed
+    stub.parse_402_response.side_effect = (
+        lambda body, headers=None, gateway_url=None: parse_payment_required(body, headers, gateway_url=gateway_url))
+    stub.sign_payment.side_effect = AssertionError("must not sign")
+    return stub
+
+
+def test_purchase_stamp_with_a_broken_402_body_does_not_show_the_secret(requests_mock, mocker):
+    from swarm_provenance_cli.exceptions import PaymentRequiredError
+
+    requests_mock.post(_any_gateway_request(), status_code=402, json=_broken_402_body("payTo"))
+    client = GatewayClient(base_url=PR_GW, x402_enabled=True, x402_auto_pay=False)
+    mocker.patch.object(client, "_get_x402_client", return_value=_x402_stub(mocker))
+
+    with pytest.raises(PaymentRequiredError) as exc_info:
+        client.purchase_stamp(verbose=True)
+
+    assert "fails validation" in str(exc_info.value)
+    _assert_no_pr_leak(str(exc_info.value))
+
+
+@pytest.mark.parametrize("args", [
+    ["upload-collection", None],
+    ["upload-collection", None, "--json"],
+    ["stamps", "extend", STAMP, "--duration-hours", "24"],
+], ids=["upload-collection", "upload-collection --json", "stamps extend"])
+def test_the_cli_does_not_show_the_secret_of_a_broken_402_body(requests_mock, mocker, tmp_path, args):
+    requests_mock.register_uri(requests_mock_module.ANY, _any_gateway_request(), status_code=402,
+                               json=_broken_402_body("payTo"))
+    mocker.patch.object(GatewayClient, "_get_x402_client", return_value=_x402_stub(mocker))
+    argv = [str(_collection_dir(tmp_path)) if a is None else a for a in args]
+
+    result = _invoke(argv, x402=True, gateway_url=PR_GW)
+
+    assert result.exit_code == 1
+    assert "fails validation" in result.output, result.output
+    _assert_no_pr_leak(result.output)
+
+
+def test_gateway_error_text_describes_a_wrapped_validation_error_without_values():
+    from swarm_provenance_cli.core.gateway_client import gateway_error_text
+    from swarm_provenance_cli.models import X402PaymentRequirements
+
+    try:
+        try:
+            X402PaymentRequirements.model_validate(_broken_402_body("payTo"))
+        except Exception as cause:
+            raise RuntimeError(f"Wrapped: {cause}") from cause
+    except RuntimeError as e:
+        wrapped = e
+
+    shown = gateway_error_text(wrapped, PR_GW)
+    assert shown.startswith("Wrapped: X402PaymentRequirements fails validation:"), shown
+    _assert_no_pr_leak(shown)
+    # Through __context__ too, and unchanged for a normal gateway URL
+    try:
+        try:
+            X402PaymentRequirements.model_validate(_broken_402_body("payTo"))
+        except Exception as cause:
+            raise RuntimeError(f"Implicit: {cause}")
+    except RuntimeError as e:
+        implicit = e
+    _assert_no_pr_leak(gateway_error_text(implicit, PR_GW))
+    assert gateway_error_text(wrapped, "https://provenance-gateway.datafund.io") == str(wrapped)
