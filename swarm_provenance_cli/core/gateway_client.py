@@ -44,7 +44,7 @@ from ..exceptions import (
     InvalidDocumentFormatError,
 )
 from .x402_client import gateway_default_network, normalize_network
-from ..chain.redact import redact_url
+from ..chain.redact import redact_gateway_text, redact_gateway_url, redact_url
 from ..models import (
     StampDetails,
     StampListResponse,
@@ -474,7 +474,7 @@ class GatewayClient:
 
         if self.x402_enabled and is_insecure_gateway_url(self.base_url):
             warnings.warn(
-                f"x402 payments are enabled but the gateway URL {self.base_url} is plain "
+                f"x402 payments are enabled but the gateway URL {redact_gateway_url(self.base_url)} is plain "
                 "http: the payment request (amount, recipient) can be altered in transit. "
                 "Use https.",
                 InsecureGatewayWarning,
@@ -501,6 +501,14 @@ class GatewayClient:
         if self.free_tier:
             headers["X-Payment-Mode"] = "free"
         return headers
+
+    def _redact(self, text) -> str:
+        """``text`` without the secret parts of the gateway URL (#275).
+
+        Credentials, path and query of base_url are removed from messages and
+        debug lines; for a gateway URL with nothing to hide the text is unchanged.
+        """
+        return redact_gateway_text(str(text), self.base_url) or ""
 
     def _make_url(self, path: str) -> str:
         """Construct full URL from path."""
@@ -736,7 +744,8 @@ class GatewayClient:
                          url: Optional[str] = None) -> bool:
         """Ask the payment callback, passing the option if it accepts one."""
         callback = self._x402_payment_callback
-        description = self._describe_request(option, method, url)
+        # The path holds the gateway URL's own path, which may be secret (#275)
+        description = self._redact(self._describe_request(option, method, url))
         try:
             params = inspect.signature(callback).parameters.values()
             # Only a callback that names an `option` parameter gets it; one with
@@ -872,7 +881,7 @@ class GatewayClient:
 
         def unknown(reason: str, status_code: Optional[int] = None):
             self._notify_payment_sent(outstanding)
-            return PaymentOutcomeUnknownError(f"{reason} The payment may have been taken.",
+            return PaymentOutcomeUnknownError(self._redact(f"{reason} The payment may have been taken."),
                                               status_code=status_code, **outstanding)
 
         def new_authorization() -> str:
@@ -1346,7 +1355,7 @@ class GatewayClient:
                 raise
             raise PaymentResultUnreadableError(
                 f"The payment was collected and the gateway answered HTTP {response.status_code}, "
-                f"but its response could not be read ({type(e).__name__}: {e}).",
+                f"but its response could not be read ({type(e).__name__}: {self._redact(e)}).",
                 status_code=response.status_code, **payment,
             ) from e
 
@@ -1512,7 +1521,7 @@ class GatewayClient:
         url = self._make_url("/")
         if verbose:
             print(f"--- DEBUG: Health Check ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, timeout=10)
@@ -1521,7 +1530,7 @@ class GatewayClient:
             return response.status_code == 200
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Health check failed: {e}")
+                print(f"ERROR: Health check failed: {self._redact(e)}")
             return False
 
     def get_x402_versions(self, verbose: bool = False) -> Optional[List[int]]:
@@ -1581,7 +1590,7 @@ class GatewayClient:
         params = {"wallet": wallet.strip().lower(), "exclusive": "true"} if wallet else None
         if verbose:
             print(f"--- DEBUG: List Stamps ---")
-            print(f"URL: GET {url}" + (f" (wallet={wallet})" if wallet else ""))
+            print(f"URL: GET {self._redact(url)}" + (f" (wallet={wallet})" if wallet else ""))
 
         try:
             response = requests.get(url, headers=self._get_headers(), params=params, timeout=30)
@@ -1592,8 +1601,8 @@ class GatewayClient:
             return StampListResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: List stamps failed: {e}")
-            raise ConnectionError(f"Failed to list stamps: {e}") from e
+                print(f"ERROR: List stamps failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to list stamps: {self._redact(e)}") from e
 
     def purchase_stamp(
         self,
@@ -1643,7 +1652,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Purchase Stamp ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -1675,8 +1684,8 @@ class GatewayClient:
             return result.batchID
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Purchase stamp failed: {e}")
-            raise ConnectionError(f"Failed to purchase stamp: {e}") from e
+                print(f"ERROR: Purchase stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to purchase stamp: {self._redact(e)}") from e
 
     def _raise_purchase_pending(self, response: requests.Response) -> None:
         """
@@ -1719,7 +1728,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/stamps/{stamp_id.lower()}")
         if verbose:
             print(f"--- DEBUG: Get Stamp ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -1734,8 +1743,8 @@ class GatewayClient:
             return StampDetails.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get stamp failed: {e}")
-            raise ConnectionError(f"Failed to get stamp {stamp_id}: {e}") from e
+                print(f"ERROR: Get stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get stamp {stamp_id}: {self._redact(e)}") from e
 
     def extend_stamp(
         self,
@@ -1813,7 +1822,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Extend Stamp ---")
-            print(f"URL: PATCH {url}")
+            print(f"URL: PATCH {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -1839,8 +1848,8 @@ class GatewayClient:
             return result
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Extend stamp failed: {e}")
-            raise ConnectionError(f"Failed to extend stamp {stamp_id}: {e}") from e
+                print(f"ERROR: Extend stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to extend stamp {stamp_id}: {self._redact(e)}") from e
 
     # --- Data ---
 
@@ -2006,7 +2015,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Data ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"Data size: {len(data)} bytes")
 
@@ -2045,8 +2054,8 @@ class GatewayClient:
             return reference
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload failed: {e}")
-            raise ConnectionError(f"Failed to upload data: {e}") from e
+                print(f"ERROR: Upload failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload data: {self._redact(e)}") from e
 
     def download_data(self, reference: str, verbose: bool = False) -> bytes:
         """
@@ -2069,7 +2078,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/data/{reference.lower()}")
         if verbose:
             print(f"--- DEBUG: Download Data ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, timeout=60)
@@ -2083,8 +2092,8 @@ class GatewayClient:
             return response.content
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Download failed: {e}")
-            raise ConnectionError(f"Failed to download {reference}: {e}") from e
+                print(f"ERROR: Download failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to download {reference}: {self._redact(e)}") from e
 
     # --- Wallet ---
 
@@ -2098,7 +2107,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/wallet")
         if verbose:
             print(f"--- DEBUG: Get Wallet ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2109,8 +2118,8 @@ class GatewayClient:
             return WalletResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get wallet failed: {e}")
-            raise ConnectionError(f"Failed to get wallet info: {e}") from e
+                print(f"ERROR: Get wallet failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get wallet info: {self._redact(e)}") from e
 
     def get_chequebook(self, verbose: bool = False) -> ChequebookResponse:
         """
@@ -2122,7 +2131,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/chequebook")
         if verbose:
             print(f"--- DEBUG: Get Chequebook ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2133,8 +2142,8 @@ class GatewayClient:
             return ChequebookResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get chequebook failed: {e}")
-            raise ConnectionError(f"Failed to get chequebook info: {e}") from e
+                print(f"ERROR: Get chequebook failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get chequebook info: {self._redact(e)}") from e
 
     # --- Stamp Pool ---
 
@@ -2158,7 +2167,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/pool/status")
         if verbose:
             print(f"--- DEBUG: Get Pool Status ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2175,8 +2184,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get pool status failed: {e}")
-            raise ConnectionError(f"Failed to get pool status: {e}") from e
+                print(f"ERROR: Get pool status failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get pool status: {self._redact(e)}") from e
 
     def get_pool_available_count(
         self,
@@ -2228,7 +2237,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/pool/available")
         if verbose:
             print(f"--- DEBUG: List Pool Stamps ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2250,8 +2259,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: List pool stamps failed: {e}")
-            raise ConnectionError(f"Failed to list pool stamps: {e}") from e
+                print(f"ERROR: List pool stamps failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to list pool stamps: {self._redact(e)}") from e
 
     def acquire_stamp_from_pool(
         self,
@@ -2293,7 +2302,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Acquire Stamp from Pool ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -2349,9 +2358,9 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Acquire stamp failed: {e}")
+                print(f"ERROR: Acquire stamp failed: {self._redact(e)}")
             raise PoolAcquisitionError(
-                f"Failed to acquire stamp from pool: {e}",
+                f"Failed to acquire stamp from pool: {self._redact(e)}",
                 available_count=0,
             ) from e
 
@@ -2382,7 +2391,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/stamps/{stamp_id.lower()}/check")
         if verbose:
             print(f"--- DEBUG: Check Stamp Health ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2399,8 +2408,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Stamp health check failed: {e}")
-            raise ConnectionError(f"Failed to check stamp health: {e}") from e
+                print(f"ERROR: Stamp health check failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to check stamp health: {self._redact(e)}") from e
 
     # --- Notary Signing ---
 
@@ -2417,7 +2426,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/notary/info")
         if verbose:
             print(f"--- DEBUG: Get Notary Info ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2434,8 +2443,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get notary info failed: {e}")
-            raise ConnectionError(f"Failed to get notary info: {e}") from e
+                print(f"ERROR: Get notary info failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get notary info: {self._redact(e)}") from e
 
     def get_notary_status(self, verbose: bool = False) -> NotaryStatusResponse:
         """
@@ -2450,7 +2459,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/notary/status")
         if verbose:
             print(f"--- DEBUG: Get Notary Status ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2467,8 +2476,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get notary status failed: {e}")
-            raise ConnectionError(f"Failed to get notary status: {e}") from e
+                print(f"ERROR: Get notary status failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get notary status: {self._redact(e)}") from e
 
     def upload_data_with_signing(
         self,
@@ -2517,7 +2526,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Data with Signing ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"Data size: {len(data)} bytes")
 
@@ -2586,8 +2595,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload with signing failed: {e}")
-            raise ConnectionError(f"Failed to upload data with signing: {e}") from e
+                print(f"ERROR: Upload with signing failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload data with signing: {self._redact(e)}") from e
 
     def upload_manifest(
         self,
@@ -2641,7 +2650,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Manifest ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"TAR file: {tar_path}")
 
@@ -2700,5 +2709,5 @@ class GatewayClient:
 
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload manifest failed: {e}")
-            raise ConnectionError(f"Failed to upload manifest: {e}") from e
+                print(f"ERROR: Upload manifest failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload manifest: {self._redact(e)}") from e

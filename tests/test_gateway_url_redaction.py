@@ -1,0 +1,330 @@
+"""The CLI never prints the credentials, path or query of the gateway URL (#275).
+
+Every command that shows the gateway URL, or an error text that embeds it, is
+run with a gateway URL that carries user:password, a path and an API key in
+the query. Normal gateway URLs still print exactly as given.
+"""
+
+import json
+import re
+
+import pytest
+import requests
+import requests_mock as requests_mock_module
+from typer.testing import CliRunner
+
+from swarm_provenance_cli.chain.redact import redact_gateway_text, redact_gateway_url
+from swarm_provenance_cli.cli import app
+from swarm_provenance_cli.core.gateway_client import GatewayClient
+
+SECRET_GW = "https://user:secret@gw.example.org/prefix?key=abc"
+SECRET_HTTP_GW = "http://user:secret@gw.example.org/prefix?key=abc"
+LEAKS = ("secret", "user:", "prefix", "key=abc")
+STAMP = "a" * 64
+REFERENCE = "b" * 64
+SIGNER = "0x1234567890abcdef1234567890abcdef12345678"
+
+# What requests and urllib3 say when the gateway cannot be reached: the path
+# and query of the request, and here also the full URL with its credentials
+CONNECTION_ERROR = requests.exceptions.ConnectionError(
+    "HTTPSConnectionPool(host='gw.example.org', port=443): Max retries exceeded with url: "
+    "/prefix/api/v1/x?key=abc (Caused by NewConnectionError("
+    "'https://user:secret@gw.example.org/prefix?key=abc: Failed to establish a new connection'))"
+)
+
+
+@pytest.fixture(autouse=True)
+def _restore_backend_config():
+    """--backend and --gateway-url change the CLI's module-level settings: restore them."""
+    from swarm_provenance_cli.cli import _backend_config, _x402_config
+
+    saved, saved_x402 = dict(_backend_config), dict(_x402_config)
+    yield
+    _backend_config.clear()
+    _backend_config.update(saved)
+    _x402_config.clear()
+    _x402_config.update(saved_x402)
+
+
+def _any_gateway_request(host="gw.example.org"):
+    return re.compile(rf"https?://([^/@]*@)?{re.escape(host)}(:\d+)?/.*", re.IGNORECASE)
+
+
+def _gateway_fails(requests_mock, how, host="gw.example.org"):
+    """Every request to the gateway fails: no connection, or HTTP 500 with a non-JSON body."""
+    matcher = _any_gateway_request(host)
+    if how == "connection":
+        requests_mock.register_uri(requests_mock_module.ANY, matcher, exc=CONNECTION_ERROR)
+    else:
+        # requests' own HTTPError: "500 Server Error: ... for url: https://user:secret@..."
+        requests_mock.register_uri(requests_mock_module.ANY, matcher, status_code=500,
+                                   text="Internal Server Error", headers={"Content-Type": "text/plain"})
+
+
+def _invoke(args, gateway_url=SECRET_GW, x402=False):
+    return CliRunner().invoke(app, ["--backend", "gateway", "--gateway-url", gateway_url,
+                                    "--x402" if x402 else "--no-x402", *args])
+
+
+def _assert_no_leak(output):
+    for leaked in LEAKS:
+        assert leaked not in output, f"{leaked!r} printed:\n{output}"
+
+
+def _data_file(tmp_path):
+    path = tmp_path / "data.txt"
+    path.write_text("test provenance data")
+    return path
+
+
+def _collection_dir(tmp_path):
+    directory = tmp_path / "collection"
+    directory.mkdir()
+    (directory / "a.txt").write_text("a")
+    return directory
+
+
+# Each command that prints the gateway URL or an error from a gateway request.
+# shows_url: the command prints the (redacted) gateway URL in this mode.
+COMMANDS = [
+    ("upload -v (stamp id)", lambda t: ["upload", "--file", str(_data_file(t)), "--stamp-id", STAMP,
+                                        "--stamp-retries", "1", "--stamp-interval", "0", "-v"], True),
+    ("upload -v (stamp purchase)", lambda t: ["upload", "--file", str(_data_file(t)), "-v"], True),
+    ("upload -v (pool)", lambda t: ["upload", "--file", str(_data_file(t)), "--usePool", "-v"], True),
+    ("upload", lambda t: ["upload", "--file", str(_data_file(t))], False),
+    ("download -v", lambda t: ["download", REFERENCE, "--output-dir", str(t), "-v"], True),
+    ("download", lambda t: ["download", REFERENCE, "--output-dir", str(t)], True),
+    ("upload-collection -v", lambda t: ["upload-collection", str(_collection_dir(t)), "--stamp-id", STAMP,
+                                        "--stamp-retries", "1", "--stamp-interval", "0", "-v"], True),
+    ("upload-collection --json", lambda t: ["upload-collection", str(_collection_dir(t)), "--stamp-id", STAMP,
+                                            "--stamp-retries", "1", "--stamp-interval", "0", "--json"], False),
+    ("stamps list -v", lambda t: ["stamps", "list", "-v"], True),
+    ("stamps list", lambda t: ["stamps", "list"], False),
+    ("stamps info -v", lambda t: ["stamps", "info", STAMP, "-v"], True),
+    ("stamps extend -v", lambda t: ["stamps", "extend", STAMP, "--duration-hours", "24", "-v"], False),
+    ("stamps pool-status -v", lambda t: ["stamps", "pool-status", "-v"], True),
+    ("stamps check -v", lambda t: ["stamps", "check", STAMP, "-v"], True),
+    ("wallet -v", lambda t: ["wallet", "-v"], True),
+    ("chequebook -v", lambda t: ["chequebook", "-v"], True),
+    ("health -v", lambda t: ["health", "-v"], True),
+    ("health", lambda t: ["health"], True),
+    ("x402 status", lambda t: ["x402", "status"], True),
+    ("notary info -v", lambda t: ["notary", "info", "-v"], True),
+    ("notary status -v", lambda t: ["notary", "status", "-v"], True),
+    ("notary verify -v", lambda t: ["notary", "verify", "--file", str(_signed_file(t)), "-v"], True),
+]
+
+
+def _signed_document():
+    import base64
+    import hashlib
+
+    data = b"test provenance data"
+    return {"data": base64.b64encode(data).decode(), "content_hash": hashlib.sha256(data).hexdigest(),
+            "stamp_id": STAMP, "provenance_standard": "TEST-V1",
+            "signatures": [{"type": "notary", "signer": SIGNER, "timestamp": "2026-01-21T16:30:00+00:00",
+                            "data_hash": "abc123", "signature": "0x" + "ab" * 65,
+                            "hashed_fields": ["data"], "signed_message_format": "{data_hash}|{timestamp}"}]}
+
+
+def _signed_file(tmp_path):
+    path = tmp_path / "signed.json"
+    path.write_text(json.dumps(_signed_document()))
+    return path
+
+
+@pytest.mark.parametrize("how", ["connection", "http500"])
+@pytest.mark.parametrize("name, args, shows_url", COMMANDS, ids=[c[0] for c in COMMANDS])
+def test_no_command_prints_the_secret_parts_of_the_gateway_url(requests_mock, tmp_path, how, name, args,
+                                                                 shows_url):
+    _gateway_fails(requests_mock, how)
+
+    result = _invoke(args(tmp_path))
+
+    _assert_no_leak(result.output)
+    if shows_url:
+        assert "https://gw.example.org/…" in result.output, result.output
+
+
+def test_upload_collection_json_document_has_no_secret(requests_mock, tmp_path):
+    _gateway_fails(requests_mock, "connection")
+
+    # A stamp purchase, whose error the document carries
+    result = _invoke(["upload-collection", str(_collection_dir(tmp_path)), "--json"])
+
+    assert result.exit_code == 1
+    document = json.loads(re.search(r"^\{\n.*?^\}$", result.stdout, re.S | re.M).group(0))
+    assert document["error"] == "upload_failed"
+    _assert_no_leak(json.dumps(document))
+
+
+def test_x402_plain_http_warning_does_not_print_the_secret(requests_mock):
+    _gateway_fails(requests_mock, "connection")
+
+    result = _invoke(["stamps", "extend", STAMP, "--duration-hours", "24"], gateway_url=SECRET_HTTP_GW,
+                     x402=True)
+
+    assert "x402 payments over plain http (http://gw.example.org/…)" in result.output, result.output
+    _assert_no_leak(result.output)
+
+
+def test_health_of_a_healthy_gateway_does_not_print_the_secret(requests_mock):
+    requests_mock.get(_any_gateway_request(), json={"status": "ok"})
+
+    result = _invoke(["health", "-v"])
+
+    assert result.exit_code == 0, result.output
+    assert "✓ Backend: https://gw.example.org/…" in result.output
+    _assert_no_leak(result.output)
+
+
+def test_upload_with_a_stamp_purchase_does_not_print_the_secret(requests_mock, tmp_path):
+    stamp = {"batchID": STAMP, "usable": True, "exists": True, "depth": 17, "amount": "1000000000",
+             "bucketDepth": 16, "blockNumber": 1, "immutableFlag": False, "batchTTL": 3600, "utilization": 0}
+    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/stamps/$"), status_code=201,
+                       json={"batchID": STAMP, "message": "ok"})
+    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=stamp)
+    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/data/.*"),
+                       json={"reference": REFERENCE, "message": "ok"})
+
+    result = _invoke(["upload", "--file", str(_data_file(tmp_path)), "--stamp-interval", "0", "-v"])
+
+    assert result.exit_code == 0, result.output
+    assert "    Gateway URL: https://gw.example.org/…" in result.output
+    assert "from https://gw.example.org/…)" in result.output
+    _assert_no_leak(result.output)
+
+
+def _download_signed(mocker, tmp_path, gateway_url):
+    import sys
+    from swarm_provenance_cli.models import NotaryInfoResponse
+
+    if "eth_account" not in sys.modules:
+        try:
+            import eth_account  # noqa: F401
+        except ImportError:
+            mocker.patch.dict(sys.modules, {"eth_account": mocker.MagicMock()})
+    client = mocker.MagicMock()
+    client.download_data.return_value = json.dumps(_signed_document()).encode()
+    client.get_notary_info.return_value = NotaryInfoResponse(enabled=True, available=True, address=SIGNER,
+                                                             message=None)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.core.notary_utils.verify_notary_signature", return_value=(True, None))
+    return _invoke(["download", REFERENCE, "--output-dir", str(tmp_path), "-v"], gateway_url=gateway_url)
+
+
+def test_download_signature_check_does_not_print_the_secret(mocker, tmp_path):
+    result = _download_signed(mocker, tmp_path, SECRET_GW)
+
+    assert result.exit_code == 0, result.output
+    assert f"Expected:  {SIGNER} (from https://gw.example.org/…)" in result.output
+    assert "notary of the gateway it came from (https://gw.example.org/…)" in result.output
+    _assert_no_leak(result.output)
+
+
+# --- Normal gateway URLs print exactly as given ---------------------------------
+
+NORMAL_GW = "https://GW.Example.org"
+
+
+@pytest.mark.parametrize("name, args, shows_url",
+                         [c for c in COMMANDS if c[2] and c[0] != "x402 status"],
+                         ids=[c[0] for c in COMMANDS if c[2] and c[0] != "x402 status"])
+def test_a_normal_gateway_url_prints_unchanged(requests_mock, tmp_path, name, args, shows_url):
+    requests_mock.register_uri(requests_mock_module.ANY, _any_gateway_request(), exc=requests.exceptions.ConnectionError(
+        "HTTPSConnectionPool(host='gw.example.org', port=443): Max retries exceeded with url: /api/v1/x"))
+
+    argv = args(tmp_path)
+    result = _invoke(argv, gateway_url=NORMAL_GW)
+
+    assert NORMAL_GW in result.output, result.output
+    assert "…" not in result.output
+    # The error text is not shortened either
+    if "-v" in argv and not name.startswith("health"):
+        assert "with url: /api/v1/x" in result.output, result.output
+
+
+def test_download_signature_check_prints_a_normal_gateway_url_unchanged(mocker, tmp_path):
+    result = _download_signed(mocker, tmp_path, NORMAL_GW)
+
+    assert result.exit_code == 0, result.output
+    assert f"Expected:  {SIGNER} (from {NORMAL_GW})" in result.output
+    assert f"notary of the gateway it came from ({NORMAL_GW})" in result.output
+
+
+# --- GatewayClient ---------------------------------------------------------------
+
+def test_gateway_client_debug_lines_and_errors_have_no_secret(requests_mock, capsys):
+    requests_mock.get(_any_gateway_request(), exc=CONNECTION_ERROR)
+
+    with pytest.raises(ConnectionError) as exc_info:
+        GatewayClient(base_url=SECRET_GW).get_wallet(verbose=True)
+
+    printed = capsys.readouterr().out
+    assert "URL: GET https://gw.example.org/…" in printed
+    _assert_no_leak(printed)
+    _assert_no_leak(str(exc_info.value))
+
+
+def test_gateway_client_debug_lines_and_errors_are_unchanged_for_a_normal_url(requests_mock, capsys):
+    gw = "https://provenance-gateway.datafund.io"
+    requests_mock.get(f"{gw}/api/v1/wallet", exc=requests.exceptions.ConnectionError("refused at /api/v1/wallet"))
+
+    with pytest.raises(ConnectionError) as exc_info:
+        GatewayClient(base_url=gw).get_wallet(verbose=True)
+
+    assert f"URL: GET {gw}/api/v1/wallet" in capsys.readouterr().out
+    assert str(exc_info.value) == "Failed to get wallet info: refused at /api/v1/wallet"
+
+
+def test_gateway_client_insecure_x402_warning_has_no_secret():
+    from swarm_provenance_cli.exceptions import InsecureGatewayWarning
+
+    with pytest.warns(InsecureGatewayWarning) as record:
+        GatewayClient(base_url=SECRET_HTTP_GW, x402_enabled=True)
+
+    message = str(record[0].message)
+    assert "http://gw.example.org/…" in message
+    _assert_no_leak(message)
+
+
+# --- Helpers ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("url", [
+    "https://provenance-gateway.datafund.io",
+    "https://provenance-gateway.datafund.io/",
+    "https://GW.Example.org",
+    "http://127.0.0.1:8000/",
+    "http://localhost:1633",
+    None,
+    "",
+])
+def test_redact_gateway_url_keeps_a_url_with_nothing_to_hide(url):
+    assert redact_gateway_url(url) == url
+    assert redact_gateway_text(f"at {url} with url: /api/v1/x", url) == f"at {url} with url: /api/v1/x"
+
+
+@pytest.mark.parametrize("url, shown", [
+    (SECRET_GW, "https://gw.example.org/…"),
+    ("https://user:secret@gw.example.org", "https://gw.example.org/…"),
+    ("https://gw.example.org/prefix", "https://gw.example.org/…"),
+    ("https://gw.example.org/?key=abc", "https://gw.example.org/…"),
+    ("https://gw.example.org:8443/a#b", "https://gw.example.org:8443/…"),
+])
+def test_redact_gateway_url_keeps_only_scheme_host_and_port(url, shown):
+    assert redact_gateway_url(url) == shown
+
+
+def test_redact_gateway_text_removes_full_and_bare_forms():
+    text = ("500 for url: https://user:secret@gw.example.org/api/v1/x; POST /prefix/api/v1/data/; "
+            "with url: /prefix/api?key=abc; user:secret; key%3Dabc")
+    redacted = redact_gateway_text(text, SECRET_GW)
+
+    _assert_no_leak(redacted)
+    assert "key%3Dabc" not in redacted
+    assert "POST /…/api/v1/data/" in redacted
+
+
+def test_redact_gateway_text_keeps_the_user_name_alone():
+    """The user name alone is often an ordinary word: only user:password is removed."""
+    assert redact_gateway_text("the user said no", SECRET_GW) == "the user said no"

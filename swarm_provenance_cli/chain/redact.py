@@ -270,3 +270,77 @@ def redact_urls(text: Optional[str]) -> Optional[str]:
         if secret in text:
             text = text.replace(secret, f"/{PLACEHOLDER}" if secret.startswith("/") else PLACEHOLDER)
     return text
+
+
+def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
+    """
+    The parts of a gateway URL that must not be shown: user:password, the
+    password, the path, the query and the fragment, and the
+    path with query and fragment. Empty when the URL has nothing to hide (no
+    user info, no path but "/", no query, no fragment), so a normal gateway
+    URL such as ``https://provenance-gateway.datafund.io`` keeps printing as is.
+    """
+    if not gateway_url or not isinstance(gateway_url, str):
+        return []
+    rest_of_url = _SCHEME_RE.sub("", gateway_url.strip(), count=1)
+    authority, rest = re.match(r"([^/?#]*)(.*)", rest_of_url, re.DOTALL).groups()
+    parts: List[str] = []
+    if "@" in authority:
+        userinfo = authority.rsplit("@", 1)[0]
+        password = userinfo.partition(":")[2]
+        # The user name alone is not replaced: it is often an ordinary word
+        parts.extend([userinfo, password])
+    if rest not in ("", "/"):
+        before_fragment, _, fragment = rest.partition("#")
+        path, _, query = before_fragment.partition("?")
+        parts.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
+        if rest.endswith(("?", "#")) and not (query or fragment):
+            parts.append(rest[-1])
+    return [p for p in parts if p]
+
+
+def redact_gateway_url(gateway_url: Optional[str]) -> Optional[str]:
+    """
+    The gateway URL as it may be shown: unchanged when it has nothing to hide,
+    otherwise only its scheme, host and port (:func:`redact_url`).
+
+    Unlike :func:`redact_url`, a URL with nothing to hide is returned exactly
+    as given, without lowercasing the host or scheme.
+    """
+    if not _gateway_hidden_parts(gateway_url):
+        return gateway_url
+    return redact_url(gateway_url)
+
+
+def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Optional[str]:
+    """
+    Remove the secret parts of the configured gateway URL from a message.
+
+    When the gateway URL has nothing to hide, ``text`` is returned unchanged.
+    Otherwise every URL in the text is shortened with :func:`redact_urls`, and
+    the gateway URL's user info, path, query and fragment are then replaced
+    wherever they still appear, for example the bare path in
+    ``POST /prefix/api/v1/data/``.
+
+    Args:
+        text: A message, or ``str()`` of an exception.
+        gateway_url: The configured gateway URL.
+
+    Returns:
+        The text without the gateway URL's credentials, path or query.
+    """
+    if not text:
+        return text
+    hidden = _gateway_hidden_parts(gateway_url)
+    if not hidden:
+        return text
+    text = redact_urls(str(text))
+    forms = set()
+    for part in hidden:
+        for form in (part, unquote(part), quote(part, safe="/"), quote(part, safe=""), html.escape(part)):
+            if len(form) >= 2 and form.strip("/?#"):
+                forms.add(form)
+    for form in sorted(forms, key=len, reverse=True):
+        if form in text:
+            text = text.replace(form, f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER)
+    return text
