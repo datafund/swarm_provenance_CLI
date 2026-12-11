@@ -856,3 +856,18 @@ def test_a_password_that_is_part_of_the_host_does_not_change_the_host(requests_m
     assert "host='provenance-gateway.datafund.io'" in result.output
     assert "ops:datafund" not in result.output
     assert "datafund" not in result.output.replace("provenance-gateway.datafund.io", "")
+
+
+@pytest.mark.parametrize("text", ["GET %2fab%2fcd%2fapi", "GET %2Fab%2Fcd%2Fapi", "GET %2fAB%2fCD%2fapi"])
+def test_an_encoded_echo_of_a_short_segment_path_is_matched_in_any_case(text):
+    """Segments shorter than 4 characters are no pieces: only the whole encoded path, in any case, hides them."""
+    redacted = redact_gateway_text(text, "https://gw.example.org/ab/cd")
+
+    assert "ab%2fcd" not in redacted.lower(), redacted
+
+
+def test_the_host_of_another_url_is_not_changed_by_a_long_password():
+    gw = "https://ops:datafund@provenance-gateway.datafund.io"
+
+    assert redact_gateway_text("see https://www.datafund.io/docs", gw) == "see https://www.datafund.io/…"
+    assert redact_gateway_text("password datafund refused", gw) == "password … refused"
