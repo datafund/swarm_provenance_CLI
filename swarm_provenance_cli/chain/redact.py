@@ -403,9 +403,11 @@ def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Opti
     # another character that ends a URL for _URL_RE (' " < > and whitespace)
     # inside the password or the path would otherwise split them, and the
     # part after it would never be replaced. Host names stay as they are.
+    shown = redact_url(gateway_url)
     for form in sorted(_forms(gateway_url.strip()) | _forms(gateway_url.strip().rstrip("/")), key=len,
                        reverse=True):
-        text = re.sub(re.escape(form), redact_url(gateway_url), text, flags=re.IGNORECASE)
+        # A function, not a template: the URL may hold backslashes (\d, \g<0>)
+        text = re.sub(re.escape(form), lambda m: shown, text, flags=re.IGNORECASE)
     text = _replace_gateway_forms(text, forms, [_URL_HOST_RE.pattern] + ([host_pattern] if host_pattern else []))
     text = redact_urls(text)
     # Then again: the scheme://host:port of each URL (redact_urls has already
@@ -466,6 +468,6 @@ def _replace_gateway_forms(text: str, forms: set, protected: List[str]) -> str:
         text = re.sub(pattern, keep, text, flags=re.IGNORECASE)
     # Longest first, so a longer part is replaced before a part of it
     for form in sorted(forms, key=len, reverse=True):
-        text = re.sub(_standalone_pattern(form), f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER,
-                      text, flags=re.IGNORECASE)
+        replacement = f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER
+        text = re.sub(_standalone_pattern(form), lambda m, r=replacement: r, text, flags=re.IGNORECASE)
     return re.sub(rf"\x00{token}(\d+)\x00", lambda m: kept[int(m.group(1))], text)

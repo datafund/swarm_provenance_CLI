@@ -19,7 +19,7 @@ from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
 from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
 from .core.gateway_client import _offers_mainnet
-from .core.gateway_client import _sanitize_gateway_text
+from .core.gateway_client import _sanitize_gateway_text, gateway_error_text
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, RawProvenanceMetadata, ValidationError
 from . import exceptions
@@ -61,8 +61,14 @@ def _gw_clean(text, limit: int = 80) -> Optional[str]:
 def _gw_err(e) -> str:
     """The text of an error from a gateway request, without the secret parts
     of the configured gateway URL (#275). Unchanged for a gateway URL with
-    nothing to hide."""
-    return redact_gateway_text(str(e), _backend_config["gateway_url"]) or ""
+    nothing to hide. ``e`` may be an exception or a string."""
+    return redact_gateway_text(_gw_str(e), _backend_config["gateway_url"]) or ""
+
+
+def _gw_str(e) -> str:
+    """str(e), except that a pydantic ValidationError leaves out the values it
+    repeats when the gateway URL has something to hide (gateway_error_text)."""
+    return gateway_error_text(e, _backend_config["gateway_url"])
 
 
 @contextlib.contextmanager
@@ -133,7 +139,7 @@ def _upload_collection_command(func):
                 raise
             except Exception as e:
                 _print_chain_traceback(e, bool(kwargs.get("verbose")))
-                detail = _gw_err(redact_urls(str(e)))
+                detail = _gw_err(redact_urls(_gw_str(e)))
                 message = f"Upload failed: {type(e).__name__}" + (f": {detail}" if detail else "")
                 _json_error("upload_failed", message)
                 typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
@@ -1495,7 +1501,7 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
 
     def _error_text(e: Exception) -> str:
         # Text from the network: no credentials in URLs, no control or bidi characters
-        return _gw_clean(_gw_err(redact_urls(str(e))), limit=200) or type(e).__name__
+        return _gw_clean(_gw_err(redact_urls(_gw_str(e))), limit=200) or type(e).__name__
 
     def unconfirmed(reason: str):
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
@@ -1978,7 +1984,7 @@ def download(
             typer.echo("    Successfully parsed metadata JSON.")
             # typer.echo(f"    Parsed Metadata: {provenance_metadata_obj.model_dump(exclude={'data'})}") # Exclude large data field
     except (json.JSONDecodeError, ValidationError) as e: # Catch Pydantic validation errors too
-        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         # Optionally save the invalid data for inspection
         try:
             invalid_data_path = output_dir / f"{swarm_hash}.invalid_metadata.txt"
@@ -2269,9 +2275,9 @@ def upload_collection(
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             refusal = _allowance_refusal(e)
-            _json_error("upload_failed", f"Failed acquiring stamp: {_gw_err(redact_urls(str(e)))}", step="stamp",
+            _json_error("upload_failed", f"Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", step="stamp",
                         **(refusal or {}))
-            typer.secho(f"ERROR: Failed acquiring stamp: {_gw_err(redact_urls(str(e)))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             if refusal:
                 _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
@@ -2310,9 +2316,9 @@ def upload_collection(
                                         missing="Swarm reference")
         except Exception as e:
             _report_owner_access_error(e, proof)
-            _json_error("upload_failed", f"Failed uploading collection: {_gw_err(redact_urls(str(e)))}", step="upload",
+            _json_error("upload_failed", f"Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", step="upload",
                         **_gateway_error_fields(e))
-            typer.secho(f"ERROR: Failed uploading collection: {_gw_err(redact_urls(str(e)))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:
         # Remove the temp folder with the TAR on every exit
@@ -3404,6 +3410,15 @@ def _print_chain_traceback(e: Exception, verbose: bool) -> None:
     import traceback
 
     trace = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+    # A validation error in the chain repeats the gateway's values, cut in the
+    # middle: put its value-free description in its place (#275)
+    seen, link = set(), e
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        shown = _gw_str(link)
+        if shown != str(link) and str(link):
+            trace = trace.replace(str(link), shown)
+        link = link.__cause__ or link.__context__
     typer.echo(_gw_err(redact_urls(trace)), err=True)
 
 

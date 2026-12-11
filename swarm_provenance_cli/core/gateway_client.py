@@ -43,8 +43,9 @@ from ..exceptions import (
     NotaryNotConfiguredError,
     InvalidDocumentFormatError,
 )
-from .x402_client import gateway_default_network, normalize_network
+from .x402_client import _validation_failure, gateway_default_network, normalize_network
 from ..chain.redact import redact_gateway_text, redact_gateway_url, redact_url
+from pydantic import ValidationError as _PydanticValidationError
 from ..models import (
     StampDetails,
     StampListResponse,
@@ -163,6 +164,19 @@ def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text or None
+
+
+def gateway_error_text(error, gateway_url: Optional[str]) -> str:
+    """The text of ``error`` (an exception or a string) to redact and print (#275).
+
+    A pydantic ValidationError repeats the gateway's values (input_value=...),
+    shortened in the middle, so the start and end of a secret path segment
+    would survive the redaction. When the gateway URL has something to hide,
+    it is described by its failing fields only; otherwise str(error).
+    """
+    if isinstance(error, _PydanticValidationError) and redact_gateway_url(gateway_url) != gateway_url:
+        return f"{error.title} {_validation_failure(error)}"
+    return str(error)
 
 
 def _same_host(url_a: Optional[str], url_b: Optional[str]) -> bool:
@@ -507,8 +521,9 @@ class GatewayClient:
 
         Credentials, path and query of base_url are removed from messages and
         debug lines; for a gateway URL with nothing to hide the text is unchanged.
+        ``text`` may be an exception: see gateway_error_text.
         """
-        return redact_gateway_text(str(text), self.base_url) or ""
+        return redact_gateway_text(gateway_error_text(text, self.base_url), self.base_url) or ""
 
     def _clean(self, text, limit: int = 80) -> Optional[str]:
         """Gateway-authored text, first without the gateway URL's secret parts
@@ -827,7 +842,7 @@ class GatewayClient:
         except (ValueError, json.JSONDecodeError) as e:
             if verbose:
                 # A validation error repeats the receipt's fields (input_value=...)
-                print(f"DEBUG: Failed to parse x-payment-response: {self._redact(str(e))}")
+                print(f"DEBUG: Failed to parse x-payment-response: {self._redact(e)}")
             return None
 
     def _make_paid_request(

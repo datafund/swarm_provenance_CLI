@@ -1111,3 +1111,89 @@ def test_an_apostrophe_secret_in_an_upload_collection_error_is_hidden(mocker, tm
     assert result.exit_code == 1
     assert "Failed acquiring stamp:" in result.output, result.output
     _assert_no_quote_leak(result.output)
+
+
+# --- Review round 8: backslashes in the gateway URL, validation errors -----------------
+
+# The user name alone is not secret (only user:password and user@ are hidden):
+# with a backslash in the user info, requests reads the user name as the host
+BACKSLASH_SECRET = ("us3r:", "Secr3tPw99", "k3yKEY12345")
+
+
+def _backslash_url(host, userinfo="us3r:Secr3tPw99"):
+    return f"http://{userinfo}@{host}/k3yKEY12345"
+
+
+@pytest.mark.parametrize("url, host", [
+    (_backslash_url(r"gw.example.invalid\data"), r"http://gw.example.invalid\data"),
+    (_backslash_url("127.0.0.1\\" + "api:18999"), "http://127.0.0.1\\" + "api:18999"),
+    (_backslash_url(r"gw\g<0>x.invalid"), r"http://gw\g<0>x.invalid"),
+    (_backslash_url(r"gw\1x.invalid"), r"http://gw\1x.invalid"),
+    (_backslash_url("gw.example.invalid", r"us3r\d:Secr3tPw99\g<0>"), "http://gw.example.invalid"),
+    (_backslash_url("gw.example.invalid", r"us3r\1:Secr3tPw99\a"), "http://gw.example.invalid"),
+], ids=["host-d", "host-a", "host-g0", "host-1", "userinfo-d-g0", "userinfo-1-a"])
+class TestBackslashesInTheGatewayUrl:
+    def test_the_text_redaction(self, url, host):
+        text = f"GET {url}/api/v1/wallet failed; again {url} and {url.rsplit('/', 1)[0]}/api"
+
+        redacted = redact_gateway_text(text, url)
+
+        assert host + "/…" in redacted, redacted
+        assert "\x07" not in redacted
+        for leaked in BACKSLASH_SECRET:
+            assert leaked not in redacted, redacted
+
+    def test_the_real_cli(self, requests_mock, url, host):
+        requests_mock.get(re.compile(r".*"), status_code=500, text="Internal Server Error")
+
+        result = _invoke(["wallet", "-v"], gateway_url=url)
+
+        assert not isinstance(result.exception, re.error), result.exception
+        assert "bad escape" not in result.output and "Traceback" not in result.output, result.output
+        assert "\x07" not in result.output
+        assert f"Getting wallet info from {host}/…" in result.output, result.output
+        for leaked in BACKSLASH_SECRET:
+            assert leaked not in result.output, result.output
+
+
+VALIDATION_SEGMENT = "tEnantXSeg9xyabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZY12345"
+VALIDATION_GW = f"https://gw.example.org/{VALIDATION_SEGMENT}/k3yKEY12345"
+
+
+def test_a_validation_error_does_not_show_the_ends_of_a_secret_segment(requests_mock):
+    def echo(request, context):
+        context.status_code = 200
+        return {"walletAddress": [request.path_url], "bzzBalance": "1"}
+    requests_mock.get(_any_gateway_request(), json=echo)
+
+    result = _invoke(["wallet", "-v"], gateway_url=VALIDATION_GW)
+
+    assert result.exit_code == 1
+    assert "WalletResponse fails validation: walletAddress (string_type)" in result.output, result.output
+    for leaked in ("tEnantXSeg9", "Y12345", VALIDATION_SEGMENT, "k3yKEY12345"):
+        assert leaked not in result.output, result.output
+
+
+def test_a_validation_error_in_the_verbose_traceback_shows_no_values(capsys, mocker):
+    from swarm_provenance_cli import cli
+    from swarm_provenance_cli.models import WalletResponse
+
+    mocker.patch.dict(cli._backend_config, {"gateway_url": VALIDATION_GW})
+    try:
+        WalletResponse.model_validate({"walletAddress": [f"/{VALIDATION_SEGMENT}/api/v1/wallet"]})
+    except Exception as e:
+        cli._print_chain_traceback(e, verbose=True)
+
+    printed = capsys.readouterr().err
+    assert "WalletResponse fails validation: walletAddress (string_type)" in printed, printed
+    for leaked in ("tEnantXSeg9", "Y12345"):
+        assert leaked not in printed, printed
+
+
+def test_a_validation_error_prints_as_before_for_a_normal_gateway_url(requests_mock):
+    requests_mock.get(_any_gateway_request(), json={"walletAddress": ["/abc/api/v1/wallet"], "bzzBalance": "1"})
+
+    result = _invoke(["wallet", "-v"], gateway_url="https://gw.example.org")
+
+    assert result.exit_code == 1
+    assert "input_value=['/abc/api/v1/wallet']" in result.output, result.output
