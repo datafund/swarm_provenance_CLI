@@ -17,6 +17,7 @@ Standard library only, so they work without the ``blockchain`` extra.
 
 import html
 import re
+import secrets
 import threading
 from typing import Iterable, List, Optional, Tuple
 from urllib.parse import quote, unquote, urlsplit
@@ -270,3 +271,203 @@ def redact_urls(text: Optional[str]) -> Optional[str]:
         if secret in text:
             text = text.replace(secret, f"/{PLACEHOLDER}" if secret.startswith("/") else PLACEHOLDER)
     return text
+
+
+# Path segments and query values of a gateway URL shorter than this are not
+# replaced on their own: "v1" or "api" would also match ordinary text.
+MIN_GATEWAY_PIECE_LENGTH = 4
+
+# Every secret part of a gateway URL is replaced only where it stands alone:
+# a part that starts (ends) with a letter or digit must not have a letter or
+# digit just before (after) it. A percent-encoded separator (%2F, %3F, %26,
+# %3D, %23, %20, either case) also counts as a boundary. So "beef" or "2026"
+# inside a hash, an address, a stamp ID or a timestamp ("0xdeadbeef…",
+# "2026-01-21") is left as it is, while "key k3y. Tenant: k3y: no" loses it.
+_ALNUM = "A-Za-z0-9"
+_ENCODED_BOUNDARY = r"%(?i:2F|3F|26|3D|23|20)"
+_LEFT_BOUNDARY = rf"(?:(?<![{_ALNUM}])|(?<={_ENCODED_BOUNDARY}))"
+_RIGHT_BOUNDARY = rf"(?:(?![{_ALNUM}])|(?={_ENCODED_BOUNDARY}))"
+
+
+def _standalone_pattern(form: str) -> str:
+    """A regular expression for ``form`` where it stands alone (see _LEFT_BOUNDARY)."""
+    left = _LEFT_BOUNDARY if form[:1].isascii() and form[:1].isalnum() else ""
+    right = _RIGHT_BOUNDARY if form[-1:].isascii() and form[-1:].isalnum() else ""
+    return left + re.escape(form) + right
+
+
+def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[str]]:
+    """
+    The parts of a gateway URL that must not be shown.
+
+    Returns:
+        (whole, pieces). ``whole``: the path, the query, the fragment, the
+        path with query and fragment, and with user info ``user:password`` and
+        the password (2 characters or more), or ``user@`` when there is no
+        password. The user name alone is never replaced: it is often an
+        ordinary word. ``pieces``: the path segments and query values of at
+        least MIN_GATEWAY_PIECE_LENGTH characters, so a text that holds only
+        part of the path (cut to length) still loses them. All of them are
+        replaced only where they stand alone (see _LEFT_BOUNDARY). Both are empty when the URL
+        has nothing to hide (no user info, no path but "/", no query, no
+        fragment), so a normal gateway URL such as
+        ``https://provenance-gateway.datafund.io`` keeps printing as is.
+    """
+    if not gateway_url or not isinstance(gateway_url, str):
+        return [], []
+    rest_of_url = _SCHEME_RE.sub("", gateway_url.strip(), count=1)
+    authority, rest = re.match(r"([^/?#]*)(.*)", rest_of_url, re.DOTALL).groups()
+    whole: List[str] = []
+    pieces: List[str] = []
+    if "@" in authority:
+        userinfo = authority.rsplit("@", 1)[0]
+        user, colon, password = userinfo.partition(":")
+        if colon:
+            whole.extend([userinfo, password])
+        else:
+            whole.append(f"{userinfo}@")
+    if rest.strip("/"):  # a path of only "/" has nothing to hide
+        before_fragment, _, fragment = rest.partition("#")
+        path, _, query = before_fragment.partition("?")
+        whole.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
+        if rest.endswith(("?", "#")) and not (query or fragment):
+            whole.append(rest[-1])
+        candidates = path.split("/") + [pair.partition("=")[2] for pair in query.split("&")]
+        pieces.extend(c for c in candidates if len(c) >= MIN_GATEWAY_PIECE_LENGTH)
+    return [p for p in whole if p], pieces
+
+
+def _gateway_hidden_parts(gateway_url: Optional[str]) -> List[str]:
+    """All secret parts of a gateway URL (see _gateway_secret_parts); empty when it has none."""
+    whole, pieces = _gateway_secret_parts(gateway_url)
+    return whole + pieces
+
+
+def _gateway_host_text(gateway_url: Optional[str]) -> Optional[str]:
+    """The host of the gateway URL as written, or None."""
+    try:
+        return urlsplit(gateway_url.strip()).hostname or None
+    except (AttributeError, ValueError):
+        return None
+
+
+def _forms(part: str) -> set:
+    """``part`` as given, percent-decoded, percent-encoded and HTML-escaped."""
+    return {part, unquote(part), quote(part, safe="/"), quote(part, safe=""), html.escape(part)}
+
+
+def redact_gateway_url(gateway_url: Optional[str]) -> Optional[str]:
+    """
+    The gateway URL as it may be shown: unchanged when it has nothing to hide,
+    otherwise only its scheme, host and port (:func:`redact_url`).
+
+    Unlike :func:`redact_url`, a URL with nothing to hide is returned exactly
+    as given, without lowercasing the host or scheme.
+    """
+    if not _gateway_hidden_parts(gateway_url):
+        return gateway_url
+    return redact_url(gateway_url)
+
+
+def redact_gateway_text(text: Optional[str], gateway_url: Optional[str]) -> Optional[str]:
+    """
+    Remove the secret parts of the configured gateway URL from a message.
+
+    When the gateway URL has nothing to hide, ``text`` is returned unchanged.
+    Otherwise every URL in the text is shortened with :func:`redact_urls`, and
+    the gateway URL's user info, path, query and fragment are then replaced
+    wherever they still appear, for example the bare path in
+    ``POST /prefix/api/v1/data/``. Every part is replaced only where it
+    stands alone, never inside a longer word, hash, ID, address or
+    timestamp. Use it for free text (messages, errors), not for
+    structured values, which must print exactly.
+
+    Args:
+        text: A message, or ``str()`` of an exception.
+        gateway_url: The configured gateway URL.
+
+    Returns:
+        The text without the gateway URL's credentials, path or query.
+    """
+    if not text:
+        return text
+    whole, pieces = _gateway_secret_parts(gateway_url)
+    if not whole and not pieces:
+        return text
+    text = str(text)
+    forms = _gateway_forms(whole, pieces)
+    host = _gateway_host_text(gateway_url)
+    host_pattern = f"{re.escape(host)}(?::\\d+)?" if host else None
+
+    # First the gateway's own URL and parts, before redact_urls: a quote or
+    # another character that ends a URL for _URL_RE (' " < > and whitespace)
+    # inside the password or the path would otherwise split them, and the
+    # part after it would never be replaced. Host names stay as they are.
+    shown = redact_url(gateway_url)
+    for form in sorted(_forms(gateway_url.strip()) | _forms(gateway_url.strip().rstrip("/")), key=len,
+                       reverse=True):
+        # A function, not a template: the URL may hold backslashes (\d, \g<0>)
+        text = re.sub(re.escape(form), lambda m: shown, text, flags=re.IGNORECASE)
+    text = _replace_gateway_forms(text, forms, [_URL_HOST_RE.pattern] + ([host_pattern] if host_pattern else []))
+    text = redact_urls(text)
+    # Then again: the scheme://host:port of each URL (redact_urls has already
+    # shortened it) and the gateway's own host are never rewritten
+    return _replace_gateway_forms(text, forms, [_URL_RE.pattern] + ([host_pattern] if host_pattern else []))
+
+
+# The host (and port) of a URL, after any user info: set aside, never rewritten
+_URL_HOST_RE = re.compile(r"(?<=://)(?:[^/?#\s@]*@)?(?P<host>[^/?#\s@'\"<>:]+(?::\d+)?)")
+
+# Characters that end a URL for _URL_RE, and a backtick: a secret part that
+# holds one is also hidden by the text after it
+_URL_STOP_CHARS = "'\"<>`"
+
+
+def _gateway_forms(whole: List[str], pieces: List[str]) -> set:
+    """Every form of the secret parts to replace (see redact_gateway_text)."""
+    def tails(part: str, minimum: int) -> List[str]:
+        found = []
+        for i, ch in enumerate(part):
+            if ch in _URL_STOP_CHARS or ch.isspace():
+                tail = part[i + 1:]
+                if len(tail) >= minimum:
+                    found.append(tail)
+        return found
+
+    forms = {f for part in whole for f in _forms(part) if len(f) >= 2 and f.strip("/?#@")}
+    forms |= {f for part in pieces for f in _forms(part) if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    forms |= {f for part in whole for t in tails(part, 2) for f in _forms(t) if len(f) >= 2 and f.strip("/?#@")}
+    forms |= {f for part in pieces for t in tails(part, MIN_GATEWAY_PIECE_LENGTH) for f in _forms(t)
+              if len(f) >= MIN_GATEWAY_PIECE_LENGTH}
+    return forms
+
+
+def _replace_gateway_forms(text: str, forms: set, protected: List[str]) -> str:
+    """Replace each form where it stands alone, with the ``protected`` spans set aside.
+
+    A protected pattern with a ``host`` group sets aside only that group.
+    The spans are set aside behind a marker with a random token that the
+    text does not contain, so text from the gateway cannot forge one.
+    """
+    token = secrets.token_hex(8)
+    while token in text:
+        token = secrets.token_hex(8)
+    kept: List[str] = []
+
+    def mark(value: str) -> str:
+        kept.append(value)
+        return f"\x00{token}{len(kept) - 1}\x00"
+
+    def keep(match: "re.Match") -> str:
+        if match.groupdict().get("host") is not None:
+            start = match.start("host") - match.start()
+            return match.group(0)[:start] + mark(match.group("host"))
+        return mark(match.group(0))
+
+    for pattern in protected:
+        text = re.sub(pattern, keep, text, flags=re.IGNORECASE)
+    # Longest first, so a longer part is replaced before a part of it
+    for form in sorted(forms, key=len, reverse=True):
+        replacement = f"/{PLACEHOLDER}" if form.startswith("/") else PLACEHOLDER
+        text = re.sub(_standalone_pattern(form), lambda m, r=replacement: r, text, flags=re.IGNORECASE)
+    return re.sub(rf"\x00{token}(\d+)\x00", lambda m: kept[int(m.group(1))], text)
