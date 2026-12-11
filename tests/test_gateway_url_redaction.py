@@ -661,7 +661,9 @@ def _structured_file(tmp_path):
     return path
 
 
-@pytest.mark.parametrize("segment", ["beef", "2026"])
+# "data" stands alone between separators in the hashed fields (['data']) and the
+# message format ({data_hash}): only not redacting structured values keeps them
+@pytest.mark.parametrize("segment", ["beef", "2026", "data"])
 @pytest.mark.parametrize("name, args", STRUCTURED_COMMANDS, ids=[c[0] for c in STRUCTURED_COMMANDS])
 def test_structured_values_print_exactly_as_with_a_normal_url(mocker, tmp_path, _dirs, name, args, segment):
     """A gateway path segment inside an address, hash, signature, timestamp or amount is never replaced."""
