@@ -954,3 +954,51 @@ def test_a_marker_in_the_text_cannot_bring_back_a_set_aside_url():
     text = "a \x000\x00 b https://gw.example.org/x \x001\x00"
 
     assert redact_gateway_text(text, SECRET_GW) == "a \x000\x00 b https://gw.example.org/… \x001\x00"
+
+
+# --- Review round 6: the receipt parse error, falsy gateway fields --------------------
+
+def test_a_malformed_receipt_that_echoes_the_path_is_redacted_in_the_debug_line(mocker, capsys):
+    import base64
+
+    gw = "https://gw.example.org/prefixseg/api?key=abc123"
+    # success must be a bool: the validation error repeats the value it got
+    receipt = {"success": "/prefixseg/api?key=abc123", "errorReason": None}
+    response = mocker.MagicMock(headers={"x-payment-response": base64.b64encode(json.dumps(receipt).encode())})
+
+    assert GatewayClient(base_url=gw)._parse_payment_response(response, verbose=True) is None
+
+    printed = capsys.readouterr().out
+    assert "DEBUG: Failed to parse x-payment-response:" in printed
+    assert "prefixseg" not in printed and "key=abc123" not in printed, printed
+
+
+FALSY_VALUES = [[], {}, 0, False]
+
+
+@pytest.mark.parametrize("value", FALSY_VALUES, ids=repr)
+def test_a_falsy_gateway_reason_gives_the_fallback_text(mocker, value):
+    from swarm_provenance_cli.exceptions import PaymentRejectedError
+
+    response = mocker.MagicMock(status_code=402, headers={})
+    response.json.return_value = {"message": value, "error": value}
+
+    with pytest.raises(PaymentRejectedError) as exc_info:
+        GatewayClient(base_url="https://provenance-gateway.datafund.io")._raise_for_paid_failure(
+            response, {"idempotency_key": "k"})
+
+    assert str(exc_info.value).endswith(": no reason given"), str(exc_info.value)
+
+
+@pytest.mark.parametrize("value", FALSY_VALUES, ids=repr)
+def test_a_falsy_pending_message_gives_the_fallback_text(value):
+    from swarm_provenance_cli.exceptions import StampPurchasePendingError
+
+    response = requests.Response()
+    response.status_code = 202
+    response._content = json.dumps({"code": "PURCHASE_PENDING", "message": value}).encode()
+
+    with pytest.raises(StampPurchasePendingError) as exc_info:
+        GatewayClient(base_url="https://provenance-gateway.datafund.io")._raise_purchase_pending(response)
+
+    assert str(exc_info.value).startswith("Payment received, but the stamp purchase is not confirmed yet.")

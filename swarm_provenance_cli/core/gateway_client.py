@@ -517,7 +517,7 @@ class GatewayClient:
         Redacting before the cut matters: a path cut to length no longer
         matches the path it has to hide.
         """
-        if text is None or text == "":
+        if not text:  # as _sanitize_gateway_text: [], {}, 0 and False give the caller's fallback
             return None
         return _sanitize_gateway_text(self._redact(text), limit=limit)
 
@@ -826,7 +826,8 @@ class GatewayClient:
             return X402PaymentResponse.model_validate(data)
         except (ValueError, json.JSONDecodeError) as e:
             if verbose:
-                print(f"DEBUG: Failed to parse x-payment-response: {e}")
+                # A validation error repeats the receipt's fields (input_value=...)
+                print(f"DEBUG: Failed to parse x-payment-response: {self._redact(str(e))}")
             return None
 
     def _make_paid_request(
