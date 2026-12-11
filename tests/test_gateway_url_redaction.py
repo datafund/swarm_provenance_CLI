@@ -685,11 +685,15 @@ def _dirs(tmp_path):
     (tmp_path / "special").mkdir()
 
 
+# In free text, "-" bounds a part like any other character that is not a
+# letter or digit, so "2026" in "2026-01-21" stands alone there (#275 round 5).
+# Structured values such as timestamps are never redacted at all: see
+# test_structured_values_print_exactly_as_with_a_normal_url.
 @pytest.mark.parametrize("text", [
     "signer 0xdeadbeef11 failed",
-    "timestamp 2026-01-21T16:30:00+00:00",
     "hash beef2026beef2026",
     "the word beefy and 20260",
+    "stamp beef2026beef2026beef2026beef2026beef2026beef2026beef2026beef2026",
 ])
 @pytest.mark.parametrize("segment", ["beef", "2026"])
 def test_a_path_segment_inside_a_longer_value_is_not_replaced(text, segment):
@@ -871,3 +875,82 @@ def test_the_host_of_another_url_is_not_changed_by_a_long_password():
 
     assert redact_gateway_text("see https://www.datafund.io/docs", gw) == "see https://www.datafund.io/…"
     assert redact_gateway_text("password datafund refused", gw) == "password … refused"
+
+
+# --- Review round 5: one boundary rule, long passwords, NUL in gateway text --------
+
+KEY_GW = "https://gw.example.org/k3ysegment9/"
+
+
+def test_a_path_segment_next_to_any_punctuation_is_redacted_in_wallet(requests_mock):
+    message = "Unknown API key k3ysegment9. Tenant: k3ysegment9: rejected (k3ysegment9-x, k3ysegment9!)"
+    requests_mock.get(_any_gateway_request(), status_code=500,
+                      json={"detail": {"code": "INTERNAL", "message": message}})
+
+    result = _invoke(["wallet", "-v"], gateway_url=KEY_GW)
+
+    assert result.exit_code == 1
+    assert "Unknown API key …. Tenant: …: rejected" in result.output, result.output
+    assert "k3ysegment9" not in result.output
+
+
+@pytest.mark.parametrize("text", [
+    "key k3ysegment9.", "key k3ysegment9: no", "key k3ysegment9-x", "key k3ysegment9!",
+    "a\\k3ysegment9\\b", "k3ysegment9@host", "%2fk3ysegment9%2f",
+])
+def test_a_path_segment_is_bounded_by_any_character_that_is_not_a_letter_or_digit(text):
+    assert "k3ysegment9" not in redact_gateway_text(text, KEY_GW)
+
+
+LONG_PASSWORDS = ["beef2026", "0123456789abcdef"]
+
+
+@pytest.mark.parametrize("password", LONG_PASSWORDS)
+def test_a_long_password_does_not_change_a_stamp_id(requests_mock, password):
+    stamp = (password * 8)[:64]
+    requests_mock.get(_any_gateway_request(), status_code=500, json=_stand_alone_echo(password))
+
+    result = _invoke(["stamps", "info", stamp, "-v"], gateway_url=_short_password_gw(password))
+
+    assert result.exit_code == 1
+    assert f"Failed to get stamp {stamp}" in result.output, result.output
+    assert "rejected credential … for this request" in result.output
+    assert f"user:{password}" not in result.output
+
+
+@pytest.mark.parametrize("password", LONG_PASSWORDS)
+def test_a_long_password_does_not_change_a_reference(requests_mock, tmp_path, password):
+    reference = (password * 8)[:64]
+    requests_mock.get(_any_gateway_request(), status_code=500, json=_stand_alone_echo(password))
+
+    result = _invoke(["download", reference, "--output-dir", str(tmp_path)], gateway_url=_short_password_gw(password))
+
+    assert result.exit_code == 1
+    assert f"Failed to download {reference}" in result.output, result.output
+    assert "rejected credential … for this request" in result.output
+
+
+@pytest.mark.parametrize("password", LONG_PASSWORDS)
+def test_a_long_password_that_stands_alone_is_hidden(password):
+    gw = _short_password_gw(password)
+
+    assert redact_gateway_text(f"pw {password}. and user:{password}@x", gw) == "pw …. and …@x"
+
+
+def test_nul_characters_in_a_gateway_message_do_not_break_the_redaction(requests_mock):
+    message = "bad \u0000999\u0000 and \u00000\u0000 at /prefix/x?key=abc"
+    requests_mock.get(_any_gateway_request(), status_code=500,
+                      json={"detail": {"code": "INTERNAL", "message": message}})
+
+    result = _invoke(["wallet", "-v"], gateway_url=SECRET_GW)
+
+    assert result.exit_code == 1
+    assert "list index out of range" not in result.output, result.output
+    assert "HTTP 500 INTERNAL: bad" in result.output
+    _assert_no_leak(result.output)
+
+
+def test_a_marker_in_the_text_cannot_bring_back_a_set_aside_url():
+    text = "a \x000\x00 b https://gw.example.org/x \x001\x00"
+
+    assert redact_gateway_text(text, SECRET_GW) == "a \x000\x00 b https://gw.example.org/… \x001\x00"
