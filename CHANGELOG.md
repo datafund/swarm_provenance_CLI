@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- `download` (the signature check), `notary verify`, `notary info` and `notary status` no longer print control characters from a stored record, a signed file or a gateway answer. The signer, expected address, type, timestamp, data hash, signature, hashed fields, message format, notary message, verification errors and gateway errors are cleaned with the same helper as the `upload` notary block, so OSC and CSI sequences, C1 controls and bidi characters can no longer change the terminal output. Shortened values (the signer and address in `notary verify` and `notary status`, the signature) are cut after cleaning. Normal values print as before (#276)
+
 ## [0.14.0] - 2026-12-02
 
 ### Added
