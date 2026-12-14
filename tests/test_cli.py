@@ -13976,3 +13976,39 @@ class TestChainHelpTerms:
 
         assert result.exit_code == 0, result.output
         assert mock_client.anchor.call_args[0][0] == DUMMY_SWARM_REF
+
+
+class TestChainDocsTerms:
+    """The docs anchor the data hash and link the Swarm reference as
+    --storage-ref, like the SDK, the app and the MCP server (#304)."""
+
+    from pathlib import Path as _Path
+    ROOT = _Path(__file__).resolve().parent.parent
+    DOCS = [
+        "README.md",
+        "CLAUDE.md",
+        "docs/chain-setup.md",
+        "docs/chain-workflows.md",
+        "skills/swarm-provenance-cli/SKILL.md",
+    ]
+    KEY_COMMANDS = r"(anchor|verify|get|access|status|transfer)"
+
+    @pytest.mark.parametrize("doc", DOCS)
+    def test_no_swarm_reference_as_the_key(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert not re.search(rf"chain {self.KEY_COMMANDS} <(swarm_hash|REFERENCE)>", text)
+        assert "Anchor a Swarm hash" not in text
+        assert "Swarm reference hash" not in text
+
+    @pytest.mark.parametrize("doc", ["README.md", "docs/chain-setup.md", "docs/chain-workflows.md",
+                                     "skills/swarm-provenance-cli/SKILL.md"])
+    def test_documents_data_hash_with_storage_ref(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert re.search(r"chain anchor \S+ --storage-ref", text)
+        assert "shasum -a 256" in text
+
+    @pytest.mark.parametrize("doc", ["README.md", "docs/chain-setup.md", "skills/swarm-provenance-cli/SKILL.md"])
+    def test_defines_both_terms(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert "**Data hash**: the SHA-256 of the content" in text
+        assert "**Swarm reference**" in text

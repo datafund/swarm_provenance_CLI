@@ -174,10 +174,10 @@ swarm-prov-upload download <hash> --notary-address 0x.. # Pin the expected notar
 
 # Chain commands (optional, requires blockchain dependencies)
 swarm-prov-upload chain balance                                              # Wallet balance and chain info
-swarm-prov-upload chain anchor <hash>                                        # Anchor a Swarm hash on-chain
+swarm-prov-upload chain anchor <hash>                                        # Anchor a data hash (SHA-256 of the content) on-chain
 swarm-prov-upload chain anchor <hash> --type "dataset"                       # Anchor with custom data type
 swarm-prov-upload chain anchor <hash> --owner <address>                      # Anchor as delegate for owner
-swarm-prov-upload chain anchor <hash> --storage-ref <ref>                    # Anchor with Swarm storage reference
+swarm-prov-upload chain anchor <hash> --storage-ref <swarm_ref>              # Anchor with the Swarm reference linked
 swarm-prov-upload chain get <hash>                                           # Get on-chain provenance record
 swarm-prov-upload chain get <hash> --follow                                  # Walk transformation chain
 swarm-prov-upload chain get <hash> --follow --depth 3                        # Limit chain walk depth (1-50, default 10)
@@ -195,8 +195,8 @@ swarm-prov-upload chain protect <orig> <new> --description "..."             # C
 swarm-prov-upload chain protect <orig> <new> --anchor-new                    # Protect with auto-anchor
 swarm-prov-upload chain merge <h1> <h2> [<h3>...] <new> --description "..."  # N-to-1 merge transformation
 swarm-prov-upload chain merge <h1> <h2> <new> --type "dataset"               # Merge with custom data type
-swarm-prov-upload chain set-storage-ref <data_hash> <storage_ref>            # Set storage reference (set-once)
-swarm-prov-upload chain lookup <storage_ref>                                 # Look up data hash by storage reference
+swarm-prov-upload chain set-storage-ref <data_hash> <swarm_ref>              # Link a Swarm reference (set-once)
+swarm-prov-upload chain lookup <swarm_ref>                                   # Look up data hash by Swarm reference
 swarm-prov-upload chain wait <tx_hash> --event DataRegistered [--count N]    # Resume a receipt wait (no wallet key; exit 3 if still pending or outcome unknown)
 
 # Collection/manifest upload (directory as Swarm manifest, gateway only)

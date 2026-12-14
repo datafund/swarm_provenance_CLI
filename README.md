@@ -309,7 +309,28 @@ See [docs/x402-setup.md](docs/x402-setup.md) for detailed setup instructions.
 
 ## Blockchain anchoring (optional)
 
-On-chain provenance anchoring registers Swarm hashes on the DataProvenance smart contract (Base chain), providing immutable proof of data registration, ownership, and transformation lineage.
+On-chain provenance anchoring registers data hashes on the DataProvenance smart contract (Base chain), providing immutable proof of data registration, ownership, and transformation lineage.
+
+### Data hash and Swarm reference
+
+The chain commands use two different hashes:
+
+- **Data hash**: the SHA-256 of the content. It is the key of the on-chain record. `chain anchor`, `get`, `verify`, `access`, `status` and `transfer` take it.
+- **Swarm reference**: the Swarm content address that `upload` prints after `Swarm Reference Hash:`. `download` takes it. `chain anchor --storage-ref`, `chain set-storage-ref` and `chain lookup` link it to the data hash.
+
+For a file you upload, the data hash is the SHA-256 of the file: run `shasum -a 256 <file>` (macOS) or `sha256sum <file>` (Linux) and take the first field. `upload --verbose` prints the same value on its `SHA256 Hash:` line, and it is the `content_hash` of the stored document. It is the value that the SDK and the dataprovenance app anchor for the same file. Do not use the `Data hash:` line of a notary signature (`upload --sign notary --verbose`, `notary verify --verbose`): the notary signs the canonical JSON of the document's `data` field, which is a different value.
+
+Then anchor the data hash with the Swarm reference linked:
+
+```bash
+swarm-prov-upload upload --file data.txt          # prints the Swarm reference
+shasum -a 256 data.txt                            # the data hash
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_reference>
+swarm-prov-upload chain verify <data_hash>
+swarm-prov-upload chain lookup <swarm_reference>  # reverse lookup
+```
+
+`chain anchor` accepts any 64-hex value as the key. Records that were anchored with a Swarm reference as the key, as earlier versions of this README showed, can still be read with `chain get <swarm_reference>`.
 
 ### Quick start
 
@@ -325,14 +346,14 @@ export CHAIN_NAME=base-sepolia      # Testnet (default)
 # Check wallet balance
 swarm-prov-upload chain balance
 
-# Anchor a Swarm hash on-chain
-swarm-prov-upload chain anchor <swarm_hash>
+# Anchor a data hash on-chain (see "Data hash and Swarm reference" above)
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_reference>
 
 # Get the on-chain provenance record
-swarm-prov-upload chain get <swarm_hash>
+swarm-prov-upload chain get <data_hash>
 
 # Verify a hash is anchored
-swarm-prov-upload chain verify <swarm_hash>
+swarm-prov-upload chain verify <data_hash>
 ```
 
 ### Chain commands
@@ -342,15 +363,15 @@ swarm-prov-upload chain verify <swarm_hash>
 swarm-prov-upload chain balance
 swarm-prov-upload chain balance --json
 
-# Anchor a Swarm hash on-chain
-swarm-prov-upload chain anchor <swarm_hash>
-swarm-prov-upload chain anchor <swarm_hash> --type "dataset"
-swarm-prov-upload chain anchor <swarm_hash> --owner <address>  # anchor as delegate
-swarm-prov-upload chain anchor <swarm_hash> --storage-ref <ref>  # anchor with Swarm storage reference
-swarm-prov-upload chain anchor <swarm_hash> --gas 500000      # explicit gas limit, at least 21000; a transaction that would revert is still sent (see CHAIN_GAS_LIMIT below)
+# Anchor a data hash on-chain
+swarm-prov-upload chain anchor <data_hash>
+swarm-prov-upload chain anchor <data_hash> --type "dataset"
+swarm-prov-upload chain anchor <data_hash> --owner <address>  # anchor as delegate
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_reference>  # link the Swarm reference that upload printed
+swarm-prov-upload chain anchor <data_hash> --gas 500000      # explicit gas limit, at least 21000; a transaction that would revert is still sent (see CHAIN_GAS_LIMIT below)
 
 # Record data access
-swarm-prov-upload chain access <swarm_hash>
+swarm-prov-upload chain access <data_hash>
 
 # Record a data transformation (original must be anchored first)
 swarm-prov-upload chain transform <original_hash> <new_hash> --description "Anonymized PII"
@@ -360,22 +381,22 @@ swarm-prov-upload chain transform <orig> <new> --restrict-original  # restrict o
 swarm-prov-upload chain merge <hash1> <hash2> [<hash3>...] <new_hash> --description "Merged datasets"
 
 # Get full provenance record
-swarm-prov-upload chain get <swarm_hash>
-swarm-prov-upload chain get <swarm_hash> --json
-swarm-prov-upload chain get <swarm_hash> --follow           # walk transformation chain
-swarm-prov-upload chain get <swarm_hash> --follow --depth 3 # limit traversal depth (1-50, default 10; new in v0.13.0)
+swarm-prov-upload chain get <data_hash>
+swarm-prov-upload chain get <data_hash> --json
+swarm-prov-upload chain get <data_hash> --follow           # walk transformation chain
+swarm-prov-upload chain get <data_hash> --follow --depth 3 # limit traversal depth (1-50, default 10; new in v0.13.0)
 
 # Verify a hash is registered on-chain (exit code 0=yes, 1=no); prints its status and owner
-swarm-prov-upload chain verify <swarm_hash>
-swarm-prov-upload chain verify <swarm_hash> --require-active   # exit 1 if RESTRICTED or DELETED
-swarm-prov-upload chain verify <swarm_hash> --owner <address>  # exit 1 if another address owns it
+swarm-prov-upload chain verify <data_hash>
+swarm-prov-upload chain verify <data_hash> --require-active   # exit 1 if RESTRICTED or DELETED
+swarm-prov-upload chain verify <data_hash> --owner <address>  # exit 1 if another address owns it
 
 # Query or set data status
-swarm-prov-upload chain status <swarm_hash>                 # show current status
-swarm-prov-upload chain status <swarm_hash> --set restricted  # set status (active|restricted|deleted)
+swarm-prov-upload chain status <data_hash>                 # show current status
+swarm-prov-upload chain status <data_hash> --set restricted  # set status (active|restricted|deleted)
 
 # Transfer ownership
-swarm-prov-upload chain transfer <swarm_hash> --to <new_owner_address>
+swarm-prov-upload chain transfer <data_hash> --to <new_owner_address>
 
 # Authorize or revoke a delegate
 swarm-prov-upload chain delegate <address> --authorize
@@ -386,11 +407,11 @@ swarm-prov-upload chain delegate <address> --revoke
 swarm-prov-upload chain protect <original_hash> <new_hash> --description "Removed PII"
 swarm-prov-upload chain protect <orig> <new> --anchor-new --description "Redacted"  # anchor new hash first
 
-# Set the storage reference for an anchored hash (set-once: it cannot be changed later)
-swarm-prov-upload chain set-storage-ref <data_hash> <storage_ref>
+# Link a Swarm reference to an anchored data hash (set-once: it cannot be changed later)
+swarm-prov-upload chain set-storage-ref <data_hash> <swarm_reference>
 
-# Look up data hash by storage reference
-swarm-prov-upload chain lookup <storage_ref>
+# Look up the data hash by its Swarm reference
+swarm-prov-upload chain lookup <swarm_reference>
 
 # Wait for a sent transaction, after a write reported "Not confirmed yet" or "Outcome unknown" (exit 3)
 swarm-prov-upload chain wait <tx_hash> --event DataRegistered
@@ -448,14 +469,15 @@ See [docs/chain-setup.md](docs/chain-setup.md) for detailed setup instructions a
 from swarm_provenance_cli.core.chain_client import ChainClient
 
 client = ChainClient(chain="base-sepolia")
-result = client.anchor(swarm_hash="<64-char-hex>", data_type="swarm-provenance")
+# swarm_hash is the data hash (SHA-256 of the content); the argument name is kept for compatibility
+result = client.anchor(swarm_hash="<data hash>", data_type="swarm-provenance", storage_ref="<Swarm reference>")
 print(f"TX: {result.explorer_url}")
 ```
 
 **Write operations** (require wallet + gas):
-- `anchor(swarm_hash, data_type, storage_ref)` - Register a hash on-chain (optional storage reference)
-- `anchor_for(swarm_hash, owner, data_type)` - Register on behalf of another owner
-- `batch_anchor(swarm_hashes, data_types)` - Batch register multiple hashes
+- `anchor(swarm_hash, data_type, storage_ref)` - Register a data hash on-chain (optional Swarm reference as `storage_ref`)
+- `anchor_for(swarm_hash, owner, data_type)` - Register a data hash on behalf of another owner
+- `batch_anchor(swarm_hashes, data_types)` - Batch register multiple data hashes
 - `transform(original_hash, new_hash, description)` - Record data transformation
 - `merge_transform(source_hashes, new_hash, description)` - Record N-to-1 merge (contract v2 and later)
 - `access(swarm_hash)` - Record data access
@@ -463,7 +485,7 @@ print(f"TX: {result.explorer_url}")
 - `set_status(swarm_hash, status)` - Change data status (ACTIVE/RESTRICTED/DELETED)
 - `transfer_ownership(swarm_hash, new_owner)` - Transfer data ownership
 - `set_delegate(delegate, authorized)` - Authorize/revoke a delegate
-- `set_storage_ref(swarm_hash, storage_ref)` - Set the storage reference for an anchored hash (set-once)
+- `set_storage_ref(data_hash, storage_ref)` - Link a Swarm reference to an anchored data hash (set-once)
 
 `ChainClient(gas_limit=N)` sets an explicit gas limit for every write and skips gas estimation, so a transaction that would revert is still sent and costs gas. `N` must be an `int` of at least 21000; another value (including `True`, `1.5` or `"50000"`) raises `ChainConfigurationError`.
 
@@ -473,7 +495,7 @@ To read without a wallet key, create the client with `ChainClient(require_wallet
 - `get(swarm_hash)` - Get full provenance record
 - `verify(swarm_hash)` - Check if hash is registered
 - `get_provenance_chain(swarm_hash)` - Follow transformation lineage
-- `get_by_storage_ref(storage_ref)` - Look up data hash by storage reference
+- `get_by_storage_ref(storage_ref)` - Look up the data hash by its Swarm reference
 - `balance()` - Get wallet balance and chain info (needs the wallet key)
 - `health_check()` - Check RPC connectivity
 
