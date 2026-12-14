@@ -13889,3 +13889,90 @@ class TestDownloadRawRecordSignature:
         assert result.exit_code == 1
         assert "FAILED" in result.output
         assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+
+class TestChainHelpTerms:
+    """The chain help calls the record key the data hash and --storage-ref
+    the Swarm reference, like the SDK, the app and the MCP server (#304)."""
+
+    KEY_COMMANDS = ["verify", "get", "anchor", "access", "status", "transfer"]
+    ALL_COMMANDS = KEY_COMMANDS + [
+        "balance", "set-storage-ref", "wait", "lookup", "delegate",
+        "transform", "protect", "merge",
+    ]
+
+    def _help(self, *args):
+        result = runner.invoke(app, ["chain", *args, "--help"], terminal_width=250, env={"COLUMNS": "250"})
+        assert result.exit_code == 0, result.output
+        # Under GITHUB_ACTIONS (or FORCE_COLOR) Rich forces a terminal and adds
+        # ANSI codes; strip them, then compare on collapsed whitespace without
+        # box characters
+        text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+        return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
+
+    @pytest.mark.parametrize("command", KEY_COMMANDS)
+    def test_key_argument_is_the_data_hash(self, command):
+        help_text = self._help(command)
+        assert "Data hash (SHA-256 of the content)" in help_text
+        assert f"chain {command} [OPTIONS] DATA_HASH" in help_text
+        assert "SWARM_HASH" not in help_text
+        assert "swarm_hash" not in help_text
+        assert "Swarm reference hash" not in help_text
+
+    def test_anchor_storage_ref_is_the_swarm_reference(self):
+        help_text = self._help("anchor")
+        assert "--storage-ref -s TEXT Swarm reference of the uploaded content" in help_text
+        assert "e.g. Swarm hash" not in help_text
+
+    def test_anchor_help_says_how_to_get_the_data_hash(self):
+        help_text = self._help("anchor")
+        assert "shasum -a 256 <file>" in help_text
+        assert "records anchored with a Swarm reference as the key can still be read" in help_text
+
+    @pytest.mark.parametrize("command", ["set-storage-ref", "lookup"])
+    def test_storage_ref_argument_is_the_swarm_reference(self, command):
+        help_text = self._help(command)
+        assert "storage_ref TEXT Swarm reference" in help_text
+        assert "e.g. Swarm hash" not in help_text
+
+    @pytest.mark.parametrize("command", ALL_COMMANDS)
+    def test_no_chain_help_says_swarm_reference_hash(self, command):
+        help_text = self._help(command)
+        assert "Swarm reference hash" not in help_text
+        assert "Swarm hash" not in help_text
+
+    def test_anchor_passes_data_hash_and_swarm_reference_to_the_client(self, mocker):
+        """The key and --storage-ref reach the client unchanged."""
+        from swarm_provenance_cli.models import AnchorResult
+
+        data_hash = "aa" * 32
+        mock_client = mocker.MagicMock()
+        mock_client.anchor.return_value = AnchorResult(
+            tx_hash=DUMMY_TX_HASH, block_number=1, gas_used=1, explorer_url=None,
+            swarm_hash=data_hash, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
+            storage_ref=DUMMY_SWARM_REF,
+        )
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+
+        result = runner.invoke(app, ["chain", "anchor", data_hash, "--storage-ref", DUMMY_SWARM_REF])
+
+        assert result.exit_code == 0, result.output
+        args, kwargs = mock_client.anchor.call_args
+        assert args[0] == data_hash
+        assert kwargs["storage_ref"] == DUMMY_SWARM_REF
+
+    def test_anchor_still_accepts_a_swarm_reference_as_the_key(self, mocker):
+        """Any 64-hex value stays a valid key, so older records still work."""
+        from swarm_provenance_cli.models import AnchorResult
+
+        mock_client = mocker.MagicMock()
+        mock_client.anchor.return_value = AnchorResult(
+            tx_hash=DUMMY_TX_HASH, block_number=1, gas_used=1, explorer_url=None,
+            swarm_hash=DUMMY_SWARM_REF, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
+        )
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+
+        result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
+
+        assert result.exit_code == 0, result.output
+        assert mock_client.anchor.call_args[0][0] == DUMMY_SWARM_REF

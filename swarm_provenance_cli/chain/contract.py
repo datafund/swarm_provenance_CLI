@@ -71,7 +71,7 @@ def _normalize_hash(data_hash: str) -> bytes:
     """
     Normalize a hex hash string to bytes32.
 
-    Accepts 64-char hex (with or without 0x prefix) or a raw 32-byte Swarm hash.
+    Accepts 64-char hex (with or without 0x prefix) or a raw 32-byte hash.
 
     Args:
         data_hash: Hex string (e.g., '0xabcd...' or 'abcd...').
@@ -254,7 +254,7 @@ class DataProvenanceContract:
             data_hash: 64-char hex hash of the data (Swarm reference).
             data_type: Category/type string (max 64 chars).
             sender: Address of the transaction sender.
-            storage_ref: Optional 64-char hex storage reference (e.g. Swarm hash).
+            storage_ref: Optional 64-char hex Swarm reference (storage reference).
             gas: Explicit gas limit. When set, web3 does not estimate gas.
             validate_only: Only check the arguments (no RPC call) and
                 return None. ChainClient does this before its first RPC
@@ -299,7 +299,7 @@ class DataProvenanceContract:
             data_type: Category/type string (max 64 chars).
             actual_owner: Address of the actual data owner.
             sender: Address of the delegate sending the transaction.
-            storage_ref: Optional 64-char hex storage reference (e.g. Swarm hash).
+            storage_ref: Optional 64-char hex Swarm reference (storage reference).
             gas: Explicit gas limit. When set, web3 does not estimate gas.
             validate_only: Only check the arguments (no RPC call) and
                 return None. ChainClient does this before its first RPC
@@ -341,7 +341,7 @@ class DataProvenanceContract:
             data_hashes: List of 64-char hex hashes.
             data_types: List of data type strings (same length as hashes).
             sender: Address of the transaction sender.
-            storage_refs: Optional list of 64-char hex storage references
+            storage_refs: Optional list of 64-char hex Swarm references
                 (same length as hashes). Pass None to omit storage refs.
             gas: Explicit gas limit. When set, web3 does not estimate gas.
             validate_only: Only check the arguments (no RPC call) and
@@ -634,7 +634,7 @@ class DataProvenanceContract:
 
         Args:
             data_hash: 64-char hex hash of the registered data.
-            storage_ref: 64-char hex storage reference (e.g. Swarm hash).
+            storage_ref: 64-char hex Swarm reference (storage reference).
             sender: Address of the data owner.
             gas: Explicit gas limit. When set, web3 does not estimate gas.
             validate_only: Only check the arguments (no RPC call) and
