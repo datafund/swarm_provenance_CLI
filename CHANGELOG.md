@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The help of `chain verify`, `get`, `anchor`, `access`, `status` and `transfer` calls the record key the data hash (the SHA-256 of the content) and shows it as `DATA_HASH`; it was called a "Swarm reference hash". `--storage-ref` and the `set-storage-ref` and `lookup` arguments now say Swarm reference. `chain anchor --help` says how to get the data hash of an upload. This matches the SDK, the dataprovenance app and the MCP server, which anchor the data hash and link the Swarm reference as `storageRef`. Behaviour, option names and JSON fields do not change: any 64-hex value is still accepted as the key, and `chain anchor --json` still names the key `swarm_hash` (#304)
+
+### Documentation
+- README, `docs/chain-setup.md`, `docs/chain-workflows.md`, the skill and `AGENTS.md` define the data hash and the Swarm reference, and document `chain anchor <data hash> --storage-ref <Swarm reference>`. The data hash of an uploaded file is `shasum -a 256 <file>` (or `sha256sum`), the same value as the `SHA256 Hash:` line of `upload --verbose` and the document's `content_hash`. Records anchored with a Swarm reference as the key, as the old examples showed, can still be read by that reference (#304)
+
 ## [0.14.0] - 2026-12-02
 
 ### Added
