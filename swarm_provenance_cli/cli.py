@@ -19,15 +19,56 @@ from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
 from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
 from .core.gateway_client import _offers_mainnet
-from .core.gateway_client import _sanitize_gateway_text
+from .core.gateway_client import _sanitize_gateway_text, gateway_error_text
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, RawProvenanceMetadata, ValidationError
 from . import exceptions
 from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
+from .chain.redact import redact_gateway_text, redact_gateway_url
 
 # --json (#211, #241): the stream that gets the command's JSON document (None
 # when JSON output is off), and whether the document has been written.
 _json_output = {"stream": None, "written": False}
+
+
+def _gw_url(url: Optional[str]) -> Optional[str]:
+    """A gateway (or backend) URL as it may be printed (#275).
+
+    Unchanged when it has no credentials, path, query or fragment; otherwise
+    only its scheme, host and port.
+    """
+    return redact_gateway_url(url)
+
+
+def _gw_clean(text, limit: int = 80) -> Optional[str]:
+    """Free text from the gateway or the network (a message, an error, a code),
+    first without the gateway URL's secret parts (#275), then cleaned of
+    control characters and cut to ``limit``.
+
+    Only for free text: structured values (addresses, hashes, signatures,
+    timestamps, amounts, IDs, values from local files) are cleaned with
+    _sanitize_gateway_text alone and never redacted, so they print exactly.
+
+    Redacting before the cut matters: a path cut to length no longer matches
+    the path it has to hide. For a gateway URL with nothing to hide this is
+    _sanitize_gateway_text unchanged.
+    """
+    if text is None or text == "":
+        return None
+    return _sanitize_gateway_text(_gw_err(text), limit=limit)
+
+
+def _gw_err(e) -> str:
+    """The text of an error from a gateway request, without the secret parts
+    of the configured gateway URL (#275). Unchanged for a gateway URL with
+    nothing to hide. ``e`` may be an exception or a string."""
+    return redact_gateway_text(_gw_str(e), _backend_config["gateway_url"]) or ""
+
+
+def _gw_str(e) -> str:
+    """str(e), except that a pydantic ValidationError leaves out the values it
+    repeats when the gateway URL has something to hide (gateway_error_text)."""
+    return gateway_error_text(e, _backend_config["gateway_url"])
 
 
 @contextlib.contextmanager
@@ -98,7 +139,7 @@ def _upload_collection_command(func):
                 raise
             except Exception as e:
                 _print_chain_traceback(e, bool(kwargs.get("verbose")))
-                detail = redact_urls(str(e))
+                detail = _gw_err(redact_urls(_gw_str(e)))
                 message = f"Upload failed: {type(e).__name__}" + (f": {detail}" if detail else "")
                 _json_error("upload_failed", message)
                 typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
@@ -225,7 +266,9 @@ class _JsonErrorsGroup(TyperGroup):
             raise
 
 
-app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.", cls=_JsonErrorsGroup)
+# No local variables in a traceback: they hold the gateway URL and keys (#275)
+app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.",
+                  cls=_JsonErrorsGroup, pretty_exceptions_show_locals=False)
 stamps_app = typer.Typer(help="Manage postage stamps.")
 app.add_typer(stamps_app, name="stamps")
 x402_app = typer.Typer(help="x402 payment configuration and status.")
@@ -526,7 +569,7 @@ def _wait_for_stamp_usable(stamp_id: str, get_stamp_info, stamp_source: str,
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             if not verbose: typer.echo(typer.style("error checking, retrying...", fg=typer.colors.YELLOW))
-            else: typer.echo(f"    Warning: Error during stamp info check on attempt {i+1}: {e}")
+            else: typer.echo(f"    Warning: Error during stamp info check on attempt {i+1}: {_gw_err(e)}")
 
 
         if i < stamp_check_retries - 1:
@@ -645,7 +688,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         typer.secho(f"\nWARNING: {headline}", fg=typer.colors.YELLOW, err=True)
     else:
         typer.secho(f"\nERROR: {headline}", fg=typer.colors.RED, err=True)
-    typer.echo(f"  {e}", err=True)
+    typer.echo(f"  {_gw_err(e)}", err=True)
 
     valid_until = None
     if e.valid_before:
@@ -673,7 +716,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         name.lower().replace(" ", "_").replace("-", "_"): value for name, value in fields if value is not None}
     if unreadable and check:
         json_fields["check"] = check  # the command that shows whether it worked (#216)
-    _json_error("payment_outcome_unknown", f"{headline} {e}", **json_fields)
+    _json_error("payment_outcome_unknown", f"{headline} {_gw_err(e)}", **json_fields)
 
     explorer = _X402_EXPLORERS.get(normalize_network(e.network) or "")  # a CAIP-2 id too (#205)
     link = None
@@ -856,11 +899,11 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
 
     offered = getattr(e, "offered_version", None)
     # The gateway's code and reset time stay (#139); --free only where it can help
-    extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
-    _json_error("x402_version_unsupported", prefixed(str(e)), x402_enabled=bool(_x402_config["enabled"]),
+    extra = {k: v for k, v in (("code", _gw_clean(e.code, limit=64)), ("resets_at", e.resets_at)) if v}
+    _json_error("x402_version_unsupported", prefixed(_gw_err(e)), x402_enabled=bool(_x402_config["enabled"]),
                 offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
     # The text gives the advice once, below, so the library's own is left out
-    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
+    typer.secho(f"\nERROR: {prefixed(_gw_err(e.summary or e))}", fg=typer.colors.RED, err=True)
     helps = e.free_tier_helps and not _backend_config.get("free_tier")
     others = (["use --free for the free tier"] if helps else []) + (
         [f"wait until the allowance resets at {e.resets_at}"] if e.resets_at else [])
@@ -891,24 +934,24 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     if isinstance(e, exceptions.X402VersionUnsupportedError):
         _report_x402_version_unsupported(e)  # exits (#248, #249)
     # One prefix: with x402 off the library's text already starts with "Payment required"
-    _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                (str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"),
+    _json_error("payment_required", f"Payment not made: {_gw_err(e)}" if _x402_config["enabled"] else
+                (_gw_err(e) if _gw_err(e).startswith("Payment required") else f"Payment required: {_gw_err(e)}"),
                 x402_enabled=bool(_x402_config["enabled"]),
-                **{k: v for k, v in (("code", getattr(e, "code", None)),
+                **{k: v for k, v in (("code", _gw_clean(getattr(e, "code", None), limit=64)),
                                      ("resets_at", getattr(e, "resets_at", None))) if v})
     # With x402 off and a protocol the 402 does not offer, --x402 alone would
     # be refused: the library names the setting that pays it (#249)
     protocol_hint = getattr(e, "protocol_hint", None)
     x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
-        typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"\nERROR: Payment not made: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
                    "with a --max-pay limit that covers the amount.", err=True)
     elif getattr(e, "code", None) or getattr(e, "free_tier_used", False):
         # The gateway's own reason for the 402 (#139): a spent pool allowance,
         # or a request on the free tier that the gateway still refused
-        typer.secho("\nERROR: Payment required" + (f" ({e.code})" if e.code else "")
-                    + (f": {e.gateway_message}" if e.gateway_message else "."),
+        typer.secho("\nERROR: Payment required" + (f" ({_gw_clean(e.code, limit=64)})" if e.code else "")
+                    + (f": {_gw_err(e.gateway_message)}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
             typer.echo(USE_FREE_TIER, err=True)
@@ -1049,7 +1092,7 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
 
         if is_insecure_gateway_url(gateway_url) and not _backend_config.get("_http_warning_shown"):
             typer.secho(
-                f"WARNING: x402 payments over plain http ({gateway_url}): the payment request "
+                f"WARNING: x402 payments over plain http ({_gw_url(gateway_url)}): the payment request "
                 "(amount, recipient) can be altered in transit. Use an https gateway URL.",
                 fg=typer.colors.YELLOW, err=True,
             )
@@ -1152,7 +1195,7 @@ def upload(
         typer.echo(f"    Backend: {_backend_config['backend']}")
         typer.echo(f"    File: {file}")
         if use_gateway:
-            typer.echo(f"    Gateway URL: {gateway_url}")
+            typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
             if duration:
                 typer.echo(f"    Duration: {duration} hours")
             if size:
@@ -1217,7 +1260,7 @@ def upload(
 
         typer.echo(f"Acquiring stamp from pool...")
         if verbose:
-            typer.echo(f"    (Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {gateway_url})")
+            typer.echo(f"    (Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {_gw_url(gateway_url)})")
 
         try:
             gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1255,11 +1298,11 @@ def upload(
             typer.echo("Use regular purchase (without --usePool) instead.")
             raise typer.Exit(code=1)
         except exceptions.PoolEmptyError as e:
-            typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             typer.echo("Try again later, use a different size, or use regular purchase (without --usePool).")
             raise typer.Exit(code=1)
         except exceptions.PoolAcquisitionError as e:
-            typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             refusal = _allowance_refusal(e)
             if refusal:
                 _print_allowance_alternatives(refusal)
@@ -1278,7 +1321,7 @@ def upload(
             # "Failed acquiring stamp from pool:" line (#164).
             raise
         except Exception as e:
-            typer.secho(f"ERROR: Failed acquiring stamp from pool: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp from pool: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     else:
         # Purchase a new stamp
@@ -1286,9 +1329,9 @@ def upload(
         if verbose:
             backend_url = gateway_url if use_gateway else local_bee_url
             if use_gateway:
-                typer.echo(f"    (Duration: {duration or 'default'}h, Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {backend_url})")
+                typer.echo(f"    (Duration: {duration or 'default'}h, Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {_gw_url(backend_url)})")
             else:
-                typer.echo(f"    (Amount: {stamp_amount or config.DEFAULT_POSTAGE_AMOUNT}, Depth: {stamp_depth or config.DEFAULT_POSTAGE_DEPTH} from {backend_url})")
+                typer.echo(f"    (Amount: {stamp_amount or config.DEFAULT_POSTAGE_AMOUNT}, Depth: {stamp_depth or config.DEFAULT_POSTAGE_DEPTH} from {_gw_url(backend_url)})")
         try:
             if use_gateway:
                 gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1317,12 +1360,12 @@ def upload(
             _report_payment_outcome(e, "the stamp purchase", check=_wallet_stamps_command(e),
                                     missing="batch ID", check_note=_PURCHASE_TIMING_NOTE)
         except exceptions.StampPurchaseError as e:
-            typer.secho(f"ERROR: Failed purchasing stamp: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed purchasing stamp: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         except typer.Exit:
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
-            typer.secho(f"ERROR: Failed purchasing stamp: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed purchasing stamp: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
     # Poll for stamp existence and usability
@@ -1401,7 +1444,7 @@ def upload(
         raise  # already reported, e.g. an invalid auto-pay limit (#152)
     except Exception as e:
         _report_owner_access_error(e, proof)
-        typer.secho(f"ERROR: Failed uploading data: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed uploading data: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
     # 10. Display Swarm reference_hash
@@ -1455,11 +1498,10 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     succeeded either way: this never exits.
     """
     from .core.notary_utils import extract_notary_signature, verify_notary_signature
-    from .core.gateway_client import _sanitize_gateway_text
 
     def _error_text(e: Exception) -> str:
         # Text from the network: no credentials in URLs, no control or bidi characters
-        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
+        return _gw_clean(_gw_err(redact_urls(_gw_str(e))), limit=200) or type(e).__name__
 
     def unconfirmed(reason: str):
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
@@ -1582,7 +1624,7 @@ def _gateway_clock_offset(response) -> str:
 
 def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> NoReturn:
     """A 402 to an owner-proof upload: the free tier was refused; nothing was signed or paid."""
-    message = f"The gateway asked for a payment for the owner-proof upload. {e}"
+    message = f"The gateway asked for a payment for the owner-proof upload. {_gw_err(e)}"
     _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
     # --x402 only with the real-money warning, on the same line (#254)
@@ -1659,7 +1701,7 @@ def _report_owner_access_error(e: Exception, proof) -> None:
             return
     else:
         return
-    text = f"{headline}: {redact_urls(str(cause))}"
+    text = f"{headline}: {_gw_err(redact_urls(str(cause)))}"
     _json_error("upload_failed", text, step="upload", code=cause.code, status=cause.status_code, hint=hint)
     typer.secho(f"ERROR: {text}", fg=typer.colors.RED, err=True)
     typer.echo(hint, err=True)
@@ -1697,7 +1739,7 @@ def _verify_against_reference(bee_url: str, reference: str, content: bytes, verb
     try:
         verify_content(fetch, reference, content)
     except Exception as e:  # any failure (including malformed input) means "not verified"
-        typer.secho(f"ERROR: The content could not be verified against the reference: {e}",
+        typer.secho(f"ERROR: The content could not be verified against the reference: {_gw_err(e)}",
                     fg=typer.colors.RED, err=True)
         typer.echo("Nothing was saved. Use --no-verify-reference to download without this check.", err=True)
         raise typer.Exit(code=1)
@@ -1772,9 +1814,9 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
             expected_address = None
         except Exception as e:
             fail("Could not fetch the gateway's notary address: "
-                 f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                 f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                  "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
-        source = f"from {gateway_url}"
+        source = f"from {_gw_url(gateway_url)}"
     else:
         expected_address = None
     if not expected_address:
@@ -1886,7 +1928,7 @@ def download(
         typer.echo(f"    Swarm Hash: {swarm_hash}")
         typer.echo(f"    Output Directory: {output_dir}")
         if use_gateway:
-            typer.echo(f"    Gateway URL: {gateway_url}")
+            typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
         else:
             typer.echo(f"    Bee URL: {local_bee_url}")
     else:
@@ -1894,7 +1936,7 @@ def download(
 
     # 1 & 2. Request and retrieve data (Provenance Metadata JSON bytes)
     backend_url = gateway_url if use_gateway else local_bee_url
-    typer.echo(f"Fetching metadata from Swarm via {backend_url}...")
+    typer.echo(f"Fetching metadata from Swarm via {_gw_url(backend_url)}...")
     try:
         if use_gateway:
             gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -1904,10 +1946,10 @@ def download(
         if verbose:
             typer.echo(f"    Successfully fetched {len(metadata_bytes)} bytes of metadata.")
     except FileNotFoundError as e:
-        typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
     except Exception as e:
-        typer.secho(f"ERROR: Failed fetching metadata from Swarm: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed fetching metadata from Swarm: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
     # 2.5 Check the content against the reference (#134). Only a Bee node
@@ -1942,7 +1984,7 @@ def download(
             typer.echo("    Successfully parsed metadata JSON.")
             # typer.echo(f"    Parsed Metadata: {provenance_metadata_obj.model_dump(exclude={'data'})}") # Exclude large data field
     except (json.JSONDecodeError, ValidationError) as e: # Catch Pydantic validation errors too
-        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         # Optionally save the invalid data for inspection
         try:
             invalid_data_path = output_dir / f"{swarm_hash}.invalid_metadata.txt"
@@ -2050,7 +2092,7 @@ def download(
             if signature_source == "pinned":
                 typer.echo("The data is signed by the pinned notary.")
             elif signature_source:
-                typer.echo(f"The data is signed by the notary of the gateway it came from ({signature_source}).")
+                typer.echo(f"The data is signed by the notary of the gateway it came from ({_gw_url(signature_source)}).")
             if reference_verified:
                 typer.echo("The content was checked against the Swarm reference, chunk by chunk.")
             else:
@@ -2141,7 +2183,7 @@ def upload_collection(
         typer.echo("Verbose mode enabled.")
         typer.echo(f"--> Collection Upload Config:")
         typer.echo(f"    Directory: {dir_path}")
-        typer.echo(f"    Gateway URL: {gateway_url}")
+        typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
         typer.echo(f"    File count: {len(all_files)}")
         if duration:
             typer.echo(f"    Duration: {duration} hours")
@@ -2233,9 +2275,9 @@ def upload_collection(
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             refusal = _allowance_refusal(e)
-            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp",
+            _json_error("upload_failed", f"Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", step="stamp",
                         **(refusal or {}))
-            typer.secho(f"ERROR: Failed acquiring stamp: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             if refusal:
                 _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
@@ -2274,9 +2316,9 @@ def upload_collection(
                                         missing="Swarm reference")
         except Exception as e:
             _report_owner_access_error(e, proof)
-            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload",
+            _json_error("upload_failed", f"Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", step="upload",
                         **_gateway_error_fields(e))
-            typer.secho(f"ERROR: Failed uploading collection: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:
         # Remove the temp folder with the TAR on every exit
@@ -2408,7 +2450,7 @@ def stamps_list(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Listing stamps from {gateway_url}...")
+        typer.echo(f"Listing stamps from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2446,7 +2488,7 @@ def stamps_list(
         typer.echo(f"\nTotal: {result.total_count} stamp(s)")
 
     except Exception as e:
-        typer.secho(f"ERROR: Failed to list stamps: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to list stamps: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2469,7 +2511,7 @@ def stamps_info(
 
     if verbose:
         backend_url = gateway_url if use_gateway else bee_url
-        typer.echo(f"Getting stamp info from {backend_url}...")
+        typer.echo(f"Getting stamp info from {_gw_url(backend_url)}...")
 
     try:
         if use_gateway:
@@ -2509,7 +2551,7 @@ def stamps_info(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get stamp info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get stamp info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2623,7 +2665,7 @@ def stamps_extend(
         # extend_stamp's ConnectionError text starts with "Failed to extend
         # stamp <id>:"; print its cause so the prefix appears once.
         detail = cause if isinstance(e, ConnectionError) and cause is not None else e
-        typer.secho(f"ERROR: Failed to extend stamp: {detail}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to extend stamp: {_gw_err(detail)}", fg=typer.colors.RED, err=True)
         if isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED":
             _extend_ownership_hint(cause.gateway_message)
         raise typer.Exit(code=1)
@@ -2642,7 +2684,7 @@ def stamps_pool_status(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting pool status from {gateway_url}...")
+        typer.echo(f"Getting pool status from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2687,12 +2729,12 @@ def stamps_pool_status(
         if status.errors:
             typer.echo(f"\n  Errors:")
             for error in status.errors:
-                typer.secho(f"    - {_sanitize_gateway_text(str(error), limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    - {_gw_clean(str(error), limit=500) or ''}", fg=typer.colors.RED)
 
     except exceptions.PoolNotEnabledError:
         typer.secho("Pool is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get pool status: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get pool status: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2713,7 +2755,7 @@ def stamps_check(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Checking stamp health from {gateway_url}...")
+        typer.echo(f"Checking stamp health from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2734,10 +2776,10 @@ def stamps_check(
         if health.errors:
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.RED)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
@@ -2747,10 +2789,10 @@ def stamps_check(
         if health.warnings:
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
@@ -2769,7 +2811,7 @@ def stamps_check(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"ERROR: Failed to check stamp health: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to check stamp health: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2788,7 +2830,7 @@ def wallet(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting wallet info from {gateway_url}...")
+        typer.echo(f"Getting wallet info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2797,7 +2839,7 @@ def wallet(
         typer.echo(f"  Address: {wallet_info.walletAddress}")
         typer.echo(f"  BZZ Balance: {_or_unknown(wallet_info.bzzBalance)}")
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get wallet info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get wallet info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2814,7 +2856,7 @@ def chequebook(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting chequebook info from {gateway_url}...")
+        typer.echo(f"Getting chequebook info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2824,7 +2866,7 @@ def chequebook(
         typer.echo(f"  Available Balance: {_or_unknown(cheque_info.availableBalance)}")
         typer.echo(f"  Total Balance:     {_or_unknown(cheque_info.totalBalance)}")
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get chequebook info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get chequebook info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2847,7 +2889,7 @@ def health(
         _show_local_backend_warning()
 
     if verbose:
-        typer.echo(f"Checking health of {backend_url}...")
+        typer.echo(f"Checking health of {_gw_url(backend_url)}...")
 
     start_time = time_module.time()
     try:
@@ -2863,21 +2905,21 @@ def health(
         elapsed_ms = int((time_module.time() - start_time) * 1000)
 
         if is_healthy:
-            typer.secho(f"✓ Backend: {backend_url}", fg=typer.colors.GREEN)
+            typer.secho(f"✓ Backend: {_gw_url(backend_url)}", fg=typer.colors.GREEN)
             typer.secho(f"✓ Status: Healthy", fg=typer.colors.GREEN)
             typer.echo(f"  Response time: {elapsed_ms}ms")
         else:
-            typer.secho(f"✗ Backend: {backend_url}", fg=typer.colors.RED)
+            typer.secho(f"✗ Backend: {_gw_url(backend_url)}", fg=typer.colors.RED)
             typer.secho(f"✗ Status: Unhealthy", fg=typer.colors.RED)
             raise typer.Exit(code=1)
 
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"✗ Backend: {backend_url}", fg=typer.colors.RED)
+        typer.secho(f"✗ Backend: {_gw_url(backend_url)}", fg=typer.colors.RED)
         typer.secho(f"✗ Status: Unreachable", fg=typer.colors.RED)
         if verbose:
-            typer.echo(f"  Error: {e}")
+            typer.echo(f"  Error: {_gw_err(e)}")
         raise typer.Exit(code=1)
 
 
@@ -3122,7 +3164,7 @@ def notary_info(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting notary info from {gateway_url}...")
+        typer.echo(f"Getting notary info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3148,7 +3190,7 @@ def notary_info(
             typer.echo(f"  Address:   {typer.style('Not configured', fg=typer.colors.YELLOW)}")
 
         # Message
-        message = _sanitize_gateway_text(info.message, limit=200)
+        message = _gw_clean(info.message, limit=200)
         if message:
             typer.echo(f"  Message:   {message}")
 
@@ -3158,7 +3200,7 @@ def notary_info(
         typer.secho("Notary signing is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
         typer.secho("ERROR: Failed to get notary info: "
-                    f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                     fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
@@ -3176,7 +3218,7 @@ def notary_status(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Checking notary status from {gateway_url}...")
+        typer.echo(f"Checking notary status from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3204,7 +3246,7 @@ def notary_status(
         raise
     except Exception as e:
         typer.secho("✗ Notary service: Error - "
-                    f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                     fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
@@ -3258,7 +3300,7 @@ def notary_verify(
 
         gateway_url = _backend_config["gateway_url"]
         if verbose:
-            typer.echo(f"Fetching notary address from {gateway_url}...")
+            typer.echo(f"Fetching notary address from {_gw_url(gateway_url)}...")
 
         try:
             gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3274,7 +3316,7 @@ def notary_verify(
             raise
         except Exception as e:
             typer.secho("ERROR: Failed to get notary address: "
-                        f"{_sanitize_gateway_text(str(e), limit=500) or type(e).__name__}",
+                        f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                         fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
@@ -3360,14 +3402,24 @@ def _print_chain_traceback(e: Exception, verbose: bool) -> None:
     """With verbose, print the traceback of a chain error to stderr, URLs redacted.
 
     Local variables are not printed. ChainClient redacts the exception chain
-    of the chain errors it raises (#187); redact_urls also covers the rest.
+    of the chain errors it raises (#187); redact_urls also covers the rest,
+    and the secret parts of the gateway URL are removed too (#275).
     """
     if not verbose:
         return
     import traceback
 
     trace = "".join(traceback.format_exception(type(e), e, e.__traceback__))
-    typer.echo(redact_urls(trace), err=True)
+    # A validation error in the chain repeats the gateway's values, cut in the
+    # middle: put its value-free description in its place (#275)
+    seen, link = set(), e
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        shown = _gw_str(link)
+        if shown != str(link) and str(link):
+            trace = trace.replace(str(link), shown)
+        link = link.__cause__ or link.__context__
+    typer.echo(_gw_err(redact_urls(trace)), err=True)
 
 
 def _report_unexpected_chain_error(e: Exception, verbose: bool = False) -> None:
@@ -4960,7 +5012,7 @@ def main(
     gateway_url: Annotated[Optional[str], typer.Option(
         "--gateway-url",
         help="Gateway URL (when backend=gateway).",
-        show_default=config.GATEWAY_URL,  # shown in --help (#144)
+        show_default=redact_gateway_url(config.GATEWAY_URL),  # shown in --help (#144), redacted (#275)
     )] = None,
     x402: Annotated[Optional[bool], typer.Option(
         "--x402/--no-x402",
