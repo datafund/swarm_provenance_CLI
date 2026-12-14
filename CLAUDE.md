@@ -174,19 +174,19 @@ swarm-prov-upload download <hash> --notary-address 0x.. # Pin the expected notar
 
 # Chain commands (optional, requires blockchain dependencies)
 swarm-prov-upload chain balance                                              # Wallet balance and chain info
-swarm-prov-upload chain anchor <hash>                                        # Anchor a data hash (SHA-256 of the content) on-chain
-swarm-prov-upload chain anchor <hash> --type "dataset"                       # Anchor with custom data type
-swarm-prov-upload chain anchor <hash> --owner <address>                      # Anchor as delegate for owner
-swarm-prov-upload chain anchor <hash> --storage-ref <swarm_ref>              # Anchor with the Swarm reference linked
-swarm-prov-upload chain get <hash>                                           # Get on-chain provenance record
-swarm-prov-upload chain get <hash> --follow                                  # Walk transformation chain
-swarm-prov-upload chain get <hash> --follow --depth 3                        # Limit chain walk depth (1-50, default 10)
-swarm-prov-upload chain verify <hash>                                        # Verify hash is anchored (shows status and owner)
-swarm-prov-upload chain verify <hash> --require-active --owner <address>     # Exit 1 unless ACTIVE and owned by <address>
-swarm-prov-upload chain access <hash>                                        # Record data access
-swarm-prov-upload chain status <hash>                                        # Query current status
-swarm-prov-upload chain status <hash> --set restricted                       # Set status (active|restricted|deleted)
-swarm-prov-upload chain transfer <hash> --to <address>                       # Transfer ownership
+swarm-prov-upload chain anchor <data_hash>                                   # Anchor a data hash (SHA-256 of the content) on-chain
+swarm-prov-upload chain anchor <data_hash> --type "dataset"                  # Anchor with custom data type
+swarm-prov-upload chain anchor <data_hash> --owner <address>                 # Anchor as delegate for owner
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_ref>         # Anchor with the Swarm reference linked
+swarm-prov-upload chain get <data_hash>                                      # Get on-chain provenance record
+swarm-prov-upload chain get <data_hash> --follow                             # Walk transformation chain
+swarm-prov-upload chain get <data_hash> --follow --depth 3                   # Limit chain walk depth (1-50, default 10)
+swarm-prov-upload chain verify <data_hash>                                   # Verify hash is anchored (shows status and owner)
+swarm-prov-upload chain verify <data_hash> --require-active --owner <address> # Exit 1 unless ACTIVE and owned by <address>
+swarm-prov-upload chain access <data_hash>                                   # Record data access
+swarm-prov-upload chain status <data_hash>                                   # Query current status
+swarm-prov-upload chain status <data_hash> --set restricted                  # Set status (active|restricted|deleted)
+swarm-prov-upload chain transfer <data_hash> --to <address>                  # Transfer ownership
 swarm-prov-upload chain delegate <address> --authorize                       # Authorize a delegate
 swarm-prov-upload chain delegate <address> --revoke                          # Revoke a delegate
 swarm-prov-upload chain transform <orig> <new> --description "..."           # Record transformation

@@ -1956,7 +1956,7 @@ class ChainClient:
         Record that data was accessed.
 
         Args:
-            swarm_hash: Hash of the accessed data.
+            swarm_hash: Data hash (SHA-256 of the content) of the accessed data.
             verbose: Enable debug output.
 
         Returns:
@@ -2027,7 +2027,7 @@ class ChainClient:
         Set the status of a registered data hash.
 
         Args:
-            swarm_hash: Hash of the data.
+            swarm_hash: Data hash (SHA-256 of the content).
             status: New status (0=ACTIVE, 1=RESTRICTED, 2=DELETED).
             verbose: Enable debug output.
 
@@ -2107,7 +2107,7 @@ class ChainClient:
         Transfer ownership of a data hash to a new address.
 
         Args:
-            swarm_hash: Hash of the data.
+            swarm_hash: Data hash (SHA-256 of the content).
             new_owner: Address of the new owner.
             verbose: Enable debug output.
 

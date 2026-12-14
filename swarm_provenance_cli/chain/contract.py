@@ -251,7 +251,7 @@ class DataProvenanceContract:
         Build transaction to register a data hash on-chain.
 
         Args:
-            data_hash: 64-char hex hash of the data (Swarm reference).
+            data_hash: Data hash (SHA-256 of the content), the record key (64-char hex).
             data_type: Category/type string (max 64 chars).
             sender: Address of the transaction sender.
             storage_ref: Optional 64-char hex Swarm reference (storage reference).
