@@ -81,15 +81,17 @@ The complete flow from raw data to on-chain provenance:
    │                        │  2. Buy stamp + upload │                      │
    │                        │───────────────────────>│                      │
    │                        │                        │                      │
-   │                        │  3. Swarm hash         │                      │
+   │                        │  3. Swarm reference    │                      │
    │                        │<───────────────────────│                      │
    │  Swarm Reference:      │                        │                      │
    │  abc123...             │                        │                      │
    │<───────────────────────│                        │                      │
    │                        │                        │                      │
-   │  4. Anchor on-chain    │                        │                      │
-   │  swarm-prov-upload     │                        │                      │
-   │  chain anchor abc123...│                        │                      │
+   │  4. Anchor the data    │                        │                      │
+   │  hash (SHA-256 of      │                        │                      │
+   │  data.txt) on-chain:   │                        │                      │
+   │  chain anchor 9f86...  │                        │                      │
+   │  --storage-ref abc123..│                        │                      │
    │───────────────────────>│                        │                      │
    │                        │  5. Sign + send TX     │                      │
    │                        │─────────────────────────────────────────────> │
@@ -101,7 +103,7 @@ The complete flow from raw data to on-chain provenance:
    │                        │                        │                      │
    │  7. Verify later       │                        │                      │
    │  swarm-prov-upload     │                        │                      │
-   │  chain verify abc123...│                        │                      │
+   │  chain verify 9f86...  │                        │                      │
    │───────────────────────>│                        │                      │
    │                        │  8. Query contract     │                      │
    │                        │  (free, no gas)        │                      │
@@ -117,16 +119,21 @@ The complete flow from raw data to on-chain provenance:
 ```bash
 # 1. Upload to Swarm
 swarm-prov-upload upload --file data.txt
-# Output: Swarm Reference Hash: abc123...
+# Output: Swarm Reference Hash: abc123...  (the Swarm reference)
 
-# 2. Anchor the hash on-chain
-swarm-prov-upload chain anchor abc123...
+# 2. Compute the data hash: the SHA-256 of the file (upload --verbose prints the same value as "SHA256 Hash:")
+shasum -a 256 data.txt        # or: sha256sum data.txt
+# Output: 9f86d081...  data.txt
 
-# 3. Verify anytime later
-swarm-prov-upload chain verify abc123...
+# 3. Anchor the data hash on-chain, with the Swarm reference linked
+swarm-prov-upload chain anchor 9f86d081... --storage-ref abc123...
 
-# 4. Get full provenance record
-swarm-prov-upload chain get abc123... --json
+# 4. Verify anytime later
+swarm-prov-upload chain verify 9f86d081...
+
+# 5. Get full provenance record, or find it by the Swarm reference
+swarm-prov-upload chain get 9f86d081... --json
+swarm-prov-upload chain lookup abc123...
 ```
 
 ## Transformation lineage
@@ -229,9 +236,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
        │  from Swarm              │                              │
        │                          │                              │
        │  Record access           │                              │
-       │  chain access abc123...  │                              │
+       │  chain access 9f86d0...  │                              │
        │─────────────────────────>│                              │
-       │                          │  recordAccess(abc123, 0xA)   │
+       │                          │  recordAccess(9f86d0, 0xA)   │
        │                          │  (sign + send tx)            │
        │                          │─────────────────────────────>│
        │                          │                              │  Stored:
@@ -242,9 +249,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
 
   Data Consumer B                 │                              │
        │                          │                              │
-       │  chain access abc123...  │                              │
+       │  chain access 9f86d0...  │                              │
        │─────────────────────────>│                              │
-       │                          │  recordAccess(abc123, 0xB)   │
+       │                          │  recordAccess(9f86d0, 0xB)   │
        │                          │─────────────────────────────>│
        │                          │                              │  Stored:
        │                          │  TX receipt                  │  accessors += [0xB]
@@ -255,9 +262,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
   Data Owner                      │                              │
        │                          │                              │
        │  Audit: who accessed?    │                              │
-       │  chain get abc123...     │                              │
+       │  chain get 9f86d0...     │                              │
        │─────────────────────────>│                              │
-       │                          │  getDataRecord(abc123)       │
+       │                          │  getDataRecord(9f86d0)       │
        │                          │  (free read, no gas)         │
        │                          │─────────────────────────────>│
        │                          │                              │
@@ -278,10 +285,10 @@ Record and audit who accessed what data. Each access call is a transaction, crea
 **CLI commands:**
 ```bash
 # Record that you accessed data
-swarm-prov-upload chain access abc123...
+swarm-prov-upload chain access 9f86d0...
 
 # Audit: see who accessed the data
-swarm-prov-upload chain get abc123...
+swarm-prov-upload chain get 9f86d0...
 # Output includes:
 #   Accessors (2):
 #     - 0x742d...fE00
@@ -336,12 +343,12 @@ Data goes through lifecycle states. Status changes are recorded on-chain.
 **CLI commands:**
 ```bash
 # Query current status
-swarm-prov-upload chain status abc123...
+swarm-prov-upload chain status 9f86d0...
 
 # Set status
-swarm-prov-upload chain status abc123... --set restricted
-swarm-prov-upload chain status abc123... --set deleted
-swarm-prov-upload chain status abc123... --set active
+swarm-prov-upload chain status 9f86d0... --set restricted
+swarm-prov-upload chain status 9f86d0... --set deleted
+swarm-prov-upload chain status 9f86d0... --set active
 ```
 
 **Python API:**
@@ -351,13 +358,13 @@ from swarm_provenance_cli.core.chain_client import ChainClient
 client = ChainClient()
 
 # Restrict access
-client.set_status("abc123...", status=1)  # RESTRICTED
+client.set_status("9f86d0...", status=1)  # RESTRICTED
 
 # Logically delete
-client.set_status("abc123...", status=2)  # DELETED
+client.set_status("9f86d0...", status=2)  # DELETED
 
 # Reactivate
-client.set_status("abc123...", status=0)  # ACTIVE
+client.set_status("9f86d0...", status=0)  # ACTIVE
 ```
 
 ## Ownership and delegation
@@ -407,10 +414,10 @@ client.set_status("abc123...", status=0)  # ACTIVE
 swarm-prov-upload chain delegate 0xBob... --authorize
 
 # Bob anchors on behalf of Alice
-swarm-prov-upload chain anchor abc123... --owner 0xAlice...
+swarm-prov-upload chain anchor <data_hash> --owner 0xAlice...
 
 # Transfer ownership to Carol
-swarm-prov-upload chain transfer abc123... --to 0xCarol...
+swarm-prov-upload chain transfer <data_hash> --to 0xCarol...
 
 # Revoke Bob's delegation
 swarm-prov-upload chain delegate 0xBob... --revoke
@@ -428,11 +435,11 @@ alice_client.set_delegate("0xBob...", authorized=True)
 
 # Bob anchors on behalf of Alice
 bob_client = ChainClient(private_key="0xBob_key...")
-bob_client.anchor_for("abc123...", owner="0xAlice...")
+bob_client.anchor_for("9f86d0...", owner="0xAlice...")
 # Record shows owner = 0xAlice, not 0xBob
 
 # Transfer ownership to Carol
-alice_client.transfer_ownership("abc123...", new_owner="0xCarol...")
+alice_client.transfer_ownership("9f86d0...", new_owner="0xCarol...")
 
 # Revoke Bob's delegation
 alice_client.set_delegate("0xBob...", authorized=False)

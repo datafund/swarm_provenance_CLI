@@ -1,6 +1,6 @@
 ---
 name: swarm-provenance-cli
-description: Use the swarm-prov-upload command-line tool to verify a provenance receipt on Swarm, upload data on the free tier, pay for uploads with x402 within a set limit, and anchor a Swarm reference on chain; use it when a task asks you to store, verify or anchor data with the Swarm provenance toolkit from a shell.
+description: Use the swarm-prov-upload command-line tool to verify a provenance receipt on Swarm, upload data on the free tier, pay for uploads with x402 within a set limit, and anchor the data hash of uploaded content on chain with its Swarm reference linked; use it when a task asks you to store, verify or anchor data with the Swarm provenance toolkit from a shell.
 ---
 
 # Swarm provenance CLI
@@ -142,7 +142,14 @@ X402_PRIVATE_KEY="$(op read 'op://<vault>/<item>/<field>')" \
 
 To try the flow with test USDC, add `--gateway-url https://provenance-gateway.dev.datafund.io`. See [docs/x402-setup.md](../../docs/x402-setup.md) for wallet setup.
 
-## Step 4: anchor a reference on chain
+## Step 4: anchor the data hash on chain
+
+The chain commands use two different hashes. Keep them apart:
+
+- **Data hash**: the SHA-256 of the content. It is the key of the on-chain record: `chain anchor`, `get`, `verify`, `access`, `status` and `transfer` take it. For an uploaded file, compute it with `shasum -a 256 <file>` (macOS) or `sha256sum <file>` (Linux) and take the first field, or read the `SHA256 Hash:` line of `upload --verbose`. It is the `content_hash` of the stored document, and the value that the SDK, the dataprovenance app and the MCP server anchor for the same file. Do not anchor the `Data hash:` line of a notary signature: the notary signs a different value.
+- **Swarm reference**: the reference that `upload` prints (Step 3). Pass it as `--storage-ref`, so the record can be found again with `chain lookup <REFERENCE>`.
+
+`chain anchor` accepts any 64-hex value as the key. A record that was anchored with a Swarm reference as its key, as older instructions did, can still be read by passing that Swarm reference to `chain get`.
 
 Anchoring sends a transaction to the DataProvenance contract and costs gas, so it needs the user's approval. `chain anchor` sends without a prompt.
 
@@ -155,14 +162,14 @@ The wallet key is read from `PROVENANCE_WALLET_KEY` (the same rules as in safe d
 ```bash
 # If the user already set the variable outside the conversation, leave out the assignments.
 PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain balance --json
-PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain anchor <REFERENCE> --json
-swarm-prov-upload --chain base-sepolia chain verify <REFERENCE> --require-active --owner <address>
-swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json
+PROVENANCE_WALLET_KEY="$(op read 'op://<vault>/<item>/<field>')" swarm-prov-upload --chain base-sepolia chain anchor <DATA_HASH> --storage-ref <REFERENCE> --json
+swarm-prov-upload --chain base-sepolia chain verify <DATA_HASH> --require-active --owner <address>
+swarm-prov-upload --chain base-sepolia chain get <DATA_HASH> --json
 ```
 
 - `chain anchor` takes `--type` (default `swarm-provenance`), `--storage-ref` and `--owner` (register for another address as its delegate).
-- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the reference is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From v0.13.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, `chain verify` has neither flag and prints only `Verified: ...` or `Not found: ...`. There, run `swarm-prov-upload --chain base-sepolia chain get <REFERENCE> --json` instead and read `status` (0 means ACTIVE) and `owner`.
-- When the outcome of a sent write is unknown, the command exits with code 3 (v0.13.0 or later). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (v0.13.0 or later). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. The printed command does not include the global `--chain` or `--chain-rpc` options: add the same `--chain` (and `--chain-rpc`, if the original command used one) before `chain wait`, for example `swarm-prov-upload --chain base-sepolia chain wait <tx_hash> --event DataRegistered`. Without it, the wait uses `CHAIN_NAME` and can look on the wrong chain. A reference that is already anchored exits 1; with `--json` the error is `already_registered`.
+- `chain verify` and `chain get` read only and need no key. `chain verify` exits 0 when the data hash is anchored and 1 when it is not; it has no `--json` option. Without more flags it also exits 0 for a RESTRICTED or DELETED record and for any owner. From v0.13.0, pass `--require-active`, and `--owner <address>` when you know the owner, so that exit 0 means an ACTIVE record with that owner. In v0.12.0, `chain verify` has neither flag and prints only `Verified: ...` or `Not found: ...`. There, run `swarm-prov-upload --chain base-sepolia chain get <DATA_HASH> --json` instead and read `status` (0 means ACTIVE) and `owner`.
+- When the outcome of a sent write is unknown, the command exits with code 3 (v0.13.0 or later). Do not send it again. Run the exact command that the CLI prints on its `Wait for it:` line (on stderr), or the `wait_command` field of the `--json` error document (v0.13.0 or later). That command includes `--event DataRegistered`, so it also checks that the record was written; a bare `chain wait <tx_hash>` checks only the receipt status. The printed command does not include the global `--chain` or `--chain-rpc` options: add the same `--chain` (and `--chain-rpc`, if the original command used one) before `chain wait`, for example `swarm-prov-upload --chain base-sepolia chain wait <tx_hash> --event DataRegistered`. Without it, the wait uses `CHAIN_NAME` and can look on the wrong chain. A data hash that is already anchored exits 1; with `--json` the error is `already_registered`.
 
 See [docs/chain-setup.md](../../docs/chain-setup.md) for the chain wallet and contract settings.
 
@@ -197,7 +204,7 @@ With `--json`, stdout carries one JSON document and progress text goes to stderr
 
 | Command | Fields on success |
 |---|---|
-| `chain anchor` | `tx_hash`, `block_number`, `gas_used`, `explorer_url`, `swarm_hash`, `data_type`, `owner`, `storage_ref` |
+| `chain anchor` | `tx_hash`, `block_number`, `gas_used`, `explorer_url`, `swarm_hash` (the anchored data hash; the field name is kept), `data_type`, `owner`, `storage_ref` |
 | `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (v0.13.0 or later) |
 | `chain get --follow` | `chain` (a list of records), `depth`, `root` |
 | `chain balance` | `address`, `balance_wei`, `balance_eth`, `chain`, `contract_address` |
