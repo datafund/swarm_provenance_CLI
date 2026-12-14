@@ -43,8 +43,9 @@ from ..exceptions import (
     NotaryNotConfiguredError,
     InvalidDocumentFormatError,
 )
-from .x402_client import gateway_default_network, normalize_network
-from ..chain.redact import redact_url
+from .x402_client import _validation_failure, gateway_default_network, normalize_network
+from ..chain.redact import redact_gateway_text, redact_gateway_url, redact_url
+from pydantic import ValidationError as _PydanticValidationError
 from ..models import (
     StampDetails,
     StampListResponse,
@@ -163,6 +164,29 @@ def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str
     if len(text) > limit:
         text = text[: limit - 1] + "…"
     return text or None
+
+
+def gateway_error_text(error, gateway_url: Optional[str]) -> str:
+    """The text of ``error`` (an exception or a string) to redact and print (#275).
+
+    A pydantic ValidationError repeats the gateway's values (input_value=...),
+    shortened in the middle, so the start and end of a secret path segment
+    would survive the redaction. When the gateway URL has something to hide,
+    it is described by its failing fields only, also where an error repeats
+    the text of a ValidationError in its __cause__ or __context__ chain;
+    otherwise str(error).
+    """
+    text = str(error)
+    if not isinstance(error, BaseException) or redact_gateway_url(gateway_url) == gateway_url:
+        return text
+    seen, link = set(), error
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, _PydanticValidationError):
+            shown = f"{link.title} {_validation_failure(link)}"
+            text = shown if link is error else text.replace(str(link), shown)
+        link = link.__cause__ or link.__context__
+    return text
 
 
 def _same_host(url_a: Optional[str], url_b: Optional[str]) -> bool:
@@ -474,7 +498,7 @@ class GatewayClient:
 
         if self.x402_enabled and is_insecure_gateway_url(self.base_url):
             warnings.warn(
-                f"x402 payments are enabled but the gateway URL {self.base_url} is plain "
+                f"x402 payments are enabled but the gateway URL {redact_gateway_url(self.base_url)} is plain "
                 "http: the payment request (amount, recipient) can be altered in transit. "
                 "Use https.",
                 InsecureGatewayWarning,
@@ -501,6 +525,26 @@ class GatewayClient:
         if self.free_tier:
             headers["X-Payment-Mode"] = "free"
         return headers
+
+    def _redact(self, text) -> str:
+        """``text`` without the secret parts of the gateway URL (#275).
+
+        Credentials, path and query of base_url are removed from messages and
+        debug lines; for a gateway URL with nothing to hide the text is unchanged.
+        ``text`` may be an exception: see gateway_error_text.
+        """
+        return redact_gateway_text(gateway_error_text(text, self.base_url), self.base_url) or ""
+
+    def _clean(self, text, limit: int = 80) -> Optional[str]:
+        """Gateway-authored text, first without the gateway URL's secret parts
+        (#275), then cleaned and cut (_sanitize_gateway_text).
+
+        Redacting before the cut matters: a path cut to length no longer
+        matches the path it has to hide.
+        """
+        if not text:  # as _sanitize_gateway_text: [], {}, 0 and False give the caller's fallback
+            return None
+        return _sanitize_gateway_text(self._redact(text), limit=limit)
 
     def _make_url(self, path: str) -> str:
         """Construct full URL from path."""
@@ -635,10 +679,10 @@ class GatewayClient:
 
         if verbose:
             print(f"DEBUG: Received 402 Payment Required")
-            print(f"DEBUG: Payment options: {body}")
+            print(f"DEBUG: Payment options: {self._redact(body)}")
 
         # Parse and select payment option
-        requirements = x402_client.parse_402_response(body, headers=response.headers)
+        requirements = x402_client.parse_402_response(body, headers=response.headers, gateway_url=self.base_url)
         # The one place that chooses the x402 version paid (#249). A refusal
         # keeps the gateway's code, reason and reset time (#139, #248).
         try:
@@ -714,7 +758,8 @@ class GatewayClient:
                                    protocol=getattr(refused, "protocol", None))
 
     @staticmethod
-    def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None) -> str:
+    def _describe_request(option, method: Optional[str] = None, url: Optional[str] = None,
+                          redact=None) -> str:
         """
         What a payment is for, as shown to the user.
 
@@ -726,8 +771,11 @@ class GatewayClient:
         if isinstance(method, str) and isinstance(url, str):
             described = f"{method} {urlparse(url).path or '/'}"
         else:
-            described = f"API request to {_sanitize_gateway_text(option.resource) or 'unknown resource'}"
-        note = _sanitize_gateway_text(option.description)
+            resource = redact(option.resource) if redact and option.resource else option.resource
+            described = f"API request to {_sanitize_gateway_text(resource) or 'unknown resource'}"
+        # redact: removes the gateway URL's secret parts before the text is cut (#275)
+        description = redact(option.description) if redact and option.description else option.description
+        note = _sanitize_gateway_text(description)
         if note:
             described += f' (gateway says: "{note}")'
         return described
@@ -736,7 +784,8 @@ class GatewayClient:
                          url: Optional[str] = None) -> bool:
         """Ask the payment callback, passing the option if it accepts one."""
         callback = self._x402_payment_callback
-        description = self._describe_request(option, method, url)
+        # The path holds the gateway URL's own path, which may be secret (#275)
+        description = self._redact(self._describe_request(option, method, url, redact=self._redact))
         try:
             params = inspect.signature(callback).parameters.values()
             # Only a callback that names an `option` parameter gets it; one with
@@ -798,11 +847,12 @@ class GatewayClient:
             decoded = base64.b64decode(header_value)
             data = json.loads(decoded)
             if verbose:
-                print(f"DEBUG: x-payment-response: {data}")
+                print(f"DEBUG: x-payment-response: {self._redact(data)}")
             return X402PaymentResponse.model_validate(data)
         except (ValueError, json.JSONDecodeError) as e:
             if verbose:
-                print(f"DEBUG: Failed to parse x-payment-response: {e}")
+                # A validation error repeats the receipt's fields (input_value=...)
+                print(f"DEBUG: Failed to parse x-payment-response: {self._redact(e)}")
             return None
 
     def _make_paid_request(
@@ -872,7 +922,7 @@ class GatewayClient:
 
         def unknown(reason: str, status_code: Optional[int] = None):
             self._notify_payment_sent(outstanding)
-            return PaymentOutcomeUnknownError(f"{reason} The payment may have been taken.",
+            return PaymentOutcomeUnknownError(self._redact(f"{reason} The payment may have been taken."),
                                               status_code=status_code, **outstanding)
 
         def new_authorization() -> str:
@@ -947,7 +997,7 @@ class GatewayClient:
                     raise unknown("A retry's payment failed, which does not say what happened "
                                   "to an earlier attempt.")
                 outstanding = payment
-                reason = _sanitize_gateway_text(payment_result.errorReason, limit=100) or "no reason given"
+                reason = self._clean(payment_result.errorReason, limit=100) or "no reason given"
                 raise unknown(
                     f"The gateway answered HTTP {response.status_code}, but its payment receipt "
                     f"says the payment failed ({reason}). The two contradict each other."
@@ -1041,8 +1091,7 @@ class GatewayClient:
     # How many FastAPI validation errors (422) to name before "and N more".
     _MAX_VALIDATION_ERRORS_SHOWN = 3
 
-    @classmethod
-    def _gateway_error(cls, response: requests.Response) -> Tuple[Optional[str], Optional[str]]:
+    def _gateway_error(self, response: requests.Response) -> Tuple[Optional[str], Optional[str]]:
         """
         The gateway's (code, message) for an error response, either may be None.
 
@@ -1080,24 +1129,25 @@ class GatewayClient:
 
         if isinstance(detail, list) and detail:
             fields = []
-            for item in detail[: cls._MAX_VALIDATION_ERRORS_SHOWN]:
+            for item in detail[: self._MAX_VALIDATION_ERRORS_SHOWN]:
                 if isinstance(item, dict):
                     loc = ".".join(str(part) for part in item.get("loc") or [])
                     msg = str(item.get("msg") or "invalid")
                     # Each field message in full (#193); only the list as a whole is cut.
-                    fields.append(_sanitize_gateway_text(f"{loc}: {msg}" if loc else msg,
-                                                         limit=cls._GATEWAY_MESSAGE_LIMIT))
+                    fields.append(self._clean(f"{loc}: {msg}" if loc else msg,
+                                              limit=self._GATEWAY_MESSAGE_LIMIT))
             if fields:
-                more = len(detail) - cls._MAX_VALIDATION_ERRORS_SHOWN
+                more = len(detail) - self._MAX_VALIDATION_ERRORS_SHOWN
                 suffix = f"; and {more} more" if more > 0 else ""
-                head = _sanitize_gateway_text(message, limit=100) if message else None
+                head = self._clean(message, limit=100) if message else None
                 # Leave room for the head and "; and N more" within the limit below.
-                room = cls._GATEWAY_MESSAGE_LIMIT - len(suffix) - (len(head) + 3 if head else 0)
+                room = self._GATEWAY_MESSAGE_LIMIT - len(suffix) - (len(head) + 3 if head else 0)
                 listed = _sanitize_gateway_text("; ".join(fields), limit=max(room, 20)) + suffix
                 message = f"{head} ({listed})" if head else listed
 
-        return (_sanitize_gateway_text(code, limit=64),
-                _sanitize_gateway_text(message, limit=cls._GATEWAY_MESSAGE_LIMIT))
+        # Redacted before it is cut (#275)
+        return (self._clean(code, limit=64),
+                self._clean(message, limit=self._GATEWAY_MESSAGE_LIMIT))
 
     # Not to be confused with _retry_after below: this one is the raw value,
     # shown to the user in an error message (None when the header is missing);
@@ -1111,8 +1161,7 @@ class GatewayClient:
             return None
         return seconds if seconds >= 0 else None
 
-    @classmethod
-    def _raise_for_gateway_error(cls, response: requests.Response) -> None:
+    def _raise_for_gateway_error(self, response: requests.Response) -> None:
         """
         Raise for a non-2xx response with the gateway's code and message (#139).
 
@@ -1123,8 +1172,8 @@ class GatewayClient:
         """
         if response.status_code < 400:
             return
-        code, message = cls._gateway_error(response)
-        retry_after = cls._retry_after_header(response)
+        code, message = self._gateway_error(response)
+        retry_after = self._retry_after_header(response)
         if not code and not message:
             response.raise_for_status()
             return
@@ -1346,7 +1395,7 @@ class GatewayClient:
                 raise
             raise PaymentResultUnreadableError(
                 f"The payment was collected and the gateway answered HTTP {response.status_code}, "
-                f"but its response could not be read ({type(e).__name__}: {e}).",
+                f"but its response could not be read ({type(e).__name__}: {self._redact(e)}).",
                 status_code=response.status_code, **payment,
             ) from e
 
@@ -1402,14 +1451,14 @@ class GatewayClient:
                 hint = ("The key was generated by the client, so this is a bug in its "
                         "Idempotency-Key handling, not in your input. Please report it.")
             raise IdempotencyKeyError(
-                f"The gateway refused the Idempotency-Key ({code}). {hint} Nothing was charged.",
+                f"The gateway refused the Idempotency-Key ({self._clean(code, limit=64)}). {hint} Nothing was charged.",
                 code=code, idempotency_key=key,
             )
         if code == "IDEMPOTENCY_KEY_VERSION_MISMATCH":
             # The first request with this key was paid in the other x402
             # version (#249). Gateway text, cleaned; the version is read only
             # as the int 1 or 2.
-            gateway_message = _sanitize_gateway_text(body.get("message"), limit=500)
+            gateway_message = self._clean(body.get("message"), limit=500)
             original = body.get("original_x402_version")
             original = original if type(original) is int and original in (1, 2) else None
             # The gateway's message gives the advice (retry with a newly signed
@@ -1426,7 +1475,7 @@ class GatewayClient:
                         "of the first run (--x402-protocol v1 or v2).")
             not_charged = "" if "not charged" in (gateway_message or "") else " This retry was not charged."
             raise IdempotencyKeyError(
-                f"The gateway refused this retry ({code})"
+                f"The gateway refused this retry ({self._clean(code, limit=64)})"
                 + (f": {gateway_message}" if gateway_message else ".")
                 + not_charged + (f" {hint}" if hint else ""),
                 code=code, idempotency_key=key,
@@ -1471,8 +1520,8 @@ class GatewayClient:
         body = self._error_body(response)
         code = str(body.get("code") or "") or None
         # Gateway-authored text, cleaned before it is shown (#139; wider in #151)
-        gateway_message = _sanitize_gateway_text(body.get("message"), limit=300)
-        shown_code = _sanitize_gateway_text(code, limit=64)
+        gateway_message = self._clean(body.get("message"), limit=300)
+        shown_code = self._clean(code, limit=64)
 
         if code and code.startswith("IDEMPOTENCY"):
             self._raise_for_idempotency_answer(response, code, body, payment, outstanding)
@@ -1485,7 +1534,7 @@ class GatewayClient:
                 status_code=status_code, code=code, **payment,
             )
         if status_code == 402:
-            reason = (gateway_message or _sanitize_gateway_text(body.get("error"), limit=300)
+            reason = (gateway_message or self._clean(body.get("error"), limit=300)
                       or "no reason given")
             raise PaymentRejectedError(
                 "The gateway did not accept the payment"
@@ -1512,7 +1561,7 @@ class GatewayClient:
         url = self._make_url("/")
         if verbose:
             print(f"--- DEBUG: Health Check ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, timeout=10)
@@ -1521,7 +1570,7 @@ class GatewayClient:
             return response.status_code == 200
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Health check failed: {e}")
+                print(f"ERROR: Health check failed: {self._redact(e)}")
             return False
 
     def get_x402_versions(self, verbose: bool = False) -> Optional[List[int]]:
@@ -1581,7 +1630,7 @@ class GatewayClient:
         params = {"wallet": wallet.strip().lower(), "exclusive": "true"} if wallet else None
         if verbose:
             print(f"--- DEBUG: List Stamps ---")
-            print(f"URL: GET {url}" + (f" (wallet={wallet})" if wallet else ""))
+            print(f"URL: GET {self._redact(url)}" + (f" (wallet={wallet})" if wallet else ""))
 
         try:
             response = requests.get(url, headers=self._get_headers(), params=params, timeout=30)
@@ -1592,8 +1641,8 @@ class GatewayClient:
             return StampListResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: List stamps failed: {e}")
-            raise ConnectionError(f"Failed to list stamps: {e}") from e
+                print(f"ERROR: List stamps failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to list stamps: {self._redact(e)}") from e
 
     def purchase_stamp(
         self,
@@ -1643,7 +1692,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Purchase Stamp ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -1675,8 +1724,8 @@ class GatewayClient:
             return result.batchID
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Purchase stamp failed: {e}")
-            raise ConnectionError(f"Failed to purchase stamp: {e}") from e
+                print(f"ERROR: Purchase stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to purchase stamp: {self._redact(e)}") from e
 
     def _raise_purchase_pending(self, response: requests.Response) -> None:
         """
@@ -1692,7 +1741,7 @@ class GatewayClient:
         label = body.get("label")
         depth = body.get("depth")
         raise StampPurchasePendingError(
-            _sanitize_gateway_text(body.get("message"), limit=300)
+            self._clean(body.get("message"), limit=300)
             or "Payment received, but the stamp purchase is not confirmed yet.",
             label=_sanitize_gateway_text(label, limit=64) if isinstance(label, str) else label,
             depth=depth if isinstance(depth, int) and not isinstance(depth, bool) else None,
@@ -1719,7 +1768,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/stamps/{stamp_id.lower()}")
         if verbose:
             print(f"--- DEBUG: Get Stamp ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -1734,8 +1783,8 @@ class GatewayClient:
             return StampDetails.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get stamp failed: {e}")
-            raise ConnectionError(f"Failed to get stamp {stamp_id}: {e}") from e
+                print(f"ERROR: Get stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get stamp {stamp_id}: {self._redact(e)}") from e
 
     def extend_stamp(
         self,
@@ -1813,7 +1862,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Extend Stamp ---")
-            print(f"URL: PATCH {url}")
+            print(f"URL: PATCH {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -1839,8 +1888,8 @@ class GatewayClient:
             return result
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Extend stamp failed: {e}")
-            raise ConnectionError(f"Failed to extend stamp {stamp_id}: {e}") from e
+                print(f"ERROR: Extend stamp failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to extend stamp {stamp_id}: {self._redact(e)}") from e
 
     # --- Data ---
 
@@ -2006,7 +2055,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Data ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"Data size: {len(data)} bytes")
 
@@ -2045,8 +2094,8 @@ class GatewayClient:
             return reference
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload failed: {e}")
-            raise ConnectionError(f"Failed to upload data: {e}") from e
+                print(f"ERROR: Upload failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload data: {self._redact(e)}") from e
 
     def download_data(self, reference: str, verbose: bool = False) -> bytes:
         """
@@ -2069,7 +2118,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/data/{reference.lower()}")
         if verbose:
             print(f"--- DEBUG: Download Data ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, timeout=60)
@@ -2083,8 +2132,8 @@ class GatewayClient:
             return response.content
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Download failed: {e}")
-            raise ConnectionError(f"Failed to download {reference}: {e}") from e
+                print(f"ERROR: Download failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to download {reference}: {self._redact(e)}") from e
 
     # --- Wallet ---
 
@@ -2098,7 +2147,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/wallet")
         if verbose:
             print(f"--- DEBUG: Get Wallet ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2109,8 +2158,8 @@ class GatewayClient:
             return WalletResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get wallet failed: {e}")
-            raise ConnectionError(f"Failed to get wallet info: {e}") from e
+                print(f"ERROR: Get wallet failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get wallet info: {self._redact(e)}") from e
 
     def get_chequebook(self, verbose: bool = False) -> ChequebookResponse:
         """
@@ -2122,7 +2171,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/chequebook")
         if verbose:
             print(f"--- DEBUG: Get Chequebook ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2133,8 +2182,8 @@ class GatewayClient:
             return ChequebookResponse.model_validate(data)
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get chequebook failed: {e}")
-            raise ConnectionError(f"Failed to get chequebook info: {e}") from e
+                print(f"ERROR: Get chequebook failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get chequebook info: {self._redact(e)}") from e
 
     # --- Stamp Pool ---
 
@@ -2158,7 +2207,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/pool/status")
         if verbose:
             print(f"--- DEBUG: Get Pool Status ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2175,8 +2224,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get pool status failed: {e}")
-            raise ConnectionError(f"Failed to get pool status: {e}") from e
+                print(f"ERROR: Get pool status failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get pool status: {self._redact(e)}") from e
 
     def get_pool_available_count(
         self,
@@ -2228,7 +2277,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/pool/available")
         if verbose:
             print(f"--- DEBUG: List Pool Stamps ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2250,8 +2299,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: List pool stamps failed: {e}")
-            raise ConnectionError(f"Failed to list pool stamps: {e}") from e
+                print(f"ERROR: List pool stamps failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to list pool stamps: {self._redact(e)}") from e
 
     def acquire_stamp_from_pool(
         self,
@@ -2293,7 +2342,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Acquire Stamp from Pool ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Payload: {payload}")
 
         try:
@@ -2317,7 +2366,7 @@ class GatewayClient:
                 # Gateway-authored text, cleaned before it is shown (#209, as #151)
                 # One closing mark: a period is added unless it ends in !, ? or
                 # the ellipsis of a message cut to length (#209)
-                message = (_sanitize_gateway_text(result.message, limit=300) or "").rstrip(". ") \
+                message = (self._clean(result.message, limit=300) or "").rstrip(". ") \
                     or "no reason given"
                 end = "" if message.endswith(("!", "?", "\u2026")) else "."
                 payment = getattr(response, "x402_payment", None)
@@ -2349,9 +2398,9 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Acquire stamp failed: {e}")
+                print(f"ERROR: Acquire stamp failed: {self._redact(e)}")
             raise PoolAcquisitionError(
-                f"Failed to acquire stamp from pool: {e}",
+                f"Failed to acquire stamp from pool: {self._redact(e)}",
                 available_count=0,
             ) from e
 
@@ -2382,7 +2431,7 @@ class GatewayClient:
         url = self._make_url(f"/api/v1/stamps/{stamp_id.lower()}/check")
         if verbose:
             print(f"--- DEBUG: Check Stamp Health ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2399,8 +2448,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Stamp health check failed: {e}")
-            raise ConnectionError(f"Failed to check stamp health: {e}") from e
+                print(f"ERROR: Stamp health check failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to check stamp health: {self._redact(e)}") from e
 
     # --- Notary Signing ---
 
@@ -2417,7 +2466,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/notary/info")
         if verbose:
             print(f"--- DEBUG: Get Notary Info ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2434,8 +2483,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get notary info failed: {e}")
-            raise ConnectionError(f"Failed to get notary info: {e}") from e
+                print(f"ERROR: Get notary info failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get notary info: {self._redact(e)}") from e
 
     def get_notary_status(self, verbose: bool = False) -> NotaryStatusResponse:
         """
@@ -2450,7 +2499,7 @@ class GatewayClient:
         url = self._make_url("/api/v1/notary/status")
         if verbose:
             print(f"--- DEBUG: Get Notary Status ---")
-            print(f"URL: GET {url}")
+            print(f"URL: GET {self._redact(url)}")
 
         try:
             response = requests.get(url, headers=self._get_headers(), timeout=10)
@@ -2467,8 +2516,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Get notary status failed: {e}")
-            raise ConnectionError(f"Failed to get notary status: {e}") from e
+                print(f"ERROR: Get notary status failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to get notary status: {self._redact(e)}") from e
 
     def upload_data_with_signing(
         self,
@@ -2517,7 +2566,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Data with Signing ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"Data size: {len(data)} bytes")
 
@@ -2586,8 +2635,8 @@ class GatewayClient:
             raise
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload with signing failed: {e}")
-            raise ConnectionError(f"Failed to upload data with signing: {e}") from e
+                print(f"ERROR: Upload with signing failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload data with signing: {self._redact(e)}") from e
 
     def upload_manifest(
         self,
@@ -2641,7 +2690,7 @@ class GatewayClient:
 
         if verbose:
             print(f"--- DEBUG: Upload Manifest ---")
-            print(f"URL: POST {url}")
+            print(f"URL: POST {self._redact(url)}")
             print(f"Params: {params}")
             print(f"TAR file: {tar_path}")
 
@@ -2700,5 +2749,5 @@ class GatewayClient:
 
         except requests.exceptions.RequestException as e:
             if verbose:
-                print(f"ERROR: Upload manifest failed: {e}")
-            raise ConnectionError(f"Failed to upload manifest: {e}") from e
+                print(f"ERROR: Upload manifest failed: {self._redact(e)}")
+            raise ConnectionError(f"Failed to upload manifest: {self._redact(e)}") from e

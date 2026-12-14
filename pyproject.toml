@@ -60,6 +60,21 @@ blockchain = [
     "eth-account>=0.13.5",
 ]
 
+# Tools for the release build (#308), locked in uv.lock with hashes.
+# .github/workflows/publish.yml and the CI package check install this group
+# from the lock and build with --no-isolation, so the build backend is the
+# locked setuptools. A dependency group is not part of the published package
+# metadata. build 1.6.1 and twine 7.0.0 need Python 3.10+.
+[dependency-groups]
+release = [
+    "build==1.6.1",
+    "twine==7.0.0",
+    "setuptools>=77.0", # the same floor as [build-system] requires
+]
+
+[tool.uv.dependency-groups]
+release = {requires-python = ">=3.10"}
+
 [tool.setuptools.dynamic]
 version = {attr = "swarm_provenance_cli.__version_base__"}
 

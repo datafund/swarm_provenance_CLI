@@ -26,7 +26,20 @@ The `pypi` environment and the **Release tags** ruleset are set up once. See [On
 
 1. Make sure that every pull request (PR) meant for the release is merged into `development`.
 
-2. Check that CI passed on the latest commit of `development`. CI is the workflow `.github/workflows/ci.yml`. It runs the unit tests on Python 3.9 to 3.13, the secret scan and the package check.
+2. Refresh the lockfile, `uv.lock`, so that CI tests and the release build use current dependency versions (#308). You need [uv](https://docs.astral.sh/uv/).
+
+   ```bash
+   git fetch origin
+   git switch -c chore/lock-upgrade origin/development
+   uv lock --upgrade
+   git diff --stat uv.lock
+   ```
+
+   If `uv.lock` changed, commit it with `git commit -am "chore: refresh uv.lock"`, push the branch and open a PR into `development`. Merge it when CI passes. CI then tests the new versions, and its **Dependency audit** job checks them against known advisories. A known advisory in the Python 3.10, 3.11 or 3.13 resolution fails the job: move the package past it, or wait for a fixed version. The Python 3.9 resolution is reported as warnings only, because the fixed versions of aiohttp, multidict, pytest, python-dotenv, requests and urllib3 need Python 3.10 or later. The refresh also moves the release build tools in the `release` dependency group (build, twine and setuptools) within their ranges in `pyproject.toml`. Do this before the next steps, so that the CI run and the changelog that you check include the refresh.
+
+   The published package keeps the version ranges of `pyproject.toml`. `uv.lock` is not part of the package.
+
+3. Check that CI passed on the latest commit of `development`. CI is the workflow `.github/workflows/ci.yml`. It runs the unit tests on Python 3.9 to 3.13 with the dependency versions in `uv.lock`, the secret scan, the package check, the lock check and the dependency audit.
 
    ```bash
    gh run list --repo datafund/swarm_provenance_CLI --workflow ci.yml --branch development --event push \
@@ -35,7 +48,7 @@ The `pypi` environment and the **Release tags** ruleset are set up once. See [On
 
    The output must start with `completed success`. The last word is the commit that CI tested. It must be the latest commit of `development`: compare it with `git rev-parse origin/development` after `git fetch origin`.
 
-3. List the PRs merged into `development` since the last release. The search takes the date and time of the commit that the last tag points to.
+4. List the PRs merged into `development` since the last release. The search takes the date and time of the commit that the last tag points to.
 
    ```bash
    git fetch origin --tags
@@ -46,7 +59,7 @@ The `pypi` environment and the **Release tags** ruleset are set up once. See [On
 
    Keep `--limit`. Without it, `gh` shows only 30 PRs, and 0.13.0 had more than 40.
 
-4. Open `CHANGELOG.md`. For each PR in the list, check that the section `## [Unreleased]` has an entry for it:
+5. Open `CHANGELOG.md`. For each PR in the list, check that the section `## [Unreleased]` has an entry for it:
    - The entry is in the right section: `### Added`, `### Changed`, `### Fixed`, `### Documentation`, `### Removed` or `### Notes`.
    - The entry names the issue or PR number, for example `(#249)`.
    - A change that can break someone's existing use starts with `**Behaviour change:**`. Examples: a renamed import, a new default, a command that now refuses something it used to accept.
@@ -127,6 +140,8 @@ python3.13 -m venv "$venvs/py313"
 ```
 
 `git fetch origin` is needed: without it, `origin/development` can still be the commit before the version PR.
+
+These commands use pip, so they install the newest versions that `pyproject.toml` allows, as a user's `pip install` does. CI already tested the locked versions.
 
 Every run must end with `passed` and no `failed` or `error`. For 0.13.0, the 3.13 tests were also run with `GITHUB_ACTIONS=true` in front of the command. GitHub Actions sets this variable, so the tests run as they do in CI.
 
@@ -286,6 +301,7 @@ The **Publish** workflow has three jobs. For a tag, two of them run. The third, 
 
 1. **Build and check** runs at once. It stops the release, and nothing is uploaded, when any of these checks fails:
    - The tagged commit is on `main`: it is the latest commit of `main` or an earlier one.
+   - The build tools install. build, twine and the build backend setuptools are the versions in `uv.lock` (the `release` dependency group), installed with hash checking, and the packages are built with `python -m build --no-isolation`, so the build uses that locked setuptools. The step fails when `uv.lock` is out of date with `pyproject.toml`.
    - The tag without its `v` equals the built version. For example, the tag `v0.14.0` needs version `0.14.0` in `swarm_provenance_cli/__init__.py`.
    - `twine check --strict` passes. It checks the package metadata and that the README renders on PyPI.
    - `scripts/check_dist.py` passes. It checks that:
