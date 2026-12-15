@@ -1526,11 +1526,16 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         return unconfirmed(f"the gateway's notary address could not be fetched ({_error_text(e)}).")
     if not expected_address:
         return unconfirmed("the gateway reports no notary address.")
-    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    # A signature by the other known Datafund notary is named, with how to
+    # accept it with download (#320)
+    is_valid, error_msg = verify_notary_signature(
+        document, expected_address,
+        expected_label="the notary of the gateway you are reading from",
+        accept_hint="Pass --notary-address {address} to download to accept it.")
     if not is_valid:
         # error_msg can quote the signer, a value from the stored record
         return unconfirmed("the signature of the stored record was not verified "
-                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
+                           f"({_sanitize_gateway_text(error_msg, limit=500)}).")
 
     # Fields of the stored record: control characters removed before printing
     typer.echo("\nSignature added (verified on the stored record):")
@@ -1837,7 +1842,13 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
-    is_valid, error_msg = verify_notary_signature(raw_document, expected_address)
+    # A signature by the other known Datafund notary is named, with how to
+    # accept it (#320)
+    is_valid, error_msg = verify_notary_signature(
+        raw_document, expected_address,
+        expected_label=("the notary set in --notary-address / NOTARY_ADDRESS" if source == "pinned"
+                        else "the notary of the gateway you are reading from"),
+        accept_hint="Set --notary-address to {address} to accept it.")
     if not is_valid:
         # error_msg can quote the signer, a value from the record
         typer.secho(f"  Signature: ✗ FAILED - {_sanitize_gateway_text(error_msg, limit=500) or ''}",
@@ -3346,8 +3357,13 @@ def notary_verify(
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
-    # Verify
-    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    # Verify. A signature by the other known Datafund notary is named, with
+    # how to accept it (#320)
+    is_valid, error_msg = verify_notary_signature(
+        document, expected_address,
+        expected_label=("the notary set in --address / NOTARY_ADDRESS" if address
+                        else "the notary of the gateway it was checked against"),
+        accept_hint="Set --address to {address} to accept it.")
 
     if is_valid:
         typer.secho(f"\n  Result:    ✓ VERIFIED", fg=typer.colors.GREEN, bold=True)

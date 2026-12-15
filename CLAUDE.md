@@ -249,7 +249,7 @@ The application follows a modular architecture with clear separation of concerns
    - `swarm_client.py`: Client for local Bee node API
    - `x402_client.py`: Client for x402 payment handling (optional)
    - `chain_client.py`: High-level facade for on-chain operations (optional)
-   - `notary_utils.py`: Notary signature verification utilities
+   - `notary_utils.py`: Notary signature verification utilities. `KNOWN_NOTARIES` holds the production and staging gateways' published notary addresses, the same as the SDK's `src/notaries.ts` (#320). A declared signer other than the expected address that is a known notary, with a matching data hash and a signature that recovers to it, gets `known_notary_message()` (the SDK's wording, datafund/swarm_provenance_SDK#269) instead of `Signer mismatch`; still invalid. Callers pass `expected_label` and `accept_hint` for their option names (`download`: `--notary-address`; `notary verify`: `--address`; the `upload --sign` check names `download`)
    - `swarm_verify.py`: Checks content against a Swarm reference from raw chunks (BMT addresses, mantaray manifest, redundancy-aware file tree); used by `download` on the local backend
    - `file_utils.py`: File I/O and encoding utilities
    - `metadata_builder.py`: Metadata construction

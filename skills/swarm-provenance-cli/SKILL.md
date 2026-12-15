@@ -93,6 +93,7 @@ Without `--require-signature`, a document that has no notary signature still dow
 Any failure exits with code 1:
 
 - `Signature: ✗ FAILED - ...` and `Notary signature verification failed; nothing was saved.`
+  A record signed by the notary of the other Datafund gateway (production or staging) fails with `Signature: ✗ FAILED - Signed by the <staging|production> gateway notary (<address>), not by ... The signature is valid for that notary. Set --notary-address to <address> to accept it.` The record was not tampered with. Pin that address with `--notary-address` only if the user trusts that notary. Any other signer gives `Signer mismatch: expected <expected>, got <signer>`.
 - `The document has no notary signature (--require-signature).`
 - `ERROR: Content hash mismatch: ...` (the data is saved as `<REFERENCE>.UNVERIFIED.data`).
 

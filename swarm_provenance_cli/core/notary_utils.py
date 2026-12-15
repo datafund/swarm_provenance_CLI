@@ -9,6 +9,58 @@ import json
 import hashlib
 from typing import Optional, Tuple
 
+# Notary addresses of the Datafund provenance gateways, as each gateway
+# publishes them at GET /api/v1/notary/info (checked 2026-12-14), the same
+# list as the SDK's src/notaries.ts:
+#
+# - production, https://provenance-gateway.datafund.io (the CLI default)
+# - staging, https://provenance-gateway.dev.datafund.io
+#
+# Used only to explain a signature by the other gateway's notary (#320). They
+# are never trusted on their own: the expected signer is still the pinned
+# address or the notary address of the gateway.
+KNOWN_NOTARIES = {
+    "production": "0x085656cBb5548B07295d2FeBD2fFCEe596c3c63A",
+    "staging": "0x54e5e8477D2352dFBCab55B0306bA77038074670",
+}
+
+# Defaults of verify_notary_signature's wording for a known notary, for a
+# caller that passes no description of where the expected address came from
+EXPECTED_NOTARY = "the expected notary"
+ACCEPT_AS_EXPECTED = "Pass {address} as the expected signer to accept it."
+
+
+def known_notary(address) -> Optional[str]:
+    """The name of the known Datafund notary at `address` (case-insensitive), if any."""
+    if not isinstance(address, str):
+        return None
+    lower = address.lower()
+    for name, known in KNOWN_NOTARIES.items():
+        if known.lower() == lower:
+            return name
+    return None
+
+
+def known_notary_message(signer_name: str, recovered: str, expected: str,
+                         expected_label: str = EXPECTED_NOTARY,
+                         accept_hint: str = ACCEPT_AS_EXPECTED) -> str:
+    """
+    Error text for a signature that is valid for a known Datafund notary other
+    than the expected signer (#320). The same wording as the SDK (#269).
+
+    Both addresses are written in lowercase. `expected_label` describes the
+    expected notary (for example "the notary set in --notary-address");
+    `accept_hint` is a sentence with `{address}`, filled with the recovered
+    address. When the expected address is itself a known notary, its name
+    follows the description.
+    """
+    recovered = recovered.lower()
+    expected = expected.lower()
+    expected_name = known_notary(expected)
+    named = expected_label if expected_name is None else f"{expected_label}, the {expected_name} gateway notary"
+    return (f"Signed by the {signer_name} gateway notary ({recovered}), not by {named} ({expected}). "
+            f"The signature is valid for that notary. {accept_hint.format(address=recovered)}")
+
 
 def canonical_json_bytes(value) -> bytes:
     """
@@ -29,6 +81,8 @@ def canonical_json_bytes(value) -> bytes:
 def verify_notary_signature(
     document: dict,
     expected_address: str,
+    expected_label: str = EXPECTED_NOTARY,
+    accept_hint: str = ACCEPT_AS_EXPECTED,
 ) -> Tuple[bool, Optional[str]]:
     """
     Verify a notary signature locally using EIP-191.
@@ -36,6 +90,9 @@ def verify_notary_signature(
     Args:
         document: The signed document dict with 'data' and 'signatures' fields
         expected_address: Expected signer address (from gateway notary info)
+        expected_label: Describes where the expected address came from, in
+            the message for a known notary (see below)
+        accept_hint: How to accept that notary, a sentence with `{address}`
 
     Returns:
         (is_valid, error_message) - error_message is None if valid
@@ -46,6 +103,13 @@ def verify_notary_signature(
     3. Reconstruct data hash using canonical JSON of document['data']
     4. Reconstruct signed message: "{data_hash}|{timestamp}"
     5. Verify EIP-191 signature using eth_account
+
+    A declared signer other than expected_address gives "Signer mismatch:
+    expected <expected>, got <signer>", except when the signer is a known
+    Datafund notary (KNOWN_NOTARIES) and the signature is valid for it (the
+    data hash matches and the signature recovers to it). The message then
+    names that notary and how to accept it (known_notary_message, #320).
+    The result is invalid either way.
     """
     # 1. Find notary signature
     malformed = malformed_signatures_reason(document)
@@ -61,6 +125,12 @@ def verify_notary_signature(
     # 2. Verify signer matches expected address
     signer = notary_sig.get("signer", "")
     if signer.lower() != expected_address.lower():
+        signer_name = known_notary(signer)
+        # Valid for that notary if it were pinned: say so, so that it does
+        # not read like tampering. Still invalid (#320).
+        if signer_name is not None and verify_notary_signature(document, signer)[0]:
+            return False, known_notary_message(signer_name, signer, expected_address,
+                                               expected_label, accept_hint)
         return False, f"Signer mismatch: expected {expected_address}, got {signer}"
 
     # 3. Reconstruct data hash (canonical JSON - sorted keys, no whitespace)
