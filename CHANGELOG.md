@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-15
+
 ### Added
 - `uv.lock` records the exact dependency versions for development, CI and the release build, for Python 3.9 to 3.13 and the extras `x402`, `blockchain` and `testing`. The published package keeps the version ranges of `pyproject.toml`; `uv.lock` is not in the sdist or the wheel. CI's unit tests install from the lock with `uv sync --locked`, for every Python version and extras set of the matrix. The new CI job `Lock check` runs `uv lock --check` and fails when `uv.lock` is out of date with `pyproject.toml`. The new CI job `Dependency audit` runs pip-audit on the locked versions, with hashes, and fails on a known advisory in the Python 3.10, 3.11 or 3.13 resolution; it also fails when the export of the lock is empty. Entries for Windows only, such as colorama and pywin32, are not audited, because the CI runners are Linux. Both jobs are part of `CI passed`. uv is pinned to 0.11.17 and checksum-verified, and pip-audit is pinned to 2.10.1. `CLAUDE.md` describes `uv sync --all-extras`; `pip install -e` still works (#308)
 - The release build installs build, twine and setuptools from the new `release` dependency group in `uv.lock`, with hash checking, and builds with `python -m build --no-isolation`, so the build backend is the locked setuptools instead of the newest one on PyPI at build time. `publish.yml` and CI's `Package check` do the same. The tag, version, `twine check --strict` and `scripts/check_dist.py` checks are unchanged. `docs/releasing.md` adds a step to refresh the lock with `uv lock --upgrade` before a release (#308)
