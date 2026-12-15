@@ -351,3 +351,114 @@ class TestRawRecordSignatures:
 
         assert is_valid is False
         assert "missing 'data' field" in error
+
+
+class TestKnownNotarySignature:
+    """A signature by the other Datafund gateway's notary is named, not
+    reported as a plain signer mismatch, and still fails (#320)."""
+
+    # No test can sign with the real notary keys, so the table is replaced by
+    # two test keys, as in the SDK's tests (#269)
+    STAGING_KEY = "0x" + "51" * 32
+    PRODUCTION_KEY = "0x" + "50" * 32
+    UNKNOWN_KEY = "0x" + "55" * 32
+    DATA = {"content": "test"}
+
+    @pytest.fixture(autouse=True)
+    def _known(self, monkeypatch):
+        from swarm_provenance_cli.core import notary_utils
+        # raising=False: without the table (before #320) the tests fail on
+        # their assertions, not in this fixture
+        monkeypatch.setattr(notary_utils, "KNOWN_NOTARIES", {
+            "production": Account.from_key(self.PRODUCTION_KEY).address,
+            "staging": Account.from_key(self.STAGING_KEY).address,
+        }, raising=False)
+
+    def _addr(self, key):
+        return Account.from_key(key).address
+
+    def test_the_table_has_the_published_notary_addresses(self, monkeypatch):
+        monkeypatch.undo()
+        from swarm_provenance_cli.core.notary_utils import KNOWN_NOTARIES, known_notary
+        # The same addresses as the SDK's src/notaries.ts
+        assert KNOWN_NOTARIES == {
+            "production": "0x085656cBb5548B07295d2FeBD2fFCEe596c3c63A",
+            "staging": "0x54e5e8477D2352dFBCab55B0306bA77038074670",
+        }
+        assert known_notary("0x085656CBB5548B07295D2FEBD2FFCEE596C3C63A") == "production"
+        assert known_notary("0x54e5e8477d2352dfbcab55b0306ba77038074670") == "staging"
+        assert known_notary("0x0000000000000000000000000000000000000001") is None
+        assert known_notary(None) is None
+
+    def test_staging_signed_checked_against_production(self):
+        document = create_signed_document(self.DATA, self.STAGING_KEY)
+        staging = self._addr(self.STAGING_KEY).lower()
+        production = self._addr(self.PRODUCTION_KEY)
+
+        is_valid, error = verify_notary_signature(document, production)
+
+        assert is_valid is False
+        assert error == (
+            f"Signed by the staging gateway notary ({staging}), not by the expected notary, "
+            f"the production gateway notary ({production.lower()}). The signature is valid for "
+            f"that notary. Pass {staging} as the expected signer to accept it.")
+
+    def test_production_signed_checked_against_staging(self):
+        document = create_signed_document(self.DATA, self.PRODUCTION_KEY)
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        is_valid, error = verify_notary_signature(document, self._addr(self.STAGING_KEY))
+
+        assert is_valid is False
+        assert error.startswith(f"Signed by the production gateway notary ({production}), "
+                                "not by the expected notary, the staging gateway notary (")
+
+    def test_wording_follows_the_callers_description(self):
+        document = create_signed_document(self.DATA, self.STAGING_KEY)
+        staging = self._addr(self.STAGING_KEY).lower()
+        other = "0x" + "AB" * 20  # not a known notary: no name after the description
+
+        is_valid, error = verify_notary_signature(
+            document, other, expected_label="the notary set in --notary-address",
+            accept_hint="Set --notary-address to {address} to accept it.")
+
+        assert is_valid is False
+        assert error == (
+            f"Signed by the staging gateway notary ({staging}), not by the notary set in "
+            f"--notary-address ({other.lower()}). The signature is valid for that notary. "
+            f"Set --notary-address to {staging} to accept it.")
+
+    def test_pinned_to_the_signing_notary_passes(self):
+        document = create_signed_document(self.DATA, self.STAGING_KEY)
+        assert verify_notary_signature(document, self._addr(self.STAGING_KEY)) == (True, None)
+
+    def test_unknown_signer_message_is_unchanged(self):
+        document = create_signed_document(self.DATA, self.UNKNOWN_KEY)
+        production = self._addr(self.PRODUCTION_KEY)
+
+        is_valid, error = verify_notary_signature(document, production)
+
+        assert is_valid is False
+        assert error == f"Signer mismatch: expected {production}, got {self._addr(self.UNKNOWN_KEY)}"
+
+    def test_known_signer_over_changed_data_is_a_plain_mismatch(self):
+        document = create_signed_document(self.DATA, self.STAGING_KEY)
+        document["data"] = {"content": "changed"}
+        production = self._addr(self.PRODUCTION_KEY)
+
+        is_valid, error = verify_notary_signature(document, production)
+
+        assert is_valid is False
+        assert error == f"Signer mismatch: expected {production}, got {self._addr(self.STAGING_KEY)}"
+
+    def test_known_declared_signer_with_another_keys_signature_is_a_plain_mismatch(self):
+        # Declares the staging notary, but the unknown key signed it
+        document = create_signed_document(self.DATA, self.UNKNOWN_KEY)
+        staging = self._addr(self.STAGING_KEY)
+        document["signatures"][0]["signer"] = staging
+        production = self._addr(self.PRODUCTION_KEY)
+
+        is_valid, error = verify_notary_signature(document, production)
+
+        assert is_valid is False
+        assert error == f"Signer mismatch: expected {production}, got {staging}"

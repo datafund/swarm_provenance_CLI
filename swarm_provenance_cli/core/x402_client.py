@@ -637,7 +637,14 @@ def _requirements_from_header(value) -> Tuple[Optional[X402PaymentRequirements],
         return None, _validation_failure(exc)
 
 
-def parse_payment_required(response_body, headers=None) -> X402PaymentRequirements:
+def _url_hides_parts(gateway_url) -> bool:
+    """Whether a gateway URL has credentials, a path, a query or a fragment to hide (#275)."""
+    from ..chain.redact import redact_gateway_url
+
+    return bool(gateway_url) and redact_gateway_url(gateway_url) != gateway_url
+
+
+def parse_payment_required(response_body, headers=None, gateway_url=None) -> X402PaymentRequirements:
     """
     The payment requirements of an HTTP 402 answer (#248).
 
@@ -650,6 +657,10 @@ def parse_payment_required(response_body, headers=None) -> X402PaymentRequiremen
     Args:
         response_body: The JSON body of the 402 answer, or None.
         headers: The answer's headers (any mapping; names in any case), or None.
+        gateway_url: The gateway that answered. When its URL has something to
+            hide (credentials, path, query), a validation error of the body is
+            described by its failing fields only: its text repeats the body's
+            values, which may echo the gateway path (#275).
 
     Raises:
         PaymentRequiredError: If neither the header nor the body can be used.
@@ -671,7 +682,13 @@ def parse_payment_required(response_body, headers=None) -> X402PaymentRequiremen
             return X402PaymentRequirements.model_validate(payload)
         except Exception as e:
             body_error = e
-    message = f"Failed to parse 402 response: {body_error if body_error is not None else 'no JSON body'}"
+    if body_error is None:
+        described = "no JSON body"
+    elif isinstance(body_error, ValidationError) and _url_hides_parts(gateway_url):
+        described = _validation_failure(body_error)
+    else:
+        described = body_error
+    message = f"Failed to parse 402 response: {described}"
     if header_failure is not None:
         # Raised outside the except block, chained to the body's error only:
         # nothing attached to it carries the header's value.
@@ -834,7 +851,7 @@ class X402Client:
         self._domain_validated = True
         return True
 
-    def parse_402_response(self, response_body: dict, headers=None) -> X402PaymentRequirements:
+    def parse_402_response(self, response_body: dict, headers=None, gateway_url=None) -> X402PaymentRequirements:
         """
         Parse an HTTP 402 response to extract payment requirements.
 
@@ -844,6 +861,7 @@ class X402Client:
         Args:
             response_body: The JSON body from a 402 response.
             headers: The response headers, for the PAYMENT-REQUIRED header.
+            gateway_url: The gateway that answered (see parse_payment_required).
 
         Returns:
             X402PaymentRequirements with accepted payment options.
@@ -851,7 +869,7 @@ class X402Client:
         Raises:
             PaymentRequiredError: If response format is invalid.
         """
-        return parse_payment_required(response_body, headers)
+        return parse_payment_required(response_body, headers, gateway_url=gateway_url)
 
     def payable_requirements(
         self, requirements: X402PaymentRequirements, response_body

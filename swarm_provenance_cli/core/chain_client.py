@@ -516,7 +516,7 @@ class ChainClient:
     """High-level client for DataProvenance smart contract operations.
 
     Wraps provider, wallet, and contract into a single interface for
-    anchoring Swarm hashes on-chain, recording transformations and access,
+    anchoring data hashes on-chain, recording transformations and access,
     and querying provenance records.
     """
 
@@ -1461,12 +1461,13 @@ class ChainClient:
         verbose: bool = False,
     ) -> AnchorResult:
         """
-        Anchor a Swarm hash on-chain by registering it in the DataProvenance contract.
+        Anchor a data hash on-chain by registering it in the DataProvenance contract.
 
         Args:
-            swarm_hash: Swarm reference hash (64 hex chars).
+            swarm_hash: Data hash, the SHA-256 of the content (64 hex chars),
+                used as the record key. Any 64-hex value is accepted.
             data_type: Data type/category (max 64 chars, default 'swarm-provenance').
-            storage_ref: Optional storage reference (e.g. Swarm hash) to link
+            storage_ref: Optional Swarm reference (storage reference) to link
                 bidirectionally with the data hash.
             verbose: Enable debug output.
 
@@ -1549,15 +1550,15 @@ class ChainClient:
         verbose: bool = False,
     ) -> AnchorResult:
         """
-        Anchor a Swarm hash on behalf of another owner.
+        Anchor a data hash on behalf of another owner.
 
         Caller must be an authorized delegate of the owner.
 
         Args:
-            swarm_hash: Swarm reference hash.
+            swarm_hash: Data hash (SHA-256 of the content), the record key.
             owner: Address of the actual data owner.
             data_type: Data type/category.
-            storage_ref: Optional storage reference to link with the data hash.
+            storage_ref: Optional Swarm reference to link with the data hash.
             verbose: Enable debug output.
 
         Returns:
@@ -1621,12 +1622,12 @@ class ChainClient:
         verbose: bool = False,
     ) -> AnchorResult:
         """
-        Anchor multiple Swarm hashes in a single transaction.
+        Anchor multiple data hashes in a single transaction.
 
         Args:
-            swarm_hashes: List of Swarm reference hashes.
+            swarm_hashes: List of data hashes (SHA-256 of each content).
             data_types: List of data type strings (same length).
-            storage_refs: Optional list of storage references (same length).
+            storage_refs: Optional list of Swarm references (same length).
             verbose: Enable debug output.
 
         Returns:
@@ -1669,7 +1670,7 @@ class ChainClient:
 
         Args:
             data_hash: Registered data hash (64 hex chars).
-            storage_ref: Storage reference to link (e.g. Swarm hash, 64 hex chars).
+            storage_ref: Swarm reference to link (64 hex chars).
             verbose: Enable debug output.
 
         Returns:
@@ -1703,10 +1704,10 @@ class ChainClient:
         verbose: bool = False,
     ) -> ChainProvenanceRecord:
         """
-        Look up a provenance record by its storage reference.
+        Look up a provenance record by its Swarm reference (storage reference).
 
         Args:
-            storage_ref: Storage reference hash (64 hex chars).
+            storage_ref: Swarm reference (64 hex chars).
             verbose: Enable debug output.
 
         Returns:
@@ -1955,7 +1956,7 @@ class ChainClient:
         Record that data was accessed.
 
         Args:
-            swarm_hash: Hash of the accessed data.
+            swarm_hash: Data hash (SHA-256 of the content) of the accessed data.
             verbose: Enable debug output.
 
         Returns:
@@ -2026,7 +2027,7 @@ class ChainClient:
         Set the status of a registered data hash.
 
         Args:
-            swarm_hash: Hash of the data.
+            swarm_hash: Data hash (SHA-256 of the content).
             status: New status (0=ACTIVE, 1=RESTRICTED, 2=DELETED).
             verbose: Enable debug output.
 
@@ -2106,7 +2107,7 @@ class ChainClient:
         Transfer ownership of a data hash to a new address.
 
         Args:
-            swarm_hash: Hash of the data.
+            swarm_hash: Data hash (SHA-256 of the content).
             new_owner: Address of the new owner.
             verbose: Enable debug output.
 
@@ -2234,10 +2235,10 @@ class ChainClient:
         verbose: bool = False,
     ) -> ChainProvenanceRecord:
         """
-        Get the on-chain provenance record for a Swarm hash.
+        Get the on-chain provenance record for a data hash.
 
         Args:
-            swarm_hash: Swarm reference hash.
+            swarm_hash: Data hash (SHA-256 of the content).
             verbose: Enable debug output.
 
         Returns:
@@ -2323,20 +2324,62 @@ class ChainClient:
         )
 
     @_read_method
+    def get_parents(
+        self,
+        swarm_hash: str,
+        verbose: bool = False,
+    ) -> Optional[List[str]]:
+        """
+        Read the hashes a data hash was derived from (#316).
+
+        Uses the contract's ``getTransformationParents`` state read
+        (contract v2 and later): one read, plus the version check, which is
+        cached per client. A transform child has one parent, a merge child
+        has one per source, and a record that was not derived has none.
+
+        Args:
+            swarm_hash: Data hash (SHA-256 of the content).
+            verbose: Enable debug output.
+
+        Returns:
+            Parent hashes as lower-case hex without 0x, in contract order and
+            without duplicates. None when they were not read: a contract
+            without ``getTransformationParents`` (v1), where only an event
+            scan could find them.
+
+        Raises:
+            ChainConnectionError: If the read fails on every RPC.
+            ChainError: If another read error occurs.
+        """
+        logger.debug("Get parents: hash=%s", swarm_hash)
+        self._check_read_contract_code()
+        if not self._contract.supports_transformation_links():
+            logger.debug("Contract has no transformation links: parents not read")
+            return None
+        parents = [
+            p.hex() if isinstance(p, bytes) else str(p)
+            for p in self._contract.get_transformation_parents(swarm_hash)
+        ]
+        parents = list(dict.fromkeys(parents))
+        if verbose:
+            print(f"DEBUG: Parents: {len(parents)}")
+        return parents
+
+    @_read_method
     def verify(
         self,
         swarm_hash: str,
         verbose: bool = False,
     ) -> bool:
         """
-        Verify that a Swarm hash is registered on-chain.
+        Verify that a data hash is registered on-chain.
 
         This checks registration only: a RESTRICTED or DELETED record, or
         one owned by any address, still returns True. Use get() to check
         the record's status and owner.
 
         Args:
-            swarm_hash: Swarm reference hash.
+            swarm_hash: Data hash (SHA-256 of the content).
             verbose: Enable debug output.
 
         Returns:
@@ -2435,7 +2478,7 @@ class ChainClient:
         returning the nodes reached so far (#170, #230, #231).
 
         Args:
-            swarm_hash: Starting Swarm reference hash.
+            swarm_hash: Starting data hash.
             max_depth: Maximum traversal depth, 0 to 50 (0 returns the start
                 node only). None means the default of 10. Nodes at
                 max_depth are returned but not expanded: their ``parents``

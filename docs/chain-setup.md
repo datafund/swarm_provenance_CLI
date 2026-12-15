@@ -4,14 +4,21 @@ This guide walks you through setting up on-chain provenance anchoring for the Sw
 
 ## What is blockchain anchoring?
 
-Blockchain anchoring registers Swarm hashes on the **DataProvenance smart contract** (Base chain), providing:
+Blockchain anchoring registers data hashes on the **DataProvenance smart contract** (Base chain), providing:
 
 - **Immutable proof** that data was registered at a specific time
 - **Ownership tracking** tied to an Ethereum address
 - **Transformation lineage** linking original data to derived versions
 - **Access logging** recording who accessed what data
 
-Once a Swarm hash is anchored on-chain, anyone can independently verify its registration, ownership, and history.
+Once a data hash is anchored on-chain, anyone can independently verify its registration, ownership, and history.
+
+### Data hash and Swarm reference
+
+- **Data hash**: the SHA-256 of the content. It is the key of the on-chain record, and the value that `chain anchor`, `get`, `verify`, `access`, `status` and `transfer` take. For a file you upload, run `shasum -a 256 <file>` (macOS) or `sha256sum <file>` (Linux) and take the first field. `upload --verbose` prints the same value on its `SHA256 Hash:` line; it is the `content_hash` of the stored document, and the value that the SDK and the dataprovenance app anchor for the same file. The `Data hash:` line of a notary signature is a different value: do not anchor it.
+- **Swarm reference**: the Swarm content address that `upload` prints. Link it to the data hash with `chain anchor --storage-ref` (or later with `chain set-storage-ref`), and find the data hash again with `chain lookup <Swarm reference>`.
+
+`chain anchor` accepts any 64-hex value as the key, so records that were anchored with a Swarm reference as the key can still be read by that reference.
 
 ### How it works
 
@@ -169,13 +176,14 @@ swarm-prov-upload chain balance
 ### Basic anchoring
 
 ```bash
-# Anchor a Swarm hash on-chain
-swarm-prov-upload chain anchor <swarm_hash>
+# Anchor a data hash on-chain, with the Swarm reference linked
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_reference>
 
 # Output:
 # Anchored successfully!
 #   Hash:    a028d937...
 #   Type:    swarm-provenance
+#   Storage: b5d4ea76...
 #   Tx:      0xbb...
 #   Block:   12345679
 #   Gas:     95000
@@ -189,14 +197,14 @@ swarm-prov-upload chain anchor <swarm_hash>
 # The output shows the record's status (ACTIVE, RESTRICTED or DELETED) and owner.
 # "Verified:" means ACTIVE. A RESTRICTED or DELETED record prints
 # "Anchored on-chain (status: DELETED): ..." and still exits 0.
-swarm-prov-upload chain verify <swarm_hash>
+swarm-prov-upload chain verify <data_hash>
 
 # Also require an ACTIVE record and a given owner (exit code 1 if either differs).
 # The owner is compared without regard to case or checksum.
-swarm-prov-upload chain verify <swarm_hash> --require-active --owner 0xYourAddress
+swarm-prov-upload chain verify <data_hash> --require-active --owner 0xYourAddress
 
 # Get the full provenance record
-swarm-prov-upload chain get <swarm_hash>
+swarm-prov-upload chain get <data_hash>
 ```
 
 ### End-to-end workflow: Upload + anchor + verify
@@ -204,16 +212,21 @@ swarm-prov-upload chain get <swarm_hash>
 ```bash
 # 1. Upload data to Swarm
 swarm-prov-upload upload --file data.txt
-# Output: Swarm Reference Hash: abc123...
+# Output: Swarm Reference Hash: abc123...  (the Swarm reference)
 
-# 2. Anchor the Swarm hash on-chain
-swarm-prov-upload chain anchor abc123...
+# 2. Compute the data hash: the SHA-256 of the file
+shasum -a 256 data.txt        # or: sha256sum data.txt
+# Output: 9f86d081...  data.txt  (the data hash)
 
-# 3. Later: verify the data is anchored
-swarm-prov-upload chain verify abc123...
+# 3. Anchor the data hash on-chain, with the Swarm reference linked
+swarm-prov-upload chain anchor 9f86d081... --storage-ref abc123...
 
-# 4. Get full provenance record
-swarm-prov-upload chain get abc123... --json
+# 4. Later: verify the data is anchored
+swarm-prov-upload chain verify 9f86d081...
+
+# 5. Get full provenance record, or find it by the Swarm reference
+swarm-prov-upload chain get 9f86d081... --json
+swarm-prov-upload chain lookup abc123...
 ```
 
 ## Common operations
@@ -254,7 +267,7 @@ Trace data lineage back through transformations:
 # Get full provenance record
 swarm-prov-upload chain get <hash>
 
-# Walk the full transformation chain (follows links to root)
+# Walk the full transformation chain (follows links to parents and children)
 swarm-prov-upload chain get <hash> --follow
 
 # Limit traversal depth (1-50, default 10; new in v0.13.0)
@@ -271,7 +284,7 @@ On contract v2 and later, the walk reads the transformation links from the contr
 Log that data was accessed (idempotent — safe to record multiple times):
 
 ```bash
-swarm-prov-upload chain access <swarm_hash>
+swarm-prov-upload chain access <data_hash>
 ```
 
 ### Anchor with a custom type
@@ -302,7 +315,7 @@ An error document has an `error` code and a `message`, and some codes add fields
 | `invalid_gas_limit` | A chain write would use a `CHAIN_GAS_LIMIT` that is not a whole number of at least 21000 | |
 | `missing_dependencies` | The blockchain extras are not installed | `install` |
 | `connection_failed` | No RPC can be reached | `rpc_url` (redacted) |
-| `not_registered` | The hash (or storage reference) has no on-chain record | `data_hash` or `storage_ref` |
+| `not_registered` | The data hash (or Swarm reference) has no on-chain record | `data_hash` or `storage_ref` |
 | `already_registered` | `chain anchor`: the hash is already anchored | `data_hash`, `owner`, `timestamp`, `data_type` |
 | `transaction_failed` | The transaction reverted or could not be sent | `tx_hash` |
 | `insufficient_funds` | The wallet cannot pay the gas | `wallet_address`, `balance_eth`, `estimated_cost_eth`, `chain` |
@@ -413,7 +426,7 @@ The transaction may have been sent, and the CLI does not know whether it was min
 
 After "nonce too low", the transaction was often not sent: the CLI does not repeat the send, so this answer usually means that another transaction from the same wallet used the nonce first. `chain wait` then waits for the full timeout and reports the transaction as not found (`not_found`, exit 1).
 
-The "Reason" line shows the RPC's answer or the connection error. The CLI prints the transaction hash, the explorer link and the `chain wait` command that resumes the wait (with `--json`, `{"error": "outcome_unknown", "tx_hash": ..., "wait_command": ...}`) and exits 3. Running that `chain wait` command is safe: it sends nothing. Look up the transaction in the explorer, or read the record back with `chain get <data hash>` (the Swarm hash you wrote, not the transaction hash), before you run the command again: running it again can send the write twice and pay gas twice.
+The "Reason" line shows the RPC's answer or the connection error. The CLI prints the transaction hash, the explorer link and the `chain wait` command that resumes the wait (with `--json`, `{"error": "outcome_unknown", "tx_hash": ..., "wait_command": ...}`) and exits 3. Running that `chain wait` command is safe: it sends nothing. Look up the transaction in the explorer, or read the record back with `chain get <data hash>` (the data hash you wrote, not the transaction hash), before you run the command again: running it again can send the write twice and pay gas twice.
 
 If the connection fails before the transaction is sent, the CLI prints "Cannot connect to chain" instead. Nothing was sent in that case.
 

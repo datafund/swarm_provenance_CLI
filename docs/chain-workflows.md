@@ -81,15 +81,17 @@ The complete flow from raw data to on-chain provenance:
    │                        │  2. Buy stamp + upload │                      │
    │                        │───────────────────────>│                      │
    │                        │                        │                      │
-   │                        │  3. Swarm hash         │                      │
+   │                        │  3. Swarm reference    │                      │
    │                        │<───────────────────────│                      │
    │  Swarm Reference:      │                        │                      │
    │  abc123...             │                        │                      │
    │<───────────────────────│                        │                      │
    │                        │                        │                      │
-   │  4. Anchor on-chain    │                        │                      │
-   │  swarm-prov-upload     │                        │                      │
-   │  chain anchor abc123...│                        │                      │
+   │  4. Anchor the data    │                        │                      │
+   │  hash (SHA-256 of      │                        │                      │
+   │  data.txt) on-chain:   │                        │                      │
+   │  chain anchor 9f86...  │                        │                      │
+   │  --storage-ref abc123..│                        │                      │
    │───────────────────────>│                        │                      │
    │                        │  5. Sign + send TX     │                      │
    │                        │─────────────────────────────────────────────> │
@@ -101,7 +103,7 @@ The complete flow from raw data to on-chain provenance:
    │                        │                        │                      │
    │  7. Verify later       │                        │                      │
    │  swarm-prov-upload     │                        │                      │
-   │  chain verify abc123...│                        │                      │
+   │  chain verify 9f86...  │                        │                      │
    │───────────────────────>│                        │                      │
    │                        │  8. Query contract     │                      │
    │                        │  (free, no gas)        │                      │
@@ -117,16 +119,21 @@ The complete flow from raw data to on-chain provenance:
 ```bash
 # 1. Upload to Swarm
 swarm-prov-upload upload --file data.txt
-# Output: Swarm Reference Hash: abc123...
+# Output: Swarm Reference Hash: abc123...  (the Swarm reference)
 
-# 2. Anchor the hash on-chain
-swarm-prov-upload chain anchor abc123...
+# 2. Compute the data hash: the SHA-256 of the file (upload --verbose prints the same value as "SHA256 Hash:")
+shasum -a 256 data.txt        # or: sha256sum data.txt
+# Output: 9f86d081...  data.txt
 
-# 3. Verify anytime later
-swarm-prov-upload chain verify abc123...
+# 3. Anchor the data hash on-chain, with the Swarm reference linked
+swarm-prov-upload chain anchor 9f86d081... --storage-ref abc123...
 
-# 4. Get full provenance record
-swarm-prov-upload chain get abc123... --json
+# 4. Verify anytime later
+swarm-prov-upload chain verify 9f86d081...
+
+# 5. Get full provenance record, or find it by the Swarm reference
+swarm-prov-upload chain get 9f86d081... --json
+swarm-prov-upload chain lookup abc123...
 ```
 
 ## Transformation lineage
@@ -229,9 +236,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
        │  from Swarm              │                              │
        │                          │                              │
        │  Record access           │                              │
-       │  chain access abc123...  │                              │
+       │  chain access 9f86d0...  │                              │
        │─────────────────────────>│                              │
-       │                          │  recordAccess(abc123, 0xA)   │
+       │                          │  recordAccess(9f86d0, 0xA)   │
        │                          │  (sign + send tx)            │
        │                          │─────────────────────────────>│
        │                          │                              │  Stored:
@@ -242,9 +249,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
 
   Data Consumer B                 │                              │
        │                          │                              │
-       │  chain access abc123...  │                              │
+       │  chain access 9f86d0...  │                              │
        │─────────────────────────>│                              │
-       │                          │  recordAccess(abc123, 0xB)   │
+       │                          │  recordAccess(9f86d0, 0xB)   │
        │                          │─────────────────────────────>│
        │                          │                              │  Stored:
        │                          │  TX receipt                  │  accessors += [0xB]
@@ -255,9 +262,9 @@ Record and audit who accessed what data. Each access call is a transaction, crea
   Data Owner                      │                              │
        │                          │                              │
        │  Audit: who accessed?    │                              │
-       │  chain get abc123...     │                              │
+       │  chain get 9f86d0...     │                              │
        │─────────────────────────>│                              │
-       │                          │  getDataRecord(abc123)       │
+       │                          │  getDataRecord(9f86d0)       │
        │                          │  (free read, no gas)         │
        │                          │─────────────────────────────>│
        │                          │                              │
@@ -278,10 +285,10 @@ Record and audit who accessed what data. Each access call is a transaction, crea
 **CLI commands:**
 ```bash
 # Record that you accessed data
-swarm-prov-upload chain access abc123...
+swarm-prov-upload chain access 9f86d0...
 
 # Audit: see who accessed the data
-swarm-prov-upload chain get abc123...
+swarm-prov-upload chain get 9f86d0...
 # Output includes:
 #   Accessors (2):
 #     - 0x742d...fE00
@@ -336,12 +343,12 @@ Data goes through lifecycle states. Status changes are recorded on-chain.
 **CLI commands:**
 ```bash
 # Query current status
-swarm-prov-upload chain status abc123...
+swarm-prov-upload chain status 9f86d0...
 
 # Set status
-swarm-prov-upload chain status abc123... --set restricted
-swarm-prov-upload chain status abc123... --set deleted
-swarm-prov-upload chain status abc123... --set active
+swarm-prov-upload chain status 9f86d0... --set restricted
+swarm-prov-upload chain status 9f86d0... --set deleted
+swarm-prov-upload chain status 9f86d0... --set active
 ```
 
 **Python API:**
@@ -351,13 +358,13 @@ from swarm_provenance_cli.core.chain_client import ChainClient
 client = ChainClient()
 
 # Restrict access
-client.set_status("abc123...", status=1)  # RESTRICTED
+client.set_status("9f86d0...", status=1)  # RESTRICTED
 
 # Logically delete
-client.set_status("abc123...", status=2)  # DELETED
+client.set_status("9f86d0...", status=2)  # DELETED
 
 # Reactivate
-client.set_status("abc123...", status=0)  # ACTIVE
+client.set_status("9f86d0...", status=0)  # ACTIVE
 ```
 
 ## Ownership and delegation
@@ -407,10 +414,10 @@ client.set_status("abc123...", status=0)  # ACTIVE
 swarm-prov-upload chain delegate 0xBob... --authorize
 
 # Bob anchors on behalf of Alice
-swarm-prov-upload chain anchor abc123... --owner 0xAlice...
+swarm-prov-upload chain anchor <data_hash> --owner 0xAlice...
 
 # Transfer ownership to Carol
-swarm-prov-upload chain transfer abc123... --to 0xCarol...
+swarm-prov-upload chain transfer <data_hash> --to 0xCarol...
 
 # Revoke Bob's delegation
 swarm-prov-upload chain delegate 0xBob... --revoke
@@ -428,11 +435,11 @@ alice_client.set_delegate("0xBob...", authorized=True)
 
 # Bob anchors on behalf of Alice
 bob_client = ChainClient(private_key="0xBob_key...")
-bob_client.anchor_for("abc123...", owner="0xAlice...")
+bob_client.anchor_for("9f86d0...", owner="0xAlice...")
 # Record shows owner = 0xAlice, not 0xBob
 
 # Transfer ownership to Carol
-alice_client.transfer_ownership("abc123...", new_owner="0xCarol...")
+alice_client.transfer_ownership("9f86d0...", new_owner="0xCarol...")
 
 # Revoke Bob's delegation
 alice_client.set_delegate("0xBob...", authorized=False)
@@ -609,6 +616,55 @@ The `--follow` flag on `chain get` walks the full transformation chain using bre
 - Cycles are detected and skipped (visited set prevents infinite loops)
 - The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain. New in v0.13.0.
 - Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`. New in v0.13.0.
+- The walk follows links in both directions: to the records derived from a record and to the records it was derived from. So the list can hold parents, children, and other sources of a child (co-sources). The table labels each record by its relation to the queried record, not by its position ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)); see [Reading the --follow table](#reading-the---follow-table).
+
+### Reading the --follow table
+
+Each record's label gives its relation to the queried record `[1]`, from the transformation links that the walk read. Each record also lists its links: `Derived from` (the records it was made from) and `Derived into` (the records made from it), with the description recorded for each transformation.
+
+| Label | Meaning |
+|-------|---------|
+| `Queried` | The hash you passed. |
+| `Parent` | The queried record was derived from this record directly. |
+| `Ancestor` | The queried record was derived from this record through other records. |
+| `Child` | This record was derived from the queried record directly. |
+| `Descendant` | This record was derived from the queried record through other records. |
+| `Ancestor and descendant (cycle)` | The links form a cycle through both records. |
+| `Co-source of [k]` | Not shown, by the links the walk read, to be an ancestor or descendant of the queried record, but a direct source of record `k`, which was derived from the queried record. For example, another input of a merge. |
+| `Also derived from [k]` | Not shown, by the links the walk read, to be an ancestor or descendant of the queried record, but derived directly from record `k`, an ancestor of the queried record. For example, another output of the queried record's parent. |
+| `Related via [k]` | None of the above is shown by the links the walk read. Record `k` is the first listed record it has a link with. |
+
+A label states only what the links read by the walk show. Records at the depth limit are not expanded: their `Derived from` line says `not read (depth limit)`. A link to a record that the walk did not reach is marked `(not walked)`. Because their parents are not read, records at the depth limit can hide ancestry: a record labelled `Co-source of [k]`, `Also derived from [k]` or `Related via [k]` may still be an ancestor or descendant of the queried record through links the walk did not read. A larger `--depth` may turn such a label into `Ancestor` or `Descendant`.
+
+Example: `raw` was transformed into `cleaned`, then `cleaned`, `analyze.py` and `environment.txt` were merged into `summary`. Querying `cleaned`:
+
+```
+Provenance Chain (5 records):
+═══════════════════════════════════
+Labels give each record's relation to the queried record [1], as shown by the links read (a larger --depth can reveal more); "Derived from" and "Derived into" list its recorded transformations.
+
+┌─── [1] Queried ───
+│  Hash:   (cleaned)
+│  ...
+│  Derived from: [3] (raw): clean
+│  Derived into: [2] (summary): analyze
+└────────────────────────────
+
+┌─── [2] Child ───
+│  Hash:   (summary)
+│  ...
+│  Derived from: [1] (cleaned): analyze
+│                [4] (analyze.py): analyze
+│                [5] (environment.txt): analyze
+│  Derived into: none
+└────────────────────────────
+
+┌─── [3] Parent ───            (raw)
+┌─── [4] Co-source of [2] ───  (analyze.py)
+┌─── [5] Co-source of [2] ───  (environment.txt)
+```
+
+Before [#316](https://github.com/datafund/swarm_provenance_CLI/issues/316), the table labelled record `[1]` "Original" and every other record "Derived", so in this example the parent `raw` was labelled "Derived".
 
 **CLI commands:**
 ```bash
@@ -618,11 +674,15 @@ swarm-prov-upload chain get aaa... --follow
 # Limit to 2 levels
 swarm-prov-upload chain get aaa... --follow --depth 2
 
-# JSON output includes the chain array, "depth" (the number of records in the chain) and "root" (the hash you passed)
+# JSON output includes the chain array, "count" (the number of records in the chain) and "root" (the hash you passed)
 swarm-prov-upload chain get aaa... --follow --json
-# Output: {"chain": [...], "depth": 4, "root": "aaa..."}
+# Output: {"chain": [...], "count": 4, "depth": 4, "root": "aaa..."}
 # Each record in "chain" has "parents": [...], or null at the depth limit
 ```
+
+In `--follow --json` output, `count` is the number of records. `depth` has the same value: it is a deprecated alias of `count`, kept for existing scripts, and is not a path length. Use `count`. `count` is new, and `depth` deprecated, after v0.14.0 ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)).
+
+`chain get <hash> --json` without `--follow` also fills `parents`, after v0.14.0 ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)): one hash for a transform, one per source for a merge, and `[]` for a record that was not derived. This costs one extra contract read. If that read fails, the command still prints the record with `"parents": null`, prints a warning on stderr, and exits 0. `null` there means the parents were not read; it never means "no parents". The text output of `chain get <hash>` does not read parents.
 
 ## Error recovery
 

@@ -394,11 +394,11 @@ class ChainTransformation(BaseModel):
 
 class ChainProvenanceRecord(BaseModel):
     """On-chain provenance record for a data hash."""
-    data_hash: str = Field(description="Swarm reference hash (bytes32 hex)")
+    data_hash: str = Field(description="Data hash, the record key (bytes32 hex)")
     owner: str = Field(description="Ethereum address of data owner")
     timestamp: int = Field(description="Unix timestamp when registered")
     data_type: str = Field(description="Type/category of the data")
-    storage_ref: Optional[str] = Field(default=None, description="Storage reference (e.g. Swarm hash)")
+    storage_ref: Optional[str] = Field(default=None, description="Swarm reference linked as storage reference")
     status: DataStatusEnum = Field(description="Current data status")
     accessors: List[str] = Field(default_factory=list, description="Addresses that accessed this data")
     transformations: List[ChainTransformation] = Field(
@@ -407,22 +407,24 @@ class ChainProvenanceRecord(BaseModel):
     parents: Optional[List[str]] = Field(
         default=None,
         description=(
-            "Hashes this data was derived from, filled by a provenance chain walk. "
-            "None when the node was not expanded (at the depth limit, or a single record read)"
+            "Hashes this data was derived from, filled by a provenance chain walk "
+            "or by ChainClient.get_parents(). None when not read: a node at the depth "
+            "limit, a plain ChainClient.get() read, or a parent read that failed or "
+            "is not supported (contract v1)"
         ),
     )
 
 
 class AnchorResult(BaseModel):
-    """Result from anchoring a Swarm hash on-chain."""
+    """Result from anchoring a data hash on-chain."""
     tx_hash: str = Field(description="Transaction hash")
     block_number: int = Field(description="Block number containing the transaction")
     gas_used: int = Field(description="Gas consumed by the transaction")
     explorer_url: Optional[str] = Field(default=None, description="Block explorer URL for the transaction")
-    swarm_hash: str = Field(description="The anchored Swarm reference hash")
+    swarm_hash: str = Field(description="The anchored data hash (record key)")
     data_type: str = Field(description="Data type registered on-chain")
     owner: str = Field(description="Owner address of the registered data")
-    storage_ref: Optional[str] = Field(default=None, description="Storage reference linked during anchoring")
+    storage_ref: Optional[str] = Field(default=None, description="Swarm reference linked during anchoring")
 
 
 class TransformResult(BaseModel):
@@ -454,7 +456,7 @@ class AccessResult(BaseModel):
     block_number: int = Field(description="Block number containing the transaction")
     gas_used: int = Field(description="Gas consumed by the transaction")
     explorer_url: Optional[str] = Field(default=None, description="Block explorer URL for the transaction")
-    swarm_hash: str = Field(description="The accessed Swarm reference hash")
+    swarm_hash: str = Field(description="The accessed data hash")
     accessor: str = Field(description="Address of the accessor")
 
 

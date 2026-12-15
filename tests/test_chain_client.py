@@ -2764,6 +2764,56 @@ def _mock_v2_graph(mock_chain_deps, children, registered=None, fail=None):
     functions.getTransformationParents = get_parents
 
 
+class TestGetParents:
+    """ChainClient.get_parents reads a record's parents for a single read (#316)."""
+
+    def _client(self, mock_chain_deps, children, **kwargs):
+        from swarm_provenance_cli.core.chain_client import ChainClient
+
+        _mock_v2_graph(mock_chain_deps, children, **kwargs)
+        return ChainClient(chain="base-sepolia")
+
+    def test_merge_child_has_every_source(self, mock_chain_deps):
+        a, b, c, m = _hex_hash(1), _hex_hash(2), _hex_hash(3), _hex_hash(4)
+        client = self._client(mock_chain_deps, {a: [m], b: [m], c: [m]})
+        assert client.get_parents(m) == [a, b, c]
+
+    def test_transform_child_and_root(self, mock_chain_deps):
+        a, b = _hex_hash(1), _hex_hash(2)
+        client = self._client(mock_chain_deps, {a: [b]})
+        assert client.get_parents("0x" + b.upper()) == [a]
+        assert client.get_parents(a) == []
+
+    def test_duplicates_removed_in_order(self, mock_chain_deps):
+        a, b, m = _hex_hash(1), _hex_hash(2), _hex_hash(3)
+        client = self._client(mock_chain_deps, {b: [m], a: [m]})
+        mock_chain_deps["contract"].functions.getTransformationParents = lambda h: MagicMock(
+            call=MagicMock(return_value=[bytes.fromhex(b), bytes.fromhex(a), bytes.fromhex(b)]))
+        assert client.get_parents(m) == [b, a]
+
+    def test_v1_contract_returns_none_without_reading(self, mock_chain_deps):
+        """No getTransformationParents (v1): parents are not read, so None, not []."""
+        a = _hex_hash(1)
+        client = self._client(mock_chain_deps, {a: []})
+        client._contract._supports_v2 = False
+        client._contract.get_transformation_parents = MagicMock()
+        assert client.get_parents(a) is None
+        client._contract.get_transformation_parents.assert_not_called()
+
+    def test_rpc_failure_raises_chain_connection_error(self, mock_chain_deps):
+        """A transport failure is a ChainConnectionError, never an empty list."""
+        import requests
+
+        a, b = _hex_hash(1), _hex_hash(2)
+        client = self._client(
+            mock_chain_deps, {a: [b]},
+            fail={("getTransformationParents", b):
+                  requests.exceptions.ConnectionError("connection refused")},
+        )
+        with pytest.raises(ChainConnectionError):
+            client.get_parents(b)
+
+
 class TestProvenanceChainFailClosed:
     """A read error during traversal fails the whole walk (#170)."""
 

@@ -71,12 +71,36 @@ The Swarm Provenance Uploader is a Python CLI toolkit that wraps provenance data
 ## Development commands
 
 ### Setup
+`uv.lock` holds the exact dependency versions that CI tests, for Python 3.9 to 3.13 and every extra (#308). With [uv](https://docs.astral.sh/uv/), install those versions:
+```bash
+uv sync --all-extras          # creates .venv and installs the project (editable) with every extra
+source .venv/bin/activate
+cp .env.example .env
+```
+`uv sync --locked --all-extras` also fails when `uv.lock` is out of date with `pyproject.toml`. Use `--extra testing` instead of `--all-extras` for the test tools only.
+
+Without uv, pip installs the newest versions that `pyproject.toml` allows, which can differ from the locked ones:
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 cp .env.example .env
 pip install -e .[testing]
 ```
+
+### Dependencies and the lockfile
+- The version ranges stay in `pyproject.toml`, and the published package uses only those. `uv.lock` is for development, CI and the release build.
+- After you change a dependency in `pyproject.toml`, run `uv lock` and commit `uv.lock`. CI's `Lock check` job runs `uv lock --check` and fails when they differ.
+- `uv lock --upgrade` moves every locked package to the newest version that the ranges allow; `uv lock --upgrade-package NAME` moves one package.
+- The `release` dependency group in `pyproject.toml` holds the release build tools: build, twine and setuptools. They are locked too, and the group is not part of the published package.
+- CI's `Dependency audit` job runs pip-audit on the locked versions. pip-audit checks only the lock entries whose environment markers match the Python and the system it runs on, so the job runs it once for each Python resolution in the lock. A known advisory in the Python 3.10, 3.11 or 3.13 resolution fails the job. The Python 3.9 resolution is audited with pip-audit 2.9.0, the last release that runs on Python 3.9, and reported as warnings only: on Python 3.9, aiohttp, multidict, pytest, python-dotenv, requests and urllib3 are at versions with known advisories, because their fixed versions need Python 3.10 or later.
+- The CI runners are Linux, so lock entries for Windows only (colorama, pywin32 and pywin32-ctypes) are not audited.
+- To run the audit yourself:
+  ```bash
+  uv export --frozen --all-extras --all-groups --no-emit-project --format requirements-txt -o /tmp/locked.txt
+  for py in 3.10 3.11 3.13; do
+    uvx --python "$py" --from pip-audit==2.10.1 pip-audit --strict -r /tmp/locked.txt --require-hashes --disable-pip
+  done
+  ```
 
 After pulling the package rename (#112), clean up an existing checkout: run `rm -rf swarm_provenance_uploader` (git leaves its ignored `__pycache__` bytecode directories behind), run `pip uninstall swarm-provenance-uploader` if the environment has an install from before 0.13.0, and run `pip install -e ".[x402,blockchain,testing]"` again. An editable install made before the rename keeps an import finder and a `swarm-prov-upload` script that point at the old package.
 
@@ -88,8 +112,12 @@ pytest
 # Run only unit tests (what CI runs; nothing talks to real services)
 pytest --ignore=tests/test_integration.py -m "not integration"
 
+# The same with the locked versions, without activating .venv
+uv run pytest --ignore=tests/test_integration.py -m "not integration"
+
 # Payment and chain tests need the real signing libraries, or they skip
-pip install -e .[x402,blockchain,testing]
+uv sync --all-extras                        # the locked versions
+pip install -e .[x402,blockchain,testing]   # or with pip
 
 # Run only integration tests (requires real backends). They use the staging
 # gateway unless INTEGRATION_GATEWAY_URL or PROVENANCE_GATEWAY_URL is set; a
@@ -174,19 +202,19 @@ swarm-prov-upload download <hash> --notary-address 0x.. # Pin the expected notar
 
 # Chain commands (optional, requires blockchain dependencies)
 swarm-prov-upload chain balance                                              # Wallet balance and chain info
-swarm-prov-upload chain anchor <hash>                                        # Anchor a Swarm hash on-chain
-swarm-prov-upload chain anchor <hash> --type "dataset"                       # Anchor with custom data type
-swarm-prov-upload chain anchor <hash> --owner <address>                      # Anchor as delegate for owner
-swarm-prov-upload chain anchor <hash> --storage-ref <ref>                    # Anchor with Swarm storage reference
-swarm-prov-upload chain get <hash>                                           # Get on-chain provenance record
-swarm-prov-upload chain get <hash> --follow                                  # Walk transformation chain
-swarm-prov-upload chain get <hash> --follow --depth 3                        # Limit chain walk depth (1-50, default 10)
-swarm-prov-upload chain verify <hash>                                        # Verify hash is anchored (shows status and owner)
-swarm-prov-upload chain verify <hash> --require-active --owner <address>     # Exit 1 unless ACTIVE and owned by <address>
-swarm-prov-upload chain access <hash>                                        # Record data access
-swarm-prov-upload chain status <hash>                                        # Query current status
-swarm-prov-upload chain status <hash> --set restricted                       # Set status (active|restricted|deleted)
-swarm-prov-upload chain transfer <hash> --to <address>                       # Transfer ownership
+swarm-prov-upload chain anchor <data_hash>                                   # Anchor a data hash (SHA-256 of the content) on-chain
+swarm-prov-upload chain anchor <data_hash> --type "dataset"                  # Anchor with custom data type
+swarm-prov-upload chain anchor <data_hash> --owner <address>                 # Anchor as delegate for owner
+swarm-prov-upload chain anchor <data_hash> --storage-ref <swarm_ref>         # Anchor with the Swarm reference linked
+swarm-prov-upload chain get <data_hash>                                      # Get on-chain provenance record
+swarm-prov-upload chain get <data_hash> --follow                             # Walk transformation chain
+swarm-prov-upload chain get <data_hash> --follow --depth 3                   # Limit chain walk depth (1-50, default 10)
+swarm-prov-upload chain verify <data_hash>                                   # Verify hash is anchored (shows status and owner)
+swarm-prov-upload chain verify <data_hash> --require-active --owner <address> # Exit 1 unless ACTIVE and owned by <address>
+swarm-prov-upload chain access <data_hash>                                   # Record data access
+swarm-prov-upload chain status <data_hash>                                   # Query current status
+swarm-prov-upload chain status <data_hash> --set restricted                  # Set status (active|restricted|deleted)
+swarm-prov-upload chain transfer <data_hash> --to <address>                  # Transfer ownership
 swarm-prov-upload chain delegate <address> --authorize                       # Authorize a delegate
 swarm-prov-upload chain delegate <address> --revoke                          # Revoke a delegate
 swarm-prov-upload chain transform <orig> <new> --description "..."           # Record transformation
@@ -195,8 +223,8 @@ swarm-prov-upload chain protect <orig> <new> --description "..."             # C
 swarm-prov-upload chain protect <orig> <new> --anchor-new                    # Protect with auto-anchor
 swarm-prov-upload chain merge <h1> <h2> [<h3>...] <new> --description "..."  # N-to-1 merge transformation
 swarm-prov-upload chain merge <h1> <h2> <new> --type "dataset"               # Merge with custom data type
-swarm-prov-upload chain set-storage-ref <data_hash> <storage_ref>            # Set storage reference (set-once)
-swarm-prov-upload chain lookup <storage_ref>                                 # Look up data hash by storage reference
+swarm-prov-upload chain set-storage-ref <data_hash> <swarm_ref>              # Link a Swarm reference (set-once)
+swarm-prov-upload chain lookup <swarm_ref>                                   # Look up data hash by Swarm reference
 swarm-prov-upload chain wait <tx_hash> --event DataRegistered [--count N]    # Resume a receipt wait (no wallet key; exit 3 if still pending or outcome unknown)
 
 # Collection/manifest upload (directory as Swarm manifest, gateway only)
@@ -221,7 +249,7 @@ The application follows a modular architecture with clear separation of concerns
    - `swarm_client.py`: Client for local Bee node API
    - `x402_client.py`: Client for x402 payment handling (optional)
    - `chain_client.py`: High-level facade for on-chain operations (optional)
-   - `notary_utils.py`: Notary signature verification utilities
+   - `notary_utils.py`: Notary signature verification utilities. `KNOWN_NOTARIES` holds the production and staging gateways' published notary addresses, the same as the SDK's `src/notaries.ts` (#320). A declared signer other than the expected address that is a known notary, with a matching data hash and a signature that recovers to it, gets `known_notary_message()` (the SDK's wording, datafund/swarm_provenance_SDK#269) instead of `Signer mismatch`; still invalid. Callers pass `expected_label` and `accept_hint` for their option names (`download`: `--notary-address`; `notary verify`: `--address`; the `upload --sign` check names `download`)
    - `swarm_verify.py`: Checks content against a Swarm reference from raw chunks (BMT addresses, mantaray manifest, redundancy-aware file tree); used by `download` on the local backend
    - `file_utils.py`: File I/O and encoding utilities
    - `metadata_builder.py`: Metadata construction
@@ -263,7 +291,7 @@ The application follows a modular architecture with clear separation of concerns
 - Wraps ChainProvider + ChainWallet + DataProvenanceContract
 - Write methods: `anchor()`, `anchor_for()`, `batch_anchor()`, `transform()`, `merge_transform()`, `access()`, `batch_access()`, `set_status()`, `transfer_ownership()`, `set_delegate()`, `set_storage_ref()`
 - Read methods: `get()`, `verify()`, `get_provenance_chain()`, `get_by_storage_ref()`, `balance()`, `health_check()`
-- `get_provenance_chain()` fails closed: any read error during the walk raises `ChainConnectionError` (transport), `ChainConfigurationError` (a JSON-RPC error answer; no fallback, #168) or `ChainError` naming the node and depth, never a partial list. `max_depth` is 0 to 50 (default 10); each expanded record has `parents`, and records at the limit have `parents=None` (#170)
+- `get_provenance_chain()` fails closed: any read error during the walk raises `ChainConnectionError` (transport), `ChainConfigurationError` (a JSON-RPC error answer; no fallback, #168) or `ChainError` naming the node and depth, never a partial list. `max_depth` is 0 to 50 (default 10); each expanded record has `parents`, and records at the limit have `parents=None` (#170). The walk follows links both ways, so `chain get --follow` labels records with `_chain_lineage()` (relation to the queried hash, from the read edges) rather than by position, and `--json` has `count` (`depth` is a deprecated alias). `get_parents()` reads one record's parents (None on a v1 contract); `chain get --json` uses it and leaves `parents` null with a stderr warning when it fails (#316)
 - Lazy-loads web3 and eth-account via `blockchain` optional dependency group
 - Targets DataProvenance v4 contract on Base Sepolia (`0x3945aDfd5Df9ab2F5cB4Ca0eb3D4384CC3650322`). The contract repository names its four Base Sepolia deployments v1 to v4 in deployment order; use those names in docs. v1 (`0x9a3c6F47B69211F05891CCb7aD33596290b9fE64`) has only `recordTransformation` of the lineage functions and keeps each link only in the `DataTransformed` event; v2 (`0xD4a724CD7f5C4458cD2d884C2af6f011aC3Af80a`), v3 (`0xb309dDe00819668ac74075813108659d4332D2cC`) and v4 have all five. The table is in docs/chain-setup.md › Contract versions. In code, "v2" and `_supports_v2` mean "has `getTransformationLinks`", which is contract v2 and later. `get_data_record()` decodes only on v3 and v4: on v2 the v4 ABI decode error is raised, and on v1 the `dataRecords()` fallback fails because the bundled ABI declares 6 outputs and v1 returns 5 (#281). Do not document v1 or v2 record reads or walks as working
 - Contract version detection: state-based traversal on contract v2 and later, event cache fallback on v1. `supports_transformation_links()` caches v1 only on a revert (`ContractLogicError`) or an empty result (`BadFunctionCallOutput`) while `eth_getCode` shows code at the address; with no code it raises `ContractCodeNotFoundError` (a `ChainConfigurationError` that `_is_transport_failure` counts, so the fallbacks are tried, since the RPC may not be synced). The pre-send `_check_contract_code()` does the same: an RPC with no code raises `ContractCodeNotFoundError` inside its fallback loop, and only when no RPC is left is it reported as "No contract code at ... wrong contract address or chain. Nothing was sent." The check runs before the send, so no write is repeated. `_build_tx()` and `transform()` (before its probe) call `_check_contract_code()` first, so the switch happens before the build and the whole write runs on one endpoint. The check is cached per endpoint (`_contract_code_checked_url`): `_build_tx()`'s fallback loop and `_send_transaction()`'s `prepare()` run it again after a switch, so a fallback without the code is never signed on. It never runs after the send. Before any RPC call, `_validate_build()` runs the build method with `validate_only=True` (every `build_*_tx` takes it), so bad input is a `ChainValidationError` first; `anchor()`, `anchor_for()` and `transform()` call it before their own code check. Address arguments go through `DataProvenanceContract._validate_address()` (40 hex digits, then `to_checksum_address`, offline), and `build_*_tx` returns `Optional[dict]` (None with `validate_only`). Each operation of `transform()`'s duplicate check (probe, links read, per-node query, event-cache scan) calls `_check_contract_code()` first, and `get_provenance_chain()` calls `_check_read_contract_code()` (same per-endpoint cache, no chain ID read, raw RPC errors left to the read loop) before its reads, so no answer or cache scan from an endpoint without the code is used. `_duplicate_check_error` maps only a ChainConnectionError or a non-ChainError transport failure to ChainConnectionError and returns other ChainErrors unchanged. Any other probe error is raised and not cached; `get_provenance_chain()` wraps one that is neither an RPC failure nor a ChainError as `ChainError`, and `get_provenance_chain()` and `transform()` run the probe through the fallbacks (#230)

@@ -3018,6 +3018,7 @@ class TestChainGetCommand:
             accessors=[],
             transformations=[],
         )
+        mock_client.get_parents.return_value = []
 
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
@@ -3028,6 +3029,7 @@ class TestChainGetCommand:
         output = json.loads(result.stdout)
         assert output["data_hash"] == DUMMY_SWARM_REF
         assert output["status"] == 0  # ACTIVE
+        assert output["parents"] == []
 
     def test_get_with_transformations(self, mocker):
         """Tests chain get shows transformations."""
@@ -4133,8 +4135,10 @@ class TestChainGetFollow:
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
         assert "Provenance Chain (2 records)" in result.stdout
-        assert "Original" in result.stdout
-        assert "Derived" in result.stdout
+        # Labels give the relation to the queried hash, not the position (#316)
+        assert "[1] Queried" in result.stdout
+        assert "Original" not in result.stdout
+        assert "filtered PII" in result.stdout
         mock_client.get_provenance_chain.assert_called_once_with(
             hash_a, max_depth=None, verbose=False
         )
@@ -4283,6 +4287,298 @@ class TestChainGetFollowFailClosed:
         assert output["chain"][0]["parents"] == []
         assert "parents" in output["chain"][1]
         assert output["chain"][1]["parents"] is None
+
+
+def _lineage_hash(n):
+    """A distinct 64-char hex hash for node n."""
+    return f"{n:064x}"
+
+
+def _lineage_records(order, children, unread=(), extra_links=None):
+    """ChainProvenanceRecords for a lineage, in the walk order ``order``.
+
+    ``children`` maps a hash to its child hashes (the full graph). Each
+    record carries its links to all children, with the description
+    "<parent>-><child>", and its parents, except the hashes in ``unread``
+    (records at the depth limit), whose parents is None.
+    """
+    from swarm_provenance_cli.models import (
+        ChainProvenanceRecord, ChainTransformation, DataStatusEnum,
+    )
+
+    parents = {}
+    for parent, kids in children.items():
+        for kid in kids:
+            parents.setdefault(kid, []).append(parent)
+    return [
+        ChainProvenanceRecord(
+            data_hash=h,
+            owner=DUMMY_ADDRESS,
+            timestamp=1700000000,
+            data_type="swarm-provenance",
+            status=DataStatusEnum.ACTIVE,
+            transformations=[
+                ChainTransformation(description=f"{h[-2:]}->{c[-2:]}", new_data_hash=c)
+                for c in children.get(h, [])
+            ],
+            parents=None if h in unread else parents.get(h, []),
+        )
+        for h in order
+    ]
+
+
+class TestChainGetLineageLabels:
+    """chain get --follow labels each record by its relation to the queried hash (#316)."""
+
+    RAW, CLEANED, SUMMARY, ANALYZE, ENV = (_lineage_hash(n) for n in range(1, 6))
+    # The issue's example: raw -> cleaned, then cleaned + analyze.py + environment.txt -> summary
+    EXAMPLE = {RAW: [CLEANED], CLEANED: [SUMMARY], ANALYZE: [SUMMARY], ENV: [SUMMARY]}
+
+    def _run(self, mocker, records, *extra):
+        mock_client = mocker.MagicMock()
+        mock_client.get_provenance_chain.return_value = records
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+        result = runner.invoke(app, ["chain", "get", records[0].data_hash, "--follow", *extra])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        return result
+
+    def _labels(self, mocker, records):
+        """The label of each record, in table order."""
+        output = self._run(mocker, records).stdout
+        found = re.findall(r"^┌─── \[(\d+)\] (.+?) ───$", output, re.M)
+        assert [int(n) for n, _ in found] == list(range(1, len(records) + 1)), output
+        return [label for _, label in found]
+
+    def test_issue_example_from_cleaned_never_calls_a_parent_derived(self, mocker):
+        """Querying cleaned: raw is its Parent, summary its Child, the other sources Co-sources."""
+        records = _lineage_records(
+            [self.CLEANED, self.SUMMARY, self.RAW, self.ANALYZE, self.ENV], self.EXAMPLE)
+        labels = self._labels(mocker, records)
+        assert labels == ["Queried", "Child", "Parent", "Co-source of [2]", "Co-source of [2]"]
+        output = self._run(mocker, records).stdout
+        assert "Derived " not in output.replace("Derived from", "").replace("Derived into", "")
+        assert "Original" not in output
+
+    def test_transform_child_queried_shows_its_parent_as_parent(self, mocker):
+        """A two-record transform queried from the child: the parent is not called Derived."""
+        records = _lineage_records([self.CLEANED, self.RAW], {self.RAW: [self.CLEANED]})
+        assert self._labels(mocker, records) == ["Queried", "Parent"]
+        output = self._run(mocker, records).stdout
+        # The edge and its description are printed on both sides
+        assert f"Derived from: [2] {self.RAW[:12]}...{self.RAW[-8:]}: 01->02" in output
+        assert f"Derived into: [1] {self.CLEANED[:12]}...{self.CLEANED[-8:]}: 01->02" in output
+
+    def test_merge_child_queried_lists_all_sources_as_parents(self, mocker):
+        """A merge child: each source is a Parent, with the edge description."""
+        records = _lineage_records(
+            [self.SUMMARY, self.CLEANED, self.ANALYZE, self.ENV, self.RAW], self.EXAMPLE)
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Parent", "Parent", "Ancestor"]
+        output = self._run(mocker, records).stdout
+        assert "Derived from: [2]" in output
+        assert "               [3]" in output and "               [4]" in output
+
+    def test_co_parent_queried_from_source_side(self, mocker):
+        """Querying analyze.py: summary is its Child, cleaned a Co-source, raw Related via cleaned."""
+        records = _lineage_records(
+            [self.ANALYZE, self.SUMMARY, self.CLEANED, self.ENV, self.RAW], self.EXAMPLE)
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Co-source of [2]", "Co-source of [2]", "Related via [3]"]
+
+    def test_parent_ancestor_child_descendant(self, mocker):
+        """A line g -> p -> q -> c -> d queried at q."""
+        g, p, q, c, d = (_lineage_hash(n) for n in range(10, 15))
+        records = _lineage_records([q, c, p, d, g], {g: [p], p: [q], q: [c], c: [d]})
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Parent", "Descendant", "Ancestor"]
+
+    def test_diamond_direct_edge_wins_over_longer_path(self, mocker):
+        """raw -> a, raw -> b, a + b -> c, and raw -> c: c is a Child of raw."""
+        raw, a, b, c = (_lineage_hash(n) for n in range(20, 24))
+        records = _lineage_records([raw, a, b, c], {raw: [a, b, c], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Child", "Child"]
+        records = _lineage_records([raw, a, b, c], {raw: [a, b], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Child", "Descendant"]
+
+    def test_diamond_queried_from_one_branch(self, mocker):
+        """raw -> a, raw -> b, a + b -> c, queried at a: b feeds c, so it is a Co-source."""
+        raw, a, b, c = (_lineage_hash(n) for n in range(20, 24))
+        records = _lineage_records([a, raw, c, b], {raw: [a, b], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Child", "Co-source of [3]"]
+
+    def test_sibling_is_also_derived_from_the_shared_parent(self, mocker):
+        """raw -> a, raw -> b, queried at a: b is Also derived from raw."""
+        raw, a, b = (_lineage_hash(n) for n in range(30, 33))
+        records = _lineage_records([a, raw, b], {raw: [a, b]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Also derived from [2]"]
+
+    def test_sibling_of_an_ancestor_names_that_ancestor(self, mocker):
+        """g -> p -> q and g -> s, queried at q: s is Also derived from g, not from p."""
+        g, p, q, s = (_lineage_hash(n) for n in range(40, 44))
+        records = _lineage_records([q, p, g, s], {g: [p, s], p: [q]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Ancestor", "Also derived from [3]"]
+
+    def test_co_source_names_the_first_listed_descendant(self, mocker):
+        """x feeds two children of q: its label names the first one listed."""
+        q, c1, c2, x = (_lineage_hash(n) for n in range(50, 54))
+        records = _lineage_records([q, c1, c2, x], {q: [c1, c2], x: [c2, c1]})
+        assert self._labels(mocker, records)[3] == "Co-source of [2]"
+
+    def test_related_via_parent_and_child_edges(self, mocker):
+        """Records outside the line and not next to it are Related via their first listed neighbour."""
+        q, c, x, y, z = (_lineage_hash(n) for n in range(60, 65))
+        # x is a co-source of c; y was derived from x; z is a source of x
+        records = _lineage_records([q, c, x, y, z], {q: [c], x: [c, y], z: [x]})
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Co-source of [2]", "Related via [3]", "Related via [3]"]
+
+    def test_record_without_known_edges_is_related(self, mocker):
+        """A record no known edge connects is only Related (no claimed link)."""
+        q, x = _lineage_hash(70), _lineage_hash(71)
+        records = _lineage_records([q, x], {})
+        assert self._labels(mocker, records) == ["Queried", "Related"]
+
+    def test_cycle_is_labelled_both_ways(self, mocker):
+        """a -> b -> a, queried at a: b is an ancestor and a descendant."""
+        a, b = _lineage_hash(80), _lineage_hash(81)
+        records = _lineage_records([a, b], {a: [b], b: [a]})
+        assert self._labels(mocker, records) == ["Queried", "Ancestor and descendant (cycle)"]
+
+    def test_depth_limit_parents_shown_as_not_read(self, mocker):
+        """At the depth limit parents are not read: shown as such, and the labels still hold.
+
+        y -> q -> c and y -> x; c and x are at the depth limit (parents None).
+        """
+        q, c, x, y = (_lineage_hash(n) for n in range(90, 94))
+        graph = {q: [c], y: [q, x]}
+        records = _lineage_records([q, c, y, x], graph, unread={c, x})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Parent", "Also derived from [3]"]
+        output = self._run(mocker, records).stdout
+        assert output.count("Derived from: not read (depth limit)") == 2
+
+    def test_child_outside_the_walk_is_marked_not_walked(self, mocker):
+        """A link to a record the walk did not reach is printed, marked not walked."""
+        q, c = _lineage_hash(100), _lineage_hash(101)
+        records = _lineage_records([q], {q: [c]})
+        output = self._run(mocker, records).stdout
+        assert f"Derived into: {c[:12]}...{c[-8:]}: 64->65 (not walked)" in output
+        assert "Derived from: none" in output
+
+    def test_legend_above_table(self, mocker):
+        records = _lineage_records([self.CLEANED, self.RAW], {self.RAW: [self.CLEANED]})
+        output = self._run(mocker, records).stdout
+        legend = output.index("relation to the queried record [1]")
+        assert legend < output.index("[1] Queried")
+        # The legend does not claim more than the links read show
+        assert "a larger --depth can reveal more" in output[legend:output.index("[1] Queried")]
+
+    def test_parent_edge_taken_from_parents_list(self, mocker):
+        """A parent edge known only from the child's parents list still makes a Parent.
+
+        p's transformations lack the link to q, but q's parents list p.
+        """
+        p, q = _lineage_hash(110), _lineage_hash(111)
+        records = _lineage_records([q, p], {})
+        records[0].parents = [p]
+        assert self._labels(mocker, records) == ["Queried", "Parent"]
+
+    def test_depth_limit_can_hide_ancestry(self, mocker):
+        """h -> U1 -> U2 -> W -> Q, Q -> c, h -> c, walked with --depth 2.
+
+        The edge U1 -> U2 is not read (U1 and U2 are at the depth limit), so h
+        is only shown to be a co-source of c, though it is Q's ancestor. The
+        label claims less, never something false.
+        """
+        h, u1, u2, w, q, c = (_lineage_hash(n) for n in range(120, 126))
+        graph = {h: [u1, c], u1: [u2], u2: [w], w: [q], q: [c]}
+        records = _lineage_records([q, c, w, h, u2], graph, unread={h, u2})
+        # u1 is not walked, and u2's parent edge (u1 -> u2) is not read
+        labels = self._labels(mocker, records)
+        assert labels == ["Queried", "Child", "Parent", "Co-source of [2]", "Ancestor"]
+
+    def test_json_count_and_deprecated_depth(self, mocker):
+        """--follow --json adds count; depth keeps its old value, the record count."""
+        records = _lineage_records(
+            [self.CLEANED, self.SUMMARY, self.RAW, self.ANALYZE, self.ENV], self.EXAMPLE)
+        output = json.loads(self._run(mocker, records, "--json").stdout)
+        assert output["count"] == 5
+        assert output["depth"] == 5
+        assert output["root"] == self.CLEANED
+        assert output["chain"][0]["parents"] == [self.RAW]
+
+
+class TestChainGetSingleJsonParents:
+    """chain get <hash> --json fills parents with an extra read (#316)."""
+
+    @staticmethod
+    def _record(data_hash):
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
+
+        return ChainProvenanceRecord(
+            data_hash=data_hash, owner=DUMMY_ADDRESS, timestamp=1700000000,
+            data_type="swarm-provenance", status=DataStatusEnum.ACTIVE,
+        )
+
+    def _client(self, mocker, parents=None, error=None):
+        mock_client = mocker.MagicMock()
+        mock_client.get.return_value = self._record(DUMMY_SWARM_REF)
+        if error is not None:
+            mock_client.get_parents.side_effect = error
+        else:
+            mock_client.get_parents.return_value = parents
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+        return mock_client
+
+    @staticmethod
+    def _runner():
+        try:
+            return CliRunner(mix_stderr=False)
+        except TypeError:  # Click 8.2+ always keeps them apart
+            return CliRunner()
+
+    @pytest.mark.parametrize("parents", [
+        [_lineage_hash(1), _lineage_hash(2), _lineage_hash(3)],  # merge child
+        [_lineage_hash(1)],  # transform child
+        [],  # a record that was not derived
+    ])
+    def test_json_lists_parents(self, mocker, parents):
+        mock_client = self._client(mocker, parents=parents)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        assert json.loads(result.stdout)["parents"] == parents
+        mock_client.get_parents.assert_called_once_with(DUMMY_SWARM_REF, verbose=False)
+
+    def test_parents_not_supported_stays_null(self, mocker):
+        """A v1 contract: get_parents returns None, so parents stays null, without a warning."""
+        self._client(mocker, parents=None)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        assert json.loads(result.stdout)["parents"] is None
+        assert "WARNING" not in result.stderr
+
+    @pytest.mark.parametrize("error", [
+        exceptions.ChainConnectionError("Cannot reach any RPC", rpc_url="https://rpc.example/key123"),
+        exceptions.ChainError("Read reverted"),
+        ValueError("unexpected answer from https://rpc.example/key123"),
+    ])
+    def test_failed_parent_read_gives_null_and_a_stderr_warning(self, mocker, error):
+        """A failed parent read: exit 0, parents null (not []), one JSON document on stdout."""
+        self._client(mocker, error=error)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        output = json.loads(result.stdout)  # exactly one JSON document
+        assert output["parents"] is None
+        assert output["data_hash"] == DUMMY_SWARM_REF
+        assert "WARNING: Could not read the parents" in result.stderr
+        assert "WARNING" not in result.stdout
+        assert "key123" not in result.stderr
+
+    def test_text_output_does_not_read_parents(self, mocker):
+        """Single-record text output is unchanged: no extra read."""
+        mock_client = self._client(mocker, parents=[_lineage_hash(1)])
+        result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        mock_client.get_parents.assert_not_called()
+        assert "Provenance Record:" in result.stdout
 
 
 # =============================================================================
@@ -13889,3 +14185,301 @@ class TestDownloadRawRecordSignature:
         assert result.exit_code == 1
         assert "FAILED" in result.output
         assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+
+class TestChainHelpTerms:
+    """The chain help calls the record key the data hash and --storage-ref
+    the Swarm reference, like the SDK, the app and the MCP server (#304)."""
+
+    KEY_COMMANDS = ["verify", "get", "anchor", "access", "status", "transfer"]
+    ALL_COMMANDS = KEY_COMMANDS + [
+        "balance", "set-storage-ref", "wait", "lookup", "delegate",
+        "transform", "protect", "merge",
+    ]
+
+    def _help(self, *args):
+        result = runner.invoke(app, ["chain", *args, "--help"], terminal_width=250, env={"COLUMNS": "250"})
+        assert result.exit_code == 0, result.output
+        # Under GITHUB_ACTIONS (or FORCE_COLOR) Rich forces a terminal and adds
+        # ANSI codes; strip them, then compare on collapsed whitespace without
+        # box characters
+        text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+        return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
+
+    @pytest.mark.parametrize("command", KEY_COMMANDS)
+    def test_key_argument_is_the_data_hash(self, command):
+        help_text = self._help(command)
+        assert "Data hash (SHA-256 of the content)" in help_text
+        assert f"chain {command} [OPTIONS] DATA_HASH" in help_text
+        assert "SWARM_HASH" not in help_text
+        assert "swarm_hash" not in help_text
+        assert "Swarm reference hash" not in help_text
+
+    def test_anchor_storage_ref_is_the_swarm_reference(self):
+        help_text = self._help("anchor")
+        assert "--storage-ref -s TEXT Swarm reference of the uploaded content" in help_text
+        assert "e.g. Swarm hash" not in help_text
+
+    def test_anchor_help_says_how_to_get_the_data_hash(self):
+        help_text = self._help("anchor")
+        assert "shasum -a 256 <file>" in help_text
+        assert "records anchored with a Swarm reference as the key can still be read" in help_text
+
+    @pytest.mark.parametrize("command", ["set-storage-ref", "lookup"])
+    def test_storage_ref_argument_is_the_swarm_reference(self, command):
+        help_text = self._help(command)
+        assert "storage_ref TEXT Swarm reference" in help_text
+        assert "e.g. Swarm hash" not in help_text
+
+    @pytest.mark.parametrize("command", ALL_COMMANDS)
+    def test_no_chain_help_says_swarm_reference_hash(self, command):
+        help_text = self._help(command)
+        assert "Swarm reference hash" not in help_text
+        assert "Swarm hash" not in help_text
+
+    def test_anchor_passes_data_hash_and_swarm_reference_to_the_client(self, mocker):
+        """The key and --storage-ref reach the client unchanged."""
+        from swarm_provenance_cli.models import AnchorResult
+
+        data_hash = "aa" * 32
+        mock_client = mocker.MagicMock()
+        mock_client.anchor.return_value = AnchorResult(
+            tx_hash=DUMMY_TX_HASH, block_number=1, gas_used=1, explorer_url=None,
+            swarm_hash=data_hash, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
+            storage_ref=DUMMY_SWARM_REF,
+        )
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+
+        result = runner.invoke(app, ["chain", "anchor", data_hash, "--storage-ref", DUMMY_SWARM_REF])
+
+        assert result.exit_code == 0, result.output
+        args, kwargs = mock_client.anchor.call_args
+        assert args[0] == data_hash
+        assert kwargs["storage_ref"] == DUMMY_SWARM_REF
+
+    def test_anchor_still_accepts_a_swarm_reference_as_the_key(self, mocker):
+        """Any 64-hex value stays a valid key, so older records still work."""
+        from swarm_provenance_cli.models import AnchorResult
+
+        mock_client = mocker.MagicMock()
+        mock_client.anchor.return_value = AnchorResult(
+            tx_hash=DUMMY_TX_HASH, block_number=1, gas_used=1, explorer_url=None,
+            swarm_hash=DUMMY_SWARM_REF, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
+        )
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+
+        result = runner.invoke(app, ["chain", "anchor", DUMMY_SWARM_REF])
+
+        assert result.exit_code == 0, result.output
+        assert mock_client.anchor.call_args[0][0] == DUMMY_SWARM_REF
+
+
+class TestChainDocsTerms:
+    """The docs anchor the data hash and link the Swarm reference as
+    --storage-ref, like the SDK, the app and the MCP server (#304)."""
+
+    from pathlib import Path as _Path
+    ROOT = _Path(__file__).resolve().parent.parent
+    DOCS = [
+        "README.md",
+        "CLAUDE.md",
+        "docs/chain-setup.md",
+        "docs/chain-workflows.md",
+        "skills/swarm-provenance-cli/SKILL.md",
+    ]
+    KEY_COMMANDS = r"(anchor|verify|get|access|status|transfer)"
+
+    @pytest.mark.parametrize("doc", DOCS)
+    def test_no_swarm_reference_as_the_key(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert not re.search(rf"chain {self.KEY_COMMANDS} <(swarm_hash|REFERENCE)>", text)
+        assert "Anchor a Swarm hash" not in text
+        assert "Swarm reference hash" not in text
+
+    @pytest.mark.parametrize("doc", ["README.md", "docs/chain-setup.md", "docs/chain-workflows.md",
+                                     "skills/swarm-provenance-cli/SKILL.md"])
+    def test_documents_data_hash_with_storage_ref(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert re.search(r"chain anchor \S+ --storage-ref", text)
+        assert "shasum -a 256" in text
+
+    @pytest.mark.parametrize("doc", ["README.md", "docs/chain-setup.md", "skills/swarm-provenance-cli/SKILL.md"])
+    def test_defines_both_terms(self, doc):
+        text = (self.ROOT / doc).read_text()
+        assert "**Data hash**: the SHA-256 of the content" in text
+        assert "**Swarm reference**" in text
+
+
+class TestKnownNotaryMismatch:
+    """A record signed by the other Datafund gateway's notary names that
+    notary and how to accept it, and still fails (#320)."""
+
+    # No test can sign with the real notary keys, so the table of known
+    # notaries is replaced by two test keys
+    STAGING_KEY = "0x" + "51" * 32
+    PRODUCTION_KEY = "0x" + "50" * 32
+    UNKNOWN_KEY = "0x" + "55" * 32
+
+    @pytest.fixture(autouse=True)
+    def _known(self, monkeypatch):
+        pytest.importorskip("eth_account")
+        from swarm_provenance_cli.core import notary_utils
+        # raising=False: without the table (before #320) the tests fail on
+        # their assertions, not in this fixture
+        monkeypatch.setattr(notary_utils, "KNOWN_NOTARIES", {
+            "production": self._addr(self.PRODUCTION_KEY),
+            "staging": self._addr(self.STAGING_KEY),
+        }, raising=False)
+
+    @staticmethod
+    def _addr(key):
+        from eth_account import Account
+        return Account.from_key(key).address
+
+    def _record(self, key):
+        from eth_account import Account
+        return _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, Account.from_key(key))])
+
+    def _download(self, mocker, tmp_path, record, gateway_notary, *args):
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=gateway_notary, message=None)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
+
+    def test_staging_signed_record_read_through_production(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY))
+
+        assert result.exit_code == 1
+        assert (f"  Signature: ✗ FAILED - Signed by the staging gateway notary ({staging}), "
+                "not by the notary of the gateway you are reading from, the production gateway "
+                f"notary ({production}). The signature is valid for that notary. "
+                f"Set --notary-address to {staging} to accept it.") in result.output
+        assert "Notary signature verification failed; nothing was saved." in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_production_signed_record_read_through_staging(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._download(mocker, tmp_path, self._record(self.PRODUCTION_KEY),
+                                self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 1
+        assert (f"Signed by the production gateway notary ({production}), not by the notary of "
+                "the gateway you are reading from, the staging gateway notary (") in result.output
+        assert f"Set --notary-address to {production} to accept it." in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_a_pin_to_another_address_names_the_option(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        pin = "0x" + "ab" * 20
+
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY), "--notary-address", pin)
+
+        assert result.exit_code == 1
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary set in "
+                f"--notary-address / NOTARY_ADDRESS ({pin}). The signature is valid for that "
+                f"notary. Set --notary-address to {staging} to accept it.") in result.output
+
+    def test_pinned_to_the_signing_notary_passes(self, mocker, tmp_path):
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY),
+                                "--require-signature", "--notary-address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "Signature: ✓ Verified" in result.output
+        assert "signed by the pinned notary" in result.output
+
+    def test_unknown_signer_output_is_unchanged(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY)
+
+        result = self._download(mocker, tmp_path, self._record(self.UNKNOWN_KEY), production)
+
+        assert result.exit_code == 1
+        assert (f"  Signature: ✗ FAILED - Signer mismatch: expected {production}, "
+                f"got {self._addr(self.UNKNOWN_KEY)}\n") in result.output
+        assert "gateway notary" not in result.output
+
+    def test_the_expected_address_from_the_gateway_is_cleaned(self, mocker, tmp_path):
+        # The gateway's address is quoted in the message: no control or bidi characters
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                "0xab\x07‮cd")
+
+        assert result.exit_code == 1
+        assert "Signed by the staging gateway notary" in result.output
+        assert "\x07" not in result.output
+        assert "‮" not in result.output
+
+    def _notary_verify(self, mocker, tmp_path, record, gateway_notary, *args):
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        test_file = tmp_path / "signed.json"
+        test_file.write_text(json.dumps(record))
+        mock_client = mocker.MagicMock()
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=gateway_notary, message=None)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args])
+
+    def test_notary_verify_against_the_gateway(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                     self._addr(self.PRODUCTION_KEY))
+
+        assert result.exit_code == 1
+        assert "✗ FAILED" in result.output
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary of the "
+                f"gateway it was checked against, the production gateway notary ({production}). "
+                f"The signature is valid for that notary. Set --address to {staging} to accept it."
+                ) in result.output
+
+    def test_notary_verify_with_an_address(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.PRODUCTION_KEY), None,
+                                     "--address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 1
+        assert (f"Signed by the production gateway notary ({production}), not by the notary set "
+                "in --address / NOTARY_ADDRESS, the staging gateway notary (") in result.output
+        assert f"Set --address to {production} to accept it." in result.output
+
+    def test_notary_verify_pinned_to_the_signing_notary_passes(self, mocker, tmp_path):
+        result = self._notary_verify(mocker, tmp_path, self._record(self.STAGING_KEY), None,
+                                     "--address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "VERIFIED" in result.output
+
+    def test_notary_verify_unknown_signer_is_unchanged(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY)
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.UNKNOWN_KEY), production)
+
+        assert result.exit_code == 1
+        assert (f"             Signer mismatch: expected {production}, "
+                f"got {self._addr(self.UNKNOWN_KEY)}\n") in result.output
+        assert "gateway notary" not in result.output
+
+    def test_upload_sign_names_the_notary_and_the_download_option(self, requests_mock, tmp_path):
+        upload = TestSignedUploadConfirmation()
+        upload.NOTARY_KEY = self.PRODUCTION_KEY
+        staging = self._addr(self.STAGING_KEY).lower()
+
+        result = upload._signed_upload(requests_mock, tmp_path, upload._stored_record(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary of the "
+                "gateway you are reading from, the production gateway notary (") in result.output
+        assert f"Pass --notary-address {staging} to download to accept it.)." in result.output
+        assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output

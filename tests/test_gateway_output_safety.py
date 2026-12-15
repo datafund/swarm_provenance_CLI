@@ -492,3 +492,276 @@ def test_stamps_check_empty_suggestion_prints_nothing(requests_mock):
     result = CliRunner().invoke(app, ["--gateway-url", GW, "stamps", "check", STAMP])
 
     assert "None" not in result.output
+
+
+# --- Notary fields of download, notary verify, info and status (#276) -----------
+
+SIGNER = "0x1234567890abcdef1234567890abcdef12345678"
+OSC_276 = "\x1b]0;evil\x07"
+CSI_276 = "\x1b[2J"
+C1_276 = "\x9b2J"
+BIDI_276 = "‮"
+
+
+def _poisoned(value):
+    """A value carrying OSC, CSI, C1 CSI and a bidi override."""
+    return f"{OSC_276}{value}{CSI_276}{C1_276}{BIDI_276}"
+
+
+def _cleaned(value):
+    """How _poisoned(value) prints: each control or format character becomes a
+    space, runs of spaces collapse and the ends are stripped."""
+    return f"]0;evil {value} [2J 2J"
+
+
+def _no_control_characters(text):
+    """No injected sequence, and no control or format character but newline and
+    the ESC of the CLI's own colours (CliRunner runs with color=True)."""
+    import unicodedata
+
+    if "\x1b]" in text or CSI_276 in text:
+        return False
+    return not any(unicodedata.category(ch) in ("Cc", "Cf") and ch not in "\n\x1b" for ch in text)
+
+
+def _signed_document(**overrides):
+    import base64
+    import hashlib
+
+    data = b"test provenance data"
+    signature = {
+        "type": "notary",
+        "signer": SIGNER,
+        "timestamp": "2026-01-21T16:30:00+00:00",
+        "data_hash": "abc123",
+        "signature": "0x" + "ab" * 65,
+        "hashed_fields": ["data"],
+        "signed_message_format": "{data_hash}|{timestamp}",
+    }
+    signature.update(overrides)
+    return {"data": base64.b64encode(data).decode(), "content_hash": hashlib.sha256(data).hexdigest(),
+            "stamp_id": STAMP, "provenance_standard": "TEST-V1", "signatures": [signature]}
+
+
+POISONED_FIELDS = {
+    "signer": _poisoned(SIGNER),
+    "timestamp": _poisoned("2026-01-21T16:30:00+00:00"),
+    "data_hash": _poisoned("abc123"),
+    "signature": _poisoned("0x" + "ab" * 65),
+    "hashed_fields": [_poisoned("data")],
+    "signed_message_format": _poisoned("{data_hash}|{timestamp}"),
+}
+
+
+def _download(mocker, tmp_path, document, address=SIGNER, verified=(True, None), info_error=None):
+    import json
+    import sys
+    from swarm_provenance_cli.models import NotaryInfoResponse
+
+    # The signature check needs eth-account to be importable; the check itself is mocked
+    if "eth_account" not in sys.modules:
+        try:
+            import eth_account  # noqa: F401
+        except ImportError:
+            mocker.patch.dict(sys.modules, {"eth_account": mocker.MagicMock()})
+    client = mocker.MagicMock()
+    client.download_data.return_value = json.dumps(document).encode()
+    if info_error is not None:
+        client.get_notary_info.side_effect = info_error
+    else:
+        client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=address, message=None)
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    mocker.patch("swarm_provenance_cli.core.notary_utils.verify_notary_signature", return_value=verified)
+    return CliRunner().invoke(app, ["--backend", "gateway", "--gateway-url", GW, "download", "b" * 64,
+                                    "--output-dir", str(tmp_path), "--verbose"], color=True)
+
+
+def test_download_signature_check_prints_record_fields_without_control_characters(mocker, tmp_path):
+    result = _download(mocker, tmp_path, _signed_document(type="notary", **POISONED_FIELDS),
+                       address=_poisoned(SIGNER))
+
+    assert result.exit_code == 0, result.output
+    assert _no_control_characters(result.output)
+    assert f"  Signer:    {_cleaned(SIGNER)}\n" in result.output
+    assert f"  Timestamp: {_cleaned('2026-01-21T16:30:00+00:00')}\n" in result.output
+    assert "Hashed fields: ['" in result.output
+    assert f"Message format: {_cleaned('{data_hash}|{timestamp}')}\n" in result.output
+
+
+def test_download_signature_failure_message_is_cleaned(mocker, tmp_path):
+    result = _download(mocker, tmp_path, _signed_document(signer=_poisoned(SIGNER)),
+                       verified=(False, f"Signer mismatch: expected {SIGNER}, got {_poisoned(SIGNER)}"))
+
+    assert result.exit_code == 1
+    assert "✗ FAILED - Signer mismatch" in result.output
+    assert _no_control_characters(result.output)
+
+
+def test_download_notary_address_lookup_error_is_cleaned(mocker, tmp_path):
+    result = _download(mocker, tmp_path, _signed_document(),
+                       info_error=ConnectionError(_poisoned("gateway down")))
+
+    assert result.exit_code == 1
+    assert f"Could not fetch the gateway's notary address: {_cleaned('gateway down')}" in result.output
+    assert _no_control_characters(result.output)
+
+
+def test_download_signature_check_prints_normal_fields_unchanged(mocker, tmp_path):
+    result = _download(mocker, tmp_path, _signed_document())
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "  Type:      notary\n"
+        f"  Signer:    {SIGNER}\n"
+        f"  Expected:  {SIGNER} (from {GW})\n"
+        "  Timestamp: 2026-01-21T16:30:00+00:00\n"
+        "  Hashed fields: ['data']\n"
+        "  Message format: {data_hash}|{timestamp}\n"
+    ) in result.output
+
+
+def _notary_verify(mocker, tmp_path, document, verified=(True, None), verbose=True):
+    import json
+
+    path = tmp_path / "signed.json"
+    path.write_text(json.dumps(document))
+    mocker.patch("swarm_provenance_cli.core.notary_utils.verify_notary_signature", return_value=verified)
+    args = ["notary", "verify", "--file", str(path), "--address", SIGNER]
+    if verbose:
+        args.append("--verbose")
+    return CliRunner().invoke(app, args, color=True)
+
+
+def test_notary_verify_prints_file_fields_without_control_characters(mocker, tmp_path):
+    result = _notary_verify(mocker, tmp_path, _signed_document(**POISONED_FIELDS))
+
+    assert result.exit_code == 0, result.output
+    assert _no_control_characters(result.output)
+    # Cleaned first, then shortened
+    assert "  Signer:    ]0;evil 0x...J 2J\n" in result.output
+    assert f"  Data hash: {_cleaned('abc123')}\n" in result.output
+    assert f"  Signature: ]0;evil 0x{'ab' * 5}...b [2J 2J\n" in result.output
+
+
+def test_notary_verify_shortening_cannot_cut_or_keep_a_sequence(mocker, tmp_path):
+    # Raw, the escape sits inside the first ten characters and the BEL inside the last four
+    signer = "0x12" + "\x1b]0;" + "e" * 40 + "\x07ab"
+    result = _notary_verify(mocker, tmp_path, _signed_document(signer=signer), verbose=False)
+
+    assert result.exit_code == 0, result.output
+    assert _no_control_characters(result.output)
+    assert "  Signer:    0x12 ]0;ee...e ab\n" in result.output
+
+
+def test_notary_verify_failure_message_is_cleaned(mocker, tmp_path):
+    result = _notary_verify(mocker, tmp_path, _signed_document(signer=_poisoned(SIGNER)),
+                            verified=(False, f"Signer mismatch: expected {SIGNER}, got {_poisoned(SIGNER)}"))
+
+    assert result.exit_code == 1
+    assert "Signer mismatch" in result.output
+    assert _no_control_characters(result.output)
+
+
+def test_notary_verify_address_lookup_error_is_cleaned(mocker, tmp_path):
+    import json
+
+    path = tmp_path / "signed.json"
+    path.write_text(json.dumps(_signed_document()))
+    client = mocker.MagicMock()
+    client.get_notary_info.side_effect = ConnectionError(_poisoned("gateway down"))
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+
+    result = CliRunner().invoke(app, ["--backend", "gateway", "--gateway-url", GW,
+                                      "notary", "verify", "--file", str(path)], color=True)
+
+    assert result.exit_code == 1
+    assert f"Failed to get notary address: {_cleaned('gateway down')}" in result.output
+    assert _no_control_characters(result.output)
+
+
+def test_notary_verify_prints_normal_fields_unchanged(mocker, tmp_path):
+    result = _notary_verify(mocker, tmp_path, _signed_document())
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "  Type:      notary\n"
+        "  Signer:    0x12345678...5678\n"
+        "  Timestamp: 2026-01-21T16:30:00+00:00\n"
+        "  Data hash: abc123\n"
+        f"  Signature: 0x{'ab' * 9}...{'ab' * 4}\n"
+        "  Hashed fields: ['data']\n"
+        "  Message format: {data_hash}|{timestamp}\n"
+    ) in result.output
+
+
+def _notary_command(mocker, command, response=None, error=None):
+    client = mocker.MagicMock()
+    method = client.get_notary_info if command == "info" else client.get_notary_status
+    if error is not None:
+        method.side_effect = error
+    else:
+        method.return_value = response
+    mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=client)
+    return CliRunner().invoke(app, ["--backend", "gateway", "--gateway-url", GW, "notary", command],
+                              color=True)
+
+
+def test_notary_info_prints_gateway_fields_without_control_characters(mocker):
+    from swarm_provenance_cli.models import NotaryInfoResponse
+
+    result = _notary_command(mocker, "info", NotaryInfoResponse(
+        enabled=True, available=True, address=_poisoned(SIGNER), message=_poisoned("Notary ready")))
+
+    assert result.exit_code == 0, result.output
+    assert _no_control_characters(result.output)
+    assert f"  Address:   {_cleaned(SIGNER)}\n" in result.output
+    assert f"  Message:   {_cleaned('Notary ready')}\n" in result.output
+
+
+def test_notary_info_prints_normal_fields_unchanged(mocker):
+    from swarm_provenance_cli.models import NotaryInfoResponse
+
+    result = _notary_command(mocker, "info", NotaryInfoResponse(
+        enabled=True, available=True, address=SIGNER, message="Notary ready"))
+
+    assert result.exit_code == 0, result.output
+    assert f"  Address:   {SIGNER}\n  Message:   Notary ready\n" in result.output
+
+
+def test_notary_info_error_is_cleaned(mocker):
+    result = _notary_command(mocker, "info", error=ConnectionError(_poisoned("gateway down")))
+
+    assert result.exit_code == 1
+    assert f"Failed to get notary info: {_cleaned('gateway down')}" in result.output
+    assert _no_control_characters(result.output)
+
+
+def test_notary_status_prints_gateway_address_without_control_characters(mocker):
+    from swarm_provenance_cli.models import NotaryStatusResponse
+
+    result = _notary_command(mocker, "status", NotaryStatusResponse(
+        enabled=True, available=True, address=_poisoned(SIGNER)))
+
+    assert result.exit_code == 0, result.output
+    assert _no_control_characters(result.output)
+    # Cleaned first, then shortened
+    assert "  Address: ]0;evil 0x...J 2J\n" in result.output
+
+
+def test_notary_status_prints_normal_address_unchanged(mocker):
+    from swarm_provenance_cli.models import NotaryStatusResponse
+
+    result = _notary_command(mocker, "status", NotaryStatusResponse(
+        enabled=True, available=True, address=SIGNER))
+
+    assert result.exit_code == 0, result.output
+    assert "  Address: 0x12345678...5678\n" in result.output
+
+
+def test_notary_status_error_is_cleaned(mocker):
+    result = _notary_command(mocker, "status", error=ConnectionError(_poisoned("gateway down")))
+
+    assert result.exit_code == 1
+    assert f"Error - {_cleaned('gateway down')}" in result.output
+    assert _no_control_characters(result.output)

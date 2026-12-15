@@ -19,15 +19,56 @@ from .core import file_utils, swarm_client, metadata_builder
 from .core.gateway_client import GatewayClient, is_insecure_gateway_url, is_valid_idempotency_key
 from .core.gateway_client import USE_FREE_TIER, free_tier_alternatives, paying_instead_warning
 from .core.gateway_client import _offers_mainnet
-from .core.gateway_client import _sanitize_gateway_text
+from .core.gateway_client import _sanitize_gateway_text, gateway_error_text
 from .core.x402_client import gateway_default_network, normalize_network
 from .models import ProvenanceMetadata, RawProvenanceMetadata, ValidationError
 from . import exceptions
 from .chain.redact import PLACEHOLDER as REDACTED, redact_url, redact_urls
+from .chain.redact import redact_gateway_text, redact_gateway_url
 
 # --json (#211, #241): the stream that gets the command's JSON document (None
 # when JSON output is off), and whether the document has been written.
 _json_output = {"stream": None, "written": False}
+
+
+def _gw_url(url: Optional[str]) -> Optional[str]:
+    """A gateway (or backend) URL as it may be printed (#275).
+
+    Unchanged when it has no credentials, path, query or fragment; otherwise
+    only its scheme, host and port.
+    """
+    return redact_gateway_url(url)
+
+
+def _gw_clean(text, limit: int = 80) -> Optional[str]:
+    """Free text from the gateway or the network (a message, an error, a code),
+    first without the gateway URL's secret parts (#275), then cleaned of
+    control characters and cut to ``limit``.
+
+    Only for free text: structured values (addresses, hashes, signatures,
+    timestamps, amounts, IDs, values from local files) are cleaned with
+    _sanitize_gateway_text alone and never redacted, so they print exactly.
+
+    Redacting before the cut matters: a path cut to length no longer matches
+    the path it has to hide. For a gateway URL with nothing to hide this is
+    _sanitize_gateway_text unchanged.
+    """
+    if text is None or text == "":
+        return None
+    return _sanitize_gateway_text(_gw_err(text), limit=limit)
+
+
+def _gw_err(e) -> str:
+    """The text of an error from a gateway request, without the secret parts
+    of the configured gateway URL (#275). Unchanged for a gateway URL with
+    nothing to hide. ``e`` may be an exception or a string."""
+    return redact_gateway_text(_gw_str(e), _backend_config["gateway_url"]) or ""
+
+
+def _gw_str(e) -> str:
+    """str(e), except that a pydantic ValidationError leaves out the values it
+    repeats when the gateway URL has something to hide (gateway_error_text)."""
+    return gateway_error_text(e, _backend_config["gateway_url"])
 
 
 @contextlib.contextmanager
@@ -98,7 +139,7 @@ def _upload_collection_command(func):
                 raise
             except Exception as e:
                 _print_chain_traceback(e, bool(kwargs.get("verbose")))
-                detail = redact_urls(str(e))
+                detail = _gw_err(redact_urls(_gw_str(e)))
                 message = f"Upload failed: {type(e).__name__}" + (f": {detail}" if detail else "")
                 _json_error("upload_failed", message)
                 typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
@@ -225,7 +266,9 @@ class _JsonErrorsGroup(TyperGroup):
             raise
 
 
-app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.", cls=_JsonErrorsGroup)
+# No local variables in a traceback: they hold the gateway URL and keys (#275)
+app = typer.Typer(help="CLI for data provenance on Swarm: upload, notary-sign, verify and anchor records on-chain.",
+                  cls=_JsonErrorsGroup, pretty_exceptions_show_locals=False)
 stamps_app = typer.Typer(help="Manage postage stamps.")
 app.add_typer(stamps_app, name="stamps")
 x402_app = typer.Typer(help="x402 payment configuration and status.")
@@ -526,7 +569,7 @@ def _wait_for_stamp_usable(stamp_id: str, get_stamp_info, stamp_source: str,
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             if not verbose: typer.echo(typer.style("error checking, retrying...", fg=typer.colors.YELLOW))
-            else: typer.echo(f"    Warning: Error during stamp info check on attempt {i+1}: {e}")
+            else: typer.echo(f"    Warning: Error during stamp info check on attempt {i+1}: {_gw_err(e)}")
 
 
         if i < stamp_check_retries - 1:
@@ -645,7 +688,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         typer.secho(f"\nWARNING: {headline}", fg=typer.colors.YELLOW, err=True)
     else:
         typer.secho(f"\nERROR: {headline}", fg=typer.colors.RED, err=True)
-    typer.echo(f"  {e}", err=True)
+    typer.echo(f"  {_gw_err(e)}", err=True)
 
     valid_until = None
     if e.valid_before:
@@ -673,7 +716,7 @@ def _report_payment_outcome(e: exceptions.PaymentOutcomeUnknownError, action: st
         name.lower().replace(" ", "_").replace("-", "_"): value for name, value in fields if value is not None}
     if unreadable and check:
         json_fields["check"] = check  # the command that shows whether it worked (#216)
-    _json_error("payment_outcome_unknown", f"{headline} {e}", **json_fields)
+    _json_error("payment_outcome_unknown", f"{headline} {_gw_err(e)}", **json_fields)
 
     explorer = _X402_EXPLORERS.get(normalize_network(e.network) or "")  # a CAIP-2 id too (#205)
     link = None
@@ -856,11 +899,11 @@ def _report_x402_version_unsupported(e: exceptions.X402VersionUnsupportedError):
 
     offered = getattr(e, "offered_version", None)
     # The gateway's code and reset time stay (#139); --free only where it can help
-    extra = {k: v for k, v in (("code", e.code), ("resets_at", e.resets_at)) if v}
-    _json_error("x402_version_unsupported", prefixed(str(e)), x402_enabled=bool(_x402_config["enabled"]),
+    extra = {k: v for k, v in (("code", _gw_clean(e.code, limit=64)), ("resets_at", e.resets_at)) if v}
+    _json_error("x402_version_unsupported", prefixed(_gw_err(e)), x402_enabled=bool(_x402_config["enabled"]),
                 offered_x402_version=offered, x402_protocol=getattr(e, "protocol", None), **extra)
     # The text gives the advice once, below, so the library's own is left out
-    typer.secho(f"\nERROR: {prefixed(e.summary or str(e))}", fg=typer.colors.RED, err=True)
+    typer.secho(f"\nERROR: {prefixed(_gw_err(e.summary or e))}", fg=typer.colors.RED, err=True)
     helps = e.free_tier_helps and not _backend_config.get("free_tier")
     others = (["use --free for the free tier"] if helps else []) + (
         [f"wait until the allowance resets at {e.resets_at}"] if e.resets_at else [])
@@ -891,24 +934,24 @@ def _report_payment_required(e: exceptions.PaymentRequiredError):
     if isinstance(e, exceptions.X402VersionUnsupportedError):
         _report_x402_version_unsupported(e)  # exits (#248, #249)
     # One prefix: with x402 off the library's text already starts with "Payment required"
-    _json_error("payment_required", f"Payment not made: {e}" if _x402_config["enabled"] else
-                (str(e) if str(e).startswith("Payment required") else f"Payment required: {e}"),
+    _json_error("payment_required", f"Payment not made: {_gw_err(e)}" if _x402_config["enabled"] else
+                (_gw_err(e) if _gw_err(e).startswith("Payment required") else f"Payment required: {_gw_err(e)}"),
                 x402_enabled=bool(_x402_config["enabled"]),
-                **{k: v for k, v in (("code", getattr(e, "code", None)),
+                **{k: v for k, v in (("code", _gw_clean(getattr(e, "code", None), limit=64)),
                                      ("resets_at", getattr(e, "resets_at", None))) if v})
     # With x402 off and a protocol the 402 does not offer, --x402 alone would
     # be refused: the library names the setting that pays it (#249)
     protocol_hint = getattr(e, "protocol_hint", None)
     x402_flag = f"--x402 {protocol_hint}" if protocol_hint else "--x402"
     if _x402_config["enabled"]:
-        typer.secho(f"\nERROR: Payment not made: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"\nERROR: Payment not made: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         typer.echo("Nothing was signed or paid. For non-interactive use, pass --auto-pay "
                    "with a --max-pay limit that covers the amount.", err=True)
     elif getattr(e, "code", None) or getattr(e, "free_tier_used", False):
         # The gateway's own reason for the 402 (#139): a spent pool allowance,
         # or a request on the free tier that the gateway still refused
-        typer.secho("\nERROR: Payment required" + (f" ({e.code})" if e.code else "")
-                    + (f": {e.gateway_message}" if e.gateway_message else "."),
+        typer.secho("\nERROR: Payment required" + (f" ({_gw_clean(e.code, limit=64)})" if e.code else "")
+                    + (f": {_gw_err(e.gateway_message)}" if e.gateway_message else "."),
                     fg=typer.colors.RED, err=True)
         if e.free_tier_helps:
             typer.echo(USE_FREE_TIER, err=True)
@@ -1049,7 +1092,7 @@ def _get_gateway_client_with_x402(gateway_url: str, verbose: bool = False) -> Ga
 
         if is_insecure_gateway_url(gateway_url) and not _backend_config.get("_http_warning_shown"):
             typer.secho(
-                f"WARNING: x402 payments over plain http ({gateway_url}): the payment request "
+                f"WARNING: x402 payments over plain http ({_gw_url(gateway_url)}): the payment request "
                 "(amount, recipient) can be altered in transit. Use an https gateway URL.",
                 fg=typer.colors.YELLOW, err=True,
             )
@@ -1152,7 +1195,7 @@ def upload(
         typer.echo(f"    Backend: {_backend_config['backend']}")
         typer.echo(f"    File: {file}")
         if use_gateway:
-            typer.echo(f"    Gateway URL: {gateway_url}")
+            typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
             if duration:
                 typer.echo(f"    Duration: {duration} hours")
             if size:
@@ -1217,7 +1260,7 @@ def upload(
 
         typer.echo(f"Acquiring stamp from pool...")
         if verbose:
-            typer.echo(f"    (Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {gateway_url})")
+            typer.echo(f"    (Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {_gw_url(gateway_url)})")
 
         try:
             gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1255,11 +1298,11 @@ def upload(
             typer.echo("Use regular purchase (without --usePool) instead.")
             raise typer.Exit(code=1)
         except exceptions.PoolEmptyError as e:
-            typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             typer.echo("Try again later, use a different size, or use regular purchase (without --usePool).")
             raise typer.Exit(code=1)
         except exceptions.PoolAcquisitionError as e:
-            typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             refusal = _allowance_refusal(e)
             if refusal:
                 _print_allowance_alternatives(refusal)
@@ -1278,7 +1321,7 @@ def upload(
             # "Failed acquiring stamp from pool:" line (#164).
             raise
         except Exception as e:
-            typer.secho(f"ERROR: Failed acquiring stamp from pool: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp from pool: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     else:
         # Purchase a new stamp
@@ -1286,9 +1329,9 @@ def upload(
         if verbose:
             backend_url = gateway_url if use_gateway else local_bee_url
             if use_gateway:
-                typer.echo(f"    (Duration: {duration or 'default'}h, Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {backend_url})")
+                typer.echo(f"    (Duration: {duration or 'default'}h, Size: {size or 'default'}, Depth: {stamp_depth or 'default'} from {_gw_url(backend_url)})")
             else:
-                typer.echo(f"    (Amount: {stamp_amount or config.DEFAULT_POSTAGE_AMOUNT}, Depth: {stamp_depth or config.DEFAULT_POSTAGE_DEPTH} from {backend_url})")
+                typer.echo(f"    (Amount: {stamp_amount or config.DEFAULT_POSTAGE_AMOUNT}, Depth: {stamp_depth or config.DEFAULT_POSTAGE_DEPTH} from {_gw_url(backend_url)})")
         try:
             if use_gateway:
                 gw_client = _get_gateway_client_with_x402(gateway_url, verbose)
@@ -1317,12 +1360,12 @@ def upload(
             _report_payment_outcome(e, "the stamp purchase", check=_wallet_stamps_command(e),
                                     missing="batch ID", check_note=_PURCHASE_TIMING_NOTE)
         except exceptions.StampPurchaseError as e:
-            typer.secho(f"ERROR: Failed purchasing stamp: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed purchasing stamp: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         except typer.Exit:
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
-            typer.secho(f"ERROR: Failed purchasing stamp: {e}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed purchasing stamp: {_gw_err(e)}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
     # Poll for stamp existence and usability
@@ -1401,7 +1444,7 @@ def upload(
         raise  # already reported, e.g. an invalid auto-pay limit (#152)
     except Exception as e:
         _report_owner_access_error(e, proof)
-        typer.secho(f"ERROR: Failed uploading data: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed uploading data: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
     # 10. Display Swarm reference_hash
@@ -1455,11 +1498,10 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
     succeeded either way: this never exits.
     """
     from .core.notary_utils import extract_notary_signature, verify_notary_signature
-    from .core.gateway_client import _sanitize_gateway_text
 
     def _error_text(e: Exception) -> str:
         # Text from the network: no credentials in URLs, no control or bidi characters
-        return _sanitize_gateway_text(redact_urls(str(e)), limit=200) or type(e).__name__
+        return _gw_clean(_gw_err(redact_urls(_gw_str(e))), limit=200) or type(e).__name__
 
     def unconfirmed(reason: str):
         typer.secho(f"\nWARNING: Signature requested, but it could not be confirmed: {reason}",
@@ -1484,11 +1526,16 @@ def _report_upload_signature(gw_client: GatewayClient, gateway_url: str, referen
         return unconfirmed(f"the gateway's notary address could not be fetched ({_error_text(e)}).")
     if not expected_address:
         return unconfirmed("the gateway reports no notary address.")
-    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    # A signature by the other known Datafund notary is named, with how to
+    # accept it with download (#320)
+    is_valid, error_msg = verify_notary_signature(
+        document, expected_address,
+        expected_label="the notary of the gateway you are reading from",
+        accept_hint="Pass --notary-address {address} to download to accept it.")
     if not is_valid:
         # error_msg can quote the signer, a value from the stored record
         return unconfirmed("the signature of the stored record was not verified "
-                           f"({_sanitize_gateway_text(error_msg, limit=200)}).")
+                           f"({_sanitize_gateway_text(error_msg, limit=500)}).")
 
     # Fields of the stored record: control characters removed before printing
     typer.echo("\nSignature added (verified on the stored record):")
@@ -1582,7 +1629,7 @@ def _gateway_clock_offset(response) -> str:
 
 def _report_owner_proof_payment_required(e: exceptions.PaymentRequiredError) -> NoReturn:
     """A 402 to an owner-proof upload: the free tier was refused; nothing was signed or paid."""
-    message = f"The gateway asked for a payment for the owner-proof upload. {e}"
+    message = f"The gateway asked for a payment for the owner-proof upload. {_gw_err(e)}"
     _json_error("payment_required", message, x402_enabled=bool(_x402_config["enabled"]))
     typer.secho(f"\nERROR: {message}", fg=typer.colors.RED, err=True)
     # --x402 only with the real-money warning, on the same line (#254)
@@ -1659,7 +1706,7 @@ def _report_owner_access_error(e: Exception, proof) -> None:
             return
     else:
         return
-    text = f"{headline}: {redact_urls(str(cause))}"
+    text = f"{headline}: {_gw_err(redact_urls(str(cause)))}"
     _json_error("upload_failed", text, step="upload", code=cause.code, status=cause.status_code, hint=hint)
     typer.secho(f"ERROR: {text}", fg=typer.colors.RED, err=True)
     typer.echo(hint, err=True)
@@ -1697,7 +1744,7 @@ def _verify_against_reference(bee_url: str, reference: str, content: bytes, verb
     try:
         verify_content(fetch, reference, content)
     except Exception as e:  # any failure (including malformed input) means "not verified"
-        typer.secho(f"ERROR: The content could not be verified against the reference: {e}",
+        typer.secho(f"ERROR: The content could not be verified against the reference: {_gw_err(e)}",
                     fg=typer.colors.RED, err=True)
         typer.echo("Nothing was saved. Use --no-verify-reference to download without this check.", err=True)
         raise typer.Exit(code=1)
@@ -1771,29 +1818,41 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
         except exceptions.NotaryNotEnabledError:
             expected_address = None
         except Exception as e:
-            fail(f"Could not fetch the gateway's notary address: {e}",
+            fail("Could not fetch the gateway's notary address: "
+                 f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
                  "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
-        source = f"from {gateway_url}"
+        source = f"from {_gw_url(gateway_url)}"
     else:
         expected_address = None
     if not expected_address:
         fail("Cannot verify the notary signature: no expected notary address.",
              "Pin it with --notary-address (or NOTARY_ADDRESS), or use --no-verify to skip.")
 
-    signer = str(notary_sig.get("signer", ""))
-    typer.echo(f"  Type:      {notary_sig.get('type', 'unknown')}")
-    typer.echo(f"  Signer:    {signer}")
-    typer.echo(f"  Expected:  {expected_address} ({source})")
-    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'unknown')}")
+    # Fields of the record and the gateway's address: control characters
+    # removed before printing (#276)
+    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
+    typer.echo(f"  Signer:    {_sanitize_gateway_text(notary_sig.get('signer')) or ''}")
+    typer.echo(f"  Expected:  {_sanitize_gateway_text(expected_address) or ''} ({source})")
+    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
     if verbose:
-        if notary_sig.get("hashed_fields"):
-            typer.echo(f"  Hashed fields: {notary_sig.get('hashed_fields')}")
-        if notary_sig.get("signed_message_format"):
-            typer.echo(f"  Message format: {notary_sig.get('signed_message_format')}")
+        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
+        if hashed_fields:
+            typer.echo(f"  Hashed fields: {hashed_fields}")
+        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
+        if msg_format:
+            typer.echo(f"  Message format: {msg_format}")
 
-    is_valid, error_msg = verify_notary_signature(raw_document, expected_address)
+    # A signature by the other known Datafund notary is named, with how to
+    # accept it (#320)
+    is_valid, error_msg = verify_notary_signature(
+        raw_document, expected_address,
+        expected_label=("the notary set in --notary-address / NOTARY_ADDRESS" if source == "pinned"
+                        else "the notary of the gateway you are reading from"),
+        accept_hint="Set --notary-address to {address} to accept it.")
     if not is_valid:
-        typer.secho(f"  Signature: ✗ FAILED - {error_msg}", fg=typer.colors.RED)
+        # error_msg can quote the signer, a value from the record
+        typer.secho(f"  Signature: ✗ FAILED - {_sanitize_gateway_text(error_msg, limit=500) or ''}",
+                    fg=typer.colors.RED)
         fail("Notary signature verification failed; nothing was saved.",
              "Use --no-verify to download without checking the signature.")
     typer.secho("  Signature: ✓ Verified", fg=typer.colors.GREEN)
@@ -1880,7 +1939,7 @@ def download(
         typer.echo(f"    Swarm Hash: {swarm_hash}")
         typer.echo(f"    Output Directory: {output_dir}")
         if use_gateway:
-            typer.echo(f"    Gateway URL: {gateway_url}")
+            typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
         else:
             typer.echo(f"    Bee URL: {local_bee_url}")
     else:
@@ -1888,7 +1947,7 @@ def download(
 
     # 1 & 2. Request and retrieve data (Provenance Metadata JSON bytes)
     backend_url = gateway_url if use_gateway else local_bee_url
-    typer.echo(f"Fetching metadata from Swarm via {backend_url}...")
+    typer.echo(f"Fetching metadata from Swarm via {_gw_url(backend_url)}...")
     try:
         if use_gateway:
             gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -1898,10 +1957,10 @@ def download(
         if verbose:
             typer.echo(f"    Successfully fetched {len(metadata_bytes)} bytes of metadata.")
     except FileNotFoundError as e:
-        typer.secho(f"ERROR: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
     except Exception as e:
-        typer.secho(f"ERROR: Failed fetching metadata from Swarm: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed fetching metadata from Swarm: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
     # 2.5 Check the content against the reference (#134). Only a Bee node
@@ -1936,7 +1995,7 @@ def download(
             typer.echo("    Successfully parsed metadata JSON.")
             # typer.echo(f"    Parsed Metadata: {provenance_metadata_obj.model_dump(exclude={'data'})}") # Exclude large data field
     except (json.JSONDecodeError, ValidationError) as e: # Catch Pydantic validation errors too
-        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Fetched data is not valid Provenance Metadata JSON: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         # Optionally save the invalid data for inspection
         try:
             invalid_data_path = output_dir / f"{swarm_hash}.invalid_metadata.txt"
@@ -2044,7 +2103,7 @@ def download(
             if signature_source == "pinned":
                 typer.echo("The data is signed by the pinned notary.")
             elif signature_source:
-                typer.echo(f"The data is signed by the notary of the gateway it came from ({signature_source}).")
+                typer.echo(f"The data is signed by the notary of the gateway it came from ({_gw_url(signature_source)}).")
             if reference_verified:
                 typer.echo("The content was checked against the Swarm reference, chunk by chunk.")
             else:
@@ -2135,7 +2194,7 @@ def upload_collection(
         typer.echo("Verbose mode enabled.")
         typer.echo(f"--> Collection Upload Config:")
         typer.echo(f"    Directory: {dir_path}")
-        typer.echo(f"    Gateway URL: {gateway_url}")
+        typer.echo(f"    Gateway URL: {_gw_url(gateway_url)}")
         typer.echo(f"    File count: {len(all_files)}")
         if duration:
             typer.echo(f"    Duration: {duration} hours")
@@ -2227,9 +2286,9 @@ def upload_collection(
             raise  # already reported, e.g. an invalid auto-pay limit (#152)
         except Exception as e:
             refusal = _allowance_refusal(e)
-            _json_error("upload_failed", f"Failed acquiring stamp: {redact_urls(str(e))}", step="stamp",
+            _json_error("upload_failed", f"Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", step="stamp",
                         **(refusal or {}))
-            typer.secho(f"ERROR: Failed acquiring stamp: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed acquiring stamp: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             if refusal:
                 _print_allowance_alternatives(refusal)
             raise typer.Exit(code=1)
@@ -2268,9 +2327,9 @@ def upload_collection(
                                         missing="Swarm reference")
         except Exception as e:
             _report_owner_access_error(e, proof)
-            _json_error("upload_failed", f"Failed uploading collection: {redact_urls(str(e))}", step="upload",
+            _json_error("upload_failed", f"Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", step="upload",
                         **_gateway_error_fields(e))
-            typer.secho(f"ERROR: Failed uploading collection: {redact_urls(str(e))}", fg=typer.colors.RED, err=True)
+            typer.secho(f"ERROR: Failed uploading collection: {_gw_err(redact_urls(_gw_str(e)))}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
     finally:
         # Remove the temp folder with the TAR on every exit
@@ -2402,7 +2461,7 @@ def stamps_list(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Listing stamps from {gateway_url}...")
+        typer.echo(f"Listing stamps from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2440,7 +2499,7 @@ def stamps_list(
         typer.echo(f"\nTotal: {result.total_count} stamp(s)")
 
     except Exception as e:
-        typer.secho(f"ERROR: Failed to list stamps: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to list stamps: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2463,7 +2522,7 @@ def stamps_info(
 
     if verbose:
         backend_url = gateway_url if use_gateway else bee_url
-        typer.echo(f"Getting stamp info from {backend_url}...")
+        typer.echo(f"Getting stamp info from {_gw_url(backend_url)}...")
 
     try:
         if use_gateway:
@@ -2503,7 +2562,7 @@ def stamps_info(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get stamp info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get stamp info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2617,7 +2676,7 @@ def stamps_extend(
         # extend_stamp's ConnectionError text starts with "Failed to extend
         # stamp <id>:"; print its cause so the prefix appears once.
         detail = cause if isinstance(e, ConnectionError) and cause is not None else e
-        typer.secho(f"ERROR: Failed to extend stamp: {detail}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to extend stamp: {_gw_err(detail)}", fg=typer.colors.RED, err=True)
         if isinstance(cause, exceptions.GatewayHTTPError) and cause.code == "STAMP_OWNERSHIP_DENIED":
             _extend_ownership_hint(cause.gateway_message)
         raise typer.Exit(code=1)
@@ -2636,7 +2695,7 @@ def stamps_pool_status(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting pool status from {gateway_url}...")
+        typer.echo(f"Getting pool status from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2681,12 +2740,12 @@ def stamps_pool_status(
         if status.errors:
             typer.echo(f"\n  Errors:")
             for error in status.errors:
-                typer.secho(f"    - {_sanitize_gateway_text(str(error), limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    - {_gw_clean(str(error), limit=500) or ''}", fg=typer.colors.RED)
 
     except exceptions.PoolNotEnabledError:
         typer.secho("Pool is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get pool status: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get pool status: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2707,7 +2766,7 @@ def stamps_check(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Checking stamp health from {gateway_url}...")
+        typer.echo(f"Checking stamp health from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2728,10 +2787,10 @@ def stamps_check(
         if health.errors:
             typer.echo(f"\n  Errors (blocking):")
             for issue in health.errors:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.RED)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.RED)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
@@ -2741,10 +2800,10 @@ def stamps_check(
         if health.warnings:
             typer.echo(f"\n  Warnings:")
             for issue in health.warnings:
-                typer.secho(f"    [{_sanitize_gateway_text(issue.code) or ''}] "
-                            f"{_sanitize_gateway_text(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
+                typer.secho(f"    [{_gw_clean(issue.code) or ''}] "
+                            f"{_gw_clean(issue.message, limit=500) or ''}", fg=typer.colors.YELLOW)
                 if issue.suggestion:
-                    typer.echo(f"      Suggestion: {_sanitize_gateway_text(issue.suggestion, limit=500) or ''}")
+                    typer.echo(f"      Suggestion: {_gw_clean(issue.suggestion, limit=500) or ''}")
                 if issue.details and verbose:
                     for key, value in issue.details.items():
                         typer.echo(f"      {_sanitize_gateway_text(str(key)) or ''}: "
@@ -2763,7 +2822,7 @@ def stamps_check(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"ERROR: Failed to check stamp health: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to check stamp health: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2782,7 +2841,7 @@ def wallet(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting wallet info from {gateway_url}...")
+        typer.echo(f"Getting wallet info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2791,7 +2850,7 @@ def wallet(
         typer.echo(f"  Address: {wallet_info.walletAddress}")
         typer.echo(f"  BZZ Balance: {_or_unknown(wallet_info.bzzBalance)}")
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get wallet info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get wallet info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2808,7 +2867,7 @@ def chequebook(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting chequebook info from {gateway_url}...")
+        typer.echo(f"Getting chequebook info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -2818,7 +2877,7 @@ def chequebook(
         typer.echo(f"  Available Balance: {_or_unknown(cheque_info.availableBalance)}")
         typer.echo(f"  Total Balance:     {_or_unknown(cheque_info.totalBalance)}")
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get chequebook info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho(f"ERROR: Failed to get chequebook info: {_gw_err(e)}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -2841,7 +2900,7 @@ def health(
         _show_local_backend_warning()
 
     if verbose:
-        typer.echo(f"Checking health of {backend_url}...")
+        typer.echo(f"Checking health of {_gw_url(backend_url)}...")
 
     start_time = time_module.time()
     try:
@@ -2857,21 +2916,21 @@ def health(
         elapsed_ms = int((time_module.time() - start_time) * 1000)
 
         if is_healthy:
-            typer.secho(f"✓ Backend: {backend_url}", fg=typer.colors.GREEN)
+            typer.secho(f"✓ Backend: {_gw_url(backend_url)}", fg=typer.colors.GREEN)
             typer.secho(f"✓ Status: Healthy", fg=typer.colors.GREEN)
             typer.echo(f"  Response time: {elapsed_ms}ms")
         else:
-            typer.secho(f"✗ Backend: {backend_url}", fg=typer.colors.RED)
+            typer.secho(f"✗ Backend: {_gw_url(backend_url)}", fg=typer.colors.RED)
             typer.secho(f"✗ Status: Unhealthy", fg=typer.colors.RED)
             raise typer.Exit(code=1)
 
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"✗ Backend: {backend_url}", fg=typer.colors.RED)
+        typer.secho(f"✗ Backend: {_gw_url(backend_url)}", fg=typer.colors.RED)
         typer.secho(f"✗ Status: Unreachable", fg=typer.colors.RED)
         if verbose:
-            typer.echo(f"  Error: {e}")
+            typer.echo(f"  Error: {_gw_err(e)}")
         raise typer.Exit(code=1)
 
 
@@ -3116,7 +3175,7 @@ def notary_info(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Getting notary info from {gateway_url}...")
+        typer.echo(f"Getting notary info from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3134,21 +3193,26 @@ def notary_info(
         typer.echo(f"  Available: {available_str}")
 
         # Address
-        if info.address:
-            typer.echo(f"  Address:   {info.address}")
+        # Gateway text: control characters removed before printing (#276)
+        address = _sanitize_gateway_text(info.address)
+        if address:
+            typer.echo(f"  Address:   {address}")
         else:
             typer.echo(f"  Address:   {typer.style('Not configured', fg=typer.colors.YELLOW)}")
 
         # Message
-        if info.message:
-            typer.echo(f"  Message:   {info.message}")
+        message = _gw_clean(info.message, limit=200)
+        if message:
+            typer.echo(f"  Message:   {message}")
 
         typer.echo("")
 
     except exceptions.NotaryNotEnabledError:
         typer.secho("Notary signing is not enabled on this gateway.", fg=typer.colors.YELLOW)
     except Exception as e:
-        typer.secho(f"ERROR: Failed to get notary info: {e}", fg=typer.colors.RED, err=True)
+        typer.secho("ERROR: Failed to get notary info: "
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
+                    fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -3165,7 +3229,7 @@ def notary_status(
 
     gateway_url = _backend_config["gateway_url"]
     if verbose:
-        typer.echo(f"Checking notary status from {gateway_url}...")
+        typer.echo(f"Checking notary status from {_gw_url(gateway_url)}...")
 
     try:
         gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3173,8 +3237,10 @@ def notary_status(
 
         if status.available:
             typer.secho(f"✓ Notary service: Available", fg=typer.colors.GREEN)
-            if status.address:
-                addr_short = f"{status.address[:10]}...{status.address[-4:]}"
+            # Gateway text: cleaned before it is shortened (#276)
+            address = _sanitize_gateway_text(status.address)
+            if address:
+                addr_short = f"{address[:10]}...{address[-4:]}"
                 typer.echo(f"  Address: {addr_short}")
         else:
             typer.secho(f"✗ Notary service: Not available", fg=typer.colors.RED)
@@ -3190,7 +3256,9 @@ def notary_status(
     except typer.Exit:
         raise
     except Exception as e:
-        typer.secho(f"✗ Notary service: Error - {e}", fg=typer.colors.RED, err=True)
+        typer.secho("✗ Notary service: Error - "
+                    f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
+                    fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1)
 
 
@@ -3243,7 +3311,7 @@ def notary_verify(
 
         gateway_url = _backend_config["gateway_url"]
         if verbose:
-            typer.echo(f"Fetching notary address from {gateway_url}...")
+            typer.echo(f"Fetching notary address from {_gw_url(gateway_url)}...")
 
         try:
             gw_client = GatewayClient(base_url=gateway_url, free_tier=_backend_config["free_tier"])
@@ -3258,33 +3326,44 @@ def notary_verify(
         except typer.Exit:
             raise
         except Exception as e:
-            typer.secho(f"ERROR: Failed to get notary address: {e}", fg=typer.colors.RED, err=True)
+            typer.secho("ERROR: Failed to get notary address: "
+                        f"{_gw_clean(_gw_err(e), limit=500) or type(e).__name__}",
+                        fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
 
     # Display signature info
     typer.echo(f"\nSignature Verification:")
     typer.echo("-" * 50)
-    typer.echo(f"  Type:      {notary_sig.get('type', 'unknown')}")
+    # Fields of the file: control characters removed before printing, and
+    # before shortening, so a cut cannot split or keep a sequence (#276)
+    typer.echo(f"  Type:      {_sanitize_gateway_text(notary_sig.get('type')) or 'unknown'}")
 
     signer = notary_sig.get("signer", "")
-    signer_short = f"{signer[:10]}...{signer[-4:]}" if len(signer) > 14 else signer
+    shown_signer = _sanitize_gateway_text(signer) or ""
+    signer_short = (f"{shown_signer[:10]}...{shown_signer[-4:]}"
+                    if len(shown_signer) > 14 else shown_signer)
     typer.echo(f"  Signer:    {signer_short}")
-    typer.echo(f"  Timestamp: {notary_sig.get('timestamp', 'unknown')}")
+    typer.echo(f"  Timestamp: {_sanitize_gateway_text(notary_sig.get('timestamp')) or 'unknown'}")
 
     if verbose:
-        typer.echo(f"  Data hash: {notary_sig.get('data_hash', 'unknown')}")
-        sig_value = notary_sig.get("signature", "")
+        typer.echo(f"  Data hash: {_sanitize_gateway_text(notary_sig.get('data_hash')) or 'unknown'}")
+        sig_value = _sanitize_gateway_text(notary_sig.get("signature"), limit=500) or ""
         sig_short = f"{sig_value[:20]}...{sig_value[-8:]}" if len(sig_value) > 28 else sig_value
         typer.echo(f"  Signature: {sig_short}")
-        hashed_fields = notary_sig.get("hashed_fields")
+        hashed_fields = _sanitize_gateway_text(notary_sig.get("hashed_fields"), limit=200)
         if hashed_fields:
             typer.echo(f"  Hashed fields: {hashed_fields}")
-        msg_format = notary_sig.get("signed_message_format")
+        msg_format = _sanitize_gateway_text(notary_sig.get("signed_message_format"), limit=200)
         if msg_format:
             typer.echo(f"  Message format: {msg_format}")
 
-    # Verify
-    is_valid, error_msg = verify_notary_signature(document, expected_address)
+    # Verify. A signature by the other known Datafund notary is named, with
+    # how to accept it (#320)
+    is_valid, error_msg = verify_notary_signature(
+        document, expected_address,
+        expected_label=("the notary set in --address / NOTARY_ADDRESS" if address
+                        else "the notary of the gateway it was checked against"),
+        accept_hint="Set --address to {address} to accept it.")
 
     if is_valid:
         typer.secho(f"\n  Result:    ✓ VERIFIED", fg=typer.colors.GREEN, bold=True)
@@ -3292,7 +3371,8 @@ def notary_verify(
             typer.echo(f"             Signer matches gateway notary")
     else:
         typer.secho(f"\n  Result:    ✗ FAILED", fg=typer.colors.RED, bold=True)
-        typer.echo(f"             {error_msg}")
+        # error_msg can quote the signer, a value from the file
+        typer.echo(f"             {_sanitize_gateway_text(error_msg, limit=500) or ''}")
         raise typer.Exit(code=1)
 
 
@@ -3338,14 +3418,24 @@ def _print_chain_traceback(e: Exception, verbose: bool) -> None:
     """With verbose, print the traceback of a chain error to stderr, URLs redacted.
 
     Local variables are not printed. ChainClient redacts the exception chain
-    of the chain errors it raises (#187); redact_urls also covers the rest.
+    of the chain errors it raises (#187); redact_urls also covers the rest,
+    and the secret parts of the gateway URL are removed too (#275).
     """
     if not verbose:
         return
     import traceback
 
     trace = "".join(traceback.format_exception(type(e), e, e.__traceback__))
-    typer.echo(redact_urls(trace), err=True)
+    # A validation error in the chain repeats the gateway's values, cut in the
+    # middle: put its value-free description in its place (#275)
+    seen, link = set(), e
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        shown = _gw_str(link)
+        if shown != str(link) and str(link):
+            trace = trace.replace(str(link), shown)
+        link = link.__cause__ or link.__context__
+    typer.echo(_gw_err(redact_urls(trace)), err=True)
 
 
 def _report_unexpected_chain_error(e: Exception, verbose: bool = False) -> None:
@@ -3794,7 +3884,7 @@ def _validate_owner_address(value: Optional[str]) -> Optional[str]:
 
 @_chain_command("verify")
 def chain_verify(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to verify on-chain.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to verify on-chain.")],
     require_active: Annotated[bool, typer.Option(
         "--require-active",
         help="Also require the record status to be ACTIVE (exit 1 for RESTRICTED or DELETED).",
@@ -3807,7 +3897,7 @@ def chain_verify(
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
 ):
     """
-    Verify that a Swarm hash is anchored on-chain.
+    Verify that a data hash is anchored on-chain.
 
     Prints the record's status and owner. Exit code 0 if anchored, 1 if not
     found (useful for scripting). Without --require-active and --owner, a
@@ -3815,11 +3905,11 @@ def chain_verify(
     """
     try:
         client = _get_chain_client(verbose=verbose)
-        record = client.get(swarm_hash, verbose=verbose)
+        record = client.get(data_hash, verbose=verbose)
     except typer.Exit:
         raise
     except exceptions.DataNotRegisteredError:
-        typer.secho(f"Not found: {swarm_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
+        typer.secho(f"Not found: {data_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
         raise typer.Exit(code=1)
     except exceptions.ChainConnectionError as e:
         _json_chain_error(e)
@@ -3842,34 +3932,148 @@ def chain_verify(
         failures.append(f"owner is {record.owner}, not {owner} (--owner)")
 
     if failures:
-        typer.secho(f"Not verified: {swarm_hash} is anchored on-chain, but:", fg=typer.colors.YELLOW)
+        typer.secho(f"Not verified: {data_hash} is anchored on-chain, but:", fg=typer.colors.YELLOW)
         for failure in failures:
             typer.secho(f"  - {failure}", fg=typer.colors.YELLOW)
     elif status != "ACTIVE":
         # Exit 0 as before, but not called "Verified"
         typer.secho(
-            f"Anchored on-chain (status: {status}): {swarm_hash}. "
+            f"Anchored on-chain (status: {status}): {data_hash}. "
             "The record is not ACTIVE; use --require-active to exit 1 in this case.",
             fg=typer.colors.YELLOW,
         )
     else:
-        typer.secho(f"Verified: {swarm_hash} is anchored on-chain.", fg=typer.colors.GREEN)
+        typer.secho(f"Verified: {data_hash} is anchored on-chain.", fg=typer.colors.GREEN)
     typer.echo(f"  Status: {status}")
     typer.echo(f"  Owner:  {record.owner}")
     if failures:
         raise typer.Exit(code=1)
 
 
+def _norm_chain_hash(value: str) -> str:
+    """A chain hash as lower-case hex without 0x, the form the chain reads return."""
+    value = str(value).lower()
+    return value[2:] if value.startswith("0x") else value
+
+
+def _short_chain_hash(value: str) -> str:
+    """A long hash shortened for the table: first 12 and last 8 characters."""
+    return f"{value[:12]}...{value[-8:]}" if len(value) > 20 else value
+
+
+def _chain_lineage(records) -> dict:
+    """Edges and relation labels for a `chain get --follow` walk (#316).
+
+    The walk follows children and parents, so its breadth-first order is not
+    a line, and a record's position says nothing about how it relates to the
+    queried hash (records[0]). This works from the edges the records carry:
+    each transformation link is a parent -> child edge, and each read
+    ``parents`` list gives child <- parent edges. A record at the depth limit
+    has ``parents`` None: its parent edges are unknown, not absent.
+
+    Each label states only what the known edges prove, so a missing edge can
+    make a label claim less, never something false. The last three labels
+    mean only that the known edges do not show the record in the queried
+    hash's line: at the depth limit, an unread edge can hide that it is an
+    ancestor or descendant, and a larger depth may change the label.
+
+    - "Queried": records[0].
+    - "Parent" / "Child": a direct edge to or from the queried hash. Its
+      parents and links are always read, so these are complete.
+    - "Ancestor" / "Descendant": a directed path of known edges.
+    - "Ancestor and descendant (cycle)": a directed path both ways.
+    - "Co-source of [k]": not shown by the known edges to be in the queried
+      hash's line, but a direct source of record k, a descendant of it.
+    - "Also derived from [k]": not shown to be in its line, but derived
+      directly from record k, an ancestor of the queried hash.
+    - "Related via [k]": none of the above is shown; record k is the first
+      listed record it shares an edge with.
+
+    Returns a dict with "labels" (one per record), "edges" (a list of
+    (parent, child) hash pairs in a stable order) and "descriptions" (a dict
+    of (parent, child) -> list of transformation descriptions).
+    """
+    hashes = [_norm_chain_hash(r.data_hash) for r in records]
+    index = {}
+    for i, h in enumerate(hashes):
+        index.setdefault(h, i)
+
+    edges = []
+    descriptions = {}
+
+    def add_edge(parent, child, description=None):
+        key = (parent, child)
+        if key not in descriptions:
+            descriptions[key] = []
+            edges.append(key)
+        if description is not None and description not in descriptions[key]:
+            descriptions[key].append(description)
+
+    for h, record in zip(hashes, records):
+        for t in record.transformations:
+            if t.new_data_hash:
+                add_edge(h, _norm_chain_hash(t.new_data_hash), t.description)
+    for h, record in zip(hashes, records):
+        for p in record.parents or []:
+            add_edge(_norm_chain_hash(p), h)
+
+    children, parents = {}, {}
+    for p, c in edges:
+        children.setdefault(p, []).append(c)
+        parents.setdefault(c, []).append(p)
+
+    def reach(start, step):
+        seen, todo = set(), [start]
+        while todo:
+            for nxt in step.get(todo.pop(), []):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    queried = hashes[0] if hashes else None
+    down = reach(queried, children)
+    up = reach(queried, parents)
+
+    def first(candidates):
+        # The 1-based table number of the first listed candidate, or None
+        found = sorted(index[c] for c in candidates if c in index)
+        return found[0] + 1 if found else None
+
+    labels = []
+    for i, h in enumerate(hashes):
+        if i == 0:
+            labels.append("Queried")
+        elif h in up and h in down:
+            labels.append("Ancestor and descendant (cycle)")
+        elif h in up:
+            labels.append("Parent" if (h, queried) in descriptions else "Ancestor")
+        elif h in down:
+            labels.append("Child" if (queried, h) in descriptions else "Descendant")
+        else:
+            k = first(c for c in children.get(h, []) if c in down)
+            if k is not None:
+                labels.append(f"Co-source of [{k}]")
+                continue
+            k = first(p for p in parents.get(h, []) if p in up)
+            if k is not None:
+                labels.append(f"Also derived from [{k}]")
+                continue
+            k = first(n for n in children.get(h, []) + parents.get(h, []) if n != h)
+            labels.append(f"Related via [{k}]" if k is not None else "Related")
+    return {"labels": labels, "edges": edges, "descriptions": descriptions}
+
+
 @_chain_command("get")
 def chain_get(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to look up.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to look up.")],
     follow: Annotated[bool, typer.Option("--follow", help="Walk the transformation chain.")] = False,
     depth: Annotated[Optional[int], typer.Option("--depth", min=1, max=50, help="Max chain depth when using --follow (1-50, default 10).")] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
 ):
     """
-    Get the on-chain provenance record for a Swarm hash.
+    Get the on-chain provenance record for a data hash.
 
     Use --follow to walk the full transformation chain.
     Use --depth to limit traversal depth.
@@ -3881,7 +4085,7 @@ def chain_get(
         # Chain walking mode
         try:
             client = _get_chain_client(verbose=verbose)
-            chain_records = client.get_provenance_chain(swarm_hash, max_depth=depth, verbose=verbose)
+            chain_records = client.get_provenance_chain(data_hash, max_depth=depth, verbose=verbose)
         except typer.Exit:
             raise
         except exceptions.ChainConnectionError as e:
@@ -3898,56 +4102,98 @@ def chain_get(
             raise typer.Exit(code=1)
 
         if not chain_records:
-            _json_error("not_registered", f"{swarm_hash} is not registered on-chain.", data_hash=swarm_hash)
-            typer.secho(f"Not found: {swarm_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
+            _json_error("not_registered", f"{data_hash} is not registered on-chain.", data_hash=data_hash)
+            typer.secho(f"Not found: {data_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
             raise typer.Exit(code=1)
 
         if output_json:
             output = {
                 "chain": [r.model_dump() for r in chain_records],
+                "count": len(chain_records),
+                # Deprecated alias of count: the number of records, not a
+                # path length (#316)
                 "depth": len(chain_records),
-                "root": swarm_hash,
+                "root": data_hash,
             }
             _echo_json(json.dumps(output, indent=2))
             return
 
+        lineage = _chain_lineage(chain_records)
+        hashes = [_norm_chain_hash(r.data_hash) for r in chain_records]
+        number = {}
+        for i, h in enumerate(hashes, 1):
+            number.setdefault(h, i)
+
+        def edge_text(h, description_list, missing_note):
+            # "[n] hash: description", or "hash (missing_note)" outside the table
+            text = f"[{number[h]}] {_short_chain_hash(h)}" if h in number else _short_chain_hash(h)
+            if description_list:
+                text += ": " + "; ".join(d if d else "transformation" for d in description_list)
+            if h not in number:
+                text += f" ({missing_note})"
+            return text
+
+        def edge_lines(title, items):
+            # One edge per line, the later ones aligned under the first
+            for j, item in enumerate(items):
+                prefix = f"{title}: " if j == 0 else " " * (len(title) + 2)
+                typer.echo(f"\u2502  {prefix}{item}")
+
         typer.echo(f"\nProvenance Chain ({len(chain_records)} records):")
         typer.echo("\u2550" * 35)
+        typer.echo("Labels give each record's relation to the queried record [1], as shown by "
+                   "the links read (a larger --depth can reveal more); \"Derived from\" and "
+                   "\"Derived into\" list its recorded transformations.")
 
-        for i, record in enumerate(chain_records, 1):
-            hash_short = f"{record.data_hash[:12]}...{record.data_hash[-8:]}" if len(record.data_hash) > 20 else record.data_hash
+        for i, (record, h) in enumerate(zip(chain_records, hashes), 1):
+            hash_short = _short_chain_hash(record.data_hash)
             owner_short = f"{record.owner[:10]}...{record.owner[-4:]}" if len(record.owner) > 14 else record.owner
 
-            label = "Original" if i == 1 else "Derived"
+            label = lineage["labels"][i - 1]
             typer.echo(f"\n\u250c\u2500\u2500\u2500 [{i}] {label} \u2500\u2500\u2500")
             typer.echo(f"\u2502  Hash:   {hash_short}")
             typer.echo(f"\u2502  Type:   {record.data_type}")
             if record.storage_ref:
-                ref_short = f"{record.storage_ref[:12]}...{record.storage_ref[-8:]}" if len(record.storage_ref) > 20 else record.storage_ref
+                ref_short = _short_chain_hash(record.storage_ref)
                 typer.echo(f"\u2502  Storage: {ref_short}")
             typer.echo(f"\u2502  Owner:  {owner_short}")
             typer.echo(f"\u2502  Status: {record.status.name}")
 
-            if record.transformations:
-                for t in record.transformations:
-                    typer.echo(f"\u2502")
-                    desc = t.description if t.description else "transformation"
-                    typer.echo(f"\u2514\u2500\u2500\u2500\u2500 -> [{desc}] \u2500\u2500\u2500\u2500")
+            # Parent edges: read only for expanded records (#170)
+            if record.parents is None:
+                typer.echo("\u2502  Derived from: not read (depth limit)")
+            elif not record.parents:
+                typer.echo("\u2502  Derived from: none")
             else:
-                typer.echo(f"\u2502")
-                typer.echo(f"\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500")
+                edge_lines("Derived from", [
+                    edge_text(p, lineage["descriptions"].get((p, h)), "not walked")
+                    for p in dict.fromkeys(_norm_chain_hash(p) for p in record.parents)
+                ])
+
+            # Child edges: the record's transformation links, always read
+            into = []
+            for t in record.transformations:
+                if t.new_data_hash:
+                    into.append(edge_text(_norm_chain_hash(t.new_data_hash), [t.description], "not walked"))
+                else:
+                    into.append(f"hash not recorded: {t.description or 'transformation'}")
+            if into:
+                edge_lines("Derived into", into)
+            else:
+                typer.echo("\u2502  Derived into: none")
+            typer.echo("\u2514" + "\u2500" * 28)
 
         return
 
     # Single record mode
     try:
         client = _get_chain_client(verbose=verbose)
-        record = client.get(swarm_hash, verbose=verbose)
+        record = client.get(data_hash, verbose=verbose)
     except typer.Exit:
         raise
     except exceptions.DataNotRegisteredError:
-        _json_error("not_registered", f"{swarm_hash} is not registered on-chain.", data_hash=swarm_hash)
-        typer.secho(f"Not found: {swarm_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
+        _json_error("not_registered", f"{data_hash} is not registered on-chain.", data_hash=data_hash)
+        typer.secho(f"Not found: {data_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
         raise typer.Exit(code=1)
     except exceptions.ChainConnectionError as e:
         _json_chain_error(e)
@@ -3963,6 +4209,16 @@ def chain_get(
         raise typer.Exit(code=1)
 
     if output_json:
+        # A single read does not fill parents; read them for --json (#316).
+        # A failed read leaves them null (not read), never [] (no parents).
+        try:
+            record.parents = client.get_parents(data_hash, verbose=verbose)
+        except Exception as e:
+            reason = str(e) if isinstance(e, exceptions.ChainError) else redact_urls(f"{type(e).__name__}: {e}")
+            typer.secho(
+                f"WARNING: Could not read the parents of {data_hash}, so \"parents\" is null: {reason}",
+                fg=typer.colors.YELLOW, err=True,
+            )
         _echo_json(json.dumps(record.model_dump(), indent=2))
         return
 
@@ -4000,18 +4256,26 @@ def chain_get(
 
 @_chain_command("anchor")
 def chain_anchor(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to anchor on-chain.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to anchor as the record key.")],
     data_type: Annotated[str, typer.Option("--type", "-t", help="Data type/category.")] = "swarm-provenance",
-    storage_ref: Annotated[Optional[str], typer.Option("--storage-ref", "-s", help="Storage reference (e.g. Swarm hash) to link bidirectionally.")] = None,
+    storage_ref: Annotated[Optional[str], typer.Option("--storage-ref", "-s", help="Swarm reference of the uploaded content, linked to the data hash for reverse lookup (set-once).")] = None,
     owner: Annotated[Optional[str], typer.Option("--owner", help="Register on behalf of this owner address (requires delegate authorization).")] = None,
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
 ):
     """
-    Anchor a Swarm hash on-chain by registering it in the DataProvenance contract.
+    Anchor a data hash on-chain by registering it in the DataProvenance contract.
 
-    Use --storage-ref to link a Swarm storage reference for bidirectional lookup.
+    The data hash is the SHA-256 of the content. For an upload, it is the
+    SHA-256 of the uploaded file (shasum -a 256 <file>), which is also the
+    SHA256 Hash line of upload --verbose.
+
+    Use --storage-ref to link the Swarm reference that upload printed.
+
+    Any 64-hex value is accepted as the key, so records anchored with a Swarm
+    reference as the key can still be read.
+
     Use --owner to register on behalf of another address (caller must be authorized delegate).
     """
     if gas is not None:
@@ -4019,9 +4283,9 @@ def chain_anchor(
     try:
         client = _get_chain_client(verbose=verbose, require_wallet=True)
         if owner:
-            result = client.anchor_for(swarm_hash, owner=owner, data_type=data_type, storage_ref=storage_ref, verbose=verbose)
+            result = client.anchor_for(data_hash, owner=owner, data_type=data_type, storage_ref=storage_ref, verbose=verbose)
         else:
-            result = client.anchor(swarm_hash, data_type=data_type, storage_ref=storage_ref, verbose=verbose)
+            result = client.anchor(data_hash, data_type=data_type, storage_ref=storage_ref, verbose=verbose)
     except typer.Exit:
         raise
     except exceptions.DataAlreadyRegisteredError as e:
@@ -4073,7 +4337,7 @@ def chain_anchor(
         return
 
     typer.secho(f"\nAnchored successfully!", fg=typer.colors.GREEN, bold=True)
-    typer.echo(f"  Hash:    {swarm_hash}")
+    typer.echo(f"  Hash:    {data_hash}")
     typer.echo(f"  Type:    {data_type}")
     if storage_ref:
         typer.echo(f"  Storage: {storage_ref}")
@@ -4089,7 +4353,7 @@ def chain_anchor(
 @_chain_command("set-storage-ref")
 def chain_set_storage_ref(
     data_hash: Annotated[str, typer.Argument(help="Registered data hash.")],
-    storage_ref: Annotated[str, typer.Argument(help="Storage reference (e.g. Swarm hash) to link.")],
+    storage_ref: Annotated[str, typer.Argument(help="Swarm reference to link to the data hash.")],
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
@@ -4097,7 +4361,7 @@ def chain_set_storage_ref(
     """
     Set the storage reference for an existing on-chain record (set-once, immutable).
 
-    Links a Swarm storage hash to a registered data hash for bidirectional lookup.
+    Links a Swarm reference to a registered data hash for bidirectional lookup.
     """
     if gas is not None:
         _chain_config["gas_limit"] = gas
@@ -4286,12 +4550,12 @@ def chain_wait(
 
 @_chain_command("lookup")
 def chain_lookup(
-    storage_ref: Annotated[str, typer.Argument(help="Storage reference (e.g. Swarm hash) to look up.")],
+    storage_ref: Annotated[str, typer.Argument(help="Swarm reference to look up.")],
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
 ):
     """
-    Look up a provenance record by its storage reference (reverse lookup).
+    Look up a provenance record by its Swarm reference (storage reference, reverse lookup).
     """
     try:
         client = _get_chain_client(verbose=verbose)
@@ -4338,7 +4602,7 @@ def chain_lookup(
 
 @_chain_command("access")
 def chain_access(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to record access for.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to record access for.")],
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
@@ -4353,7 +4617,7 @@ def chain_access(
         _chain_config["gas_limit"] = gas
     try:
         client = _get_chain_client(verbose=verbose, require_wallet=True)
-        result = client.access(swarm_hash, verbose=verbose)
+        result = client.access(data_hash, verbose=verbose)
     except typer.Exit:
         raise
     except exceptions.InsufficientFundsError as e:
@@ -4384,7 +4648,7 @@ def chain_access(
         return
 
     typer.secho(f"\nAccess recorded!", fg=typer.colors.GREEN, bold=True)
-    typer.echo(f"  Hash:    {swarm_hash}")
+    typer.echo(f"  Hash:    {data_hash}")
     typer.echo(f"  Tx:      {result.tx_hash}")
     typer.echo(f"  Block:   {result.block_number}")
     typer.echo(f"  Gas:     {result.gas_used}")
@@ -4394,7 +4658,7 @@ def chain_access(
 
 @_chain_command("status")
 def chain_status(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to query or update status.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to query or update status.")],
     set_status: Annotated[Optional[str], typer.Option("--set", help="Set status: active, restricted, deleted.")] = None,
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
@@ -4423,12 +4687,12 @@ def chain_status(
 
         try:
             client = _get_chain_client(verbose=verbose, require_wallet=True)
-            result = client.set_status(swarm_hash, status=status_map[status_name], verbose=verbose)
+            result = client.set_status(data_hash, status=status_map[status_name], verbose=verbose)
         except typer.Exit:
             raise
         except exceptions.DataNotRegisteredError:
-            _json_error("not_registered", f"{swarm_hash} is not registered on-chain.", data_hash=swarm_hash)
-            typer.secho(f"ERROR: {swarm_hash} is not registered on-chain.", fg=typer.colors.RED, err=True)
+            _json_error("not_registered", f"{data_hash} is not registered on-chain.", data_hash=data_hash)
+            typer.secho(f"ERROR: {data_hash} is not registered on-chain.", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         except exceptions.InsufficientFundsError as e:
             _handle_insufficient_funds(e, output_json=output_json)
@@ -4458,7 +4722,7 @@ def chain_status(
             return
 
         typer.secho(f"\nStatus updated!", fg=typer.colors.GREEN, bold=True)
-        typer.echo(f"  Hash:    {swarm_hash}")
+        typer.echo(f"  Hash:    {data_hash}")
         typer.echo(f"  Status:  {status_name.upper()}")
         typer.echo(f"  Tx:      {result.tx_hash}")
         typer.echo(f"  Block:   {result.block_number}")
@@ -4469,12 +4733,12 @@ def chain_status(
         # Query status mode
         try:
             client = _get_chain_client(verbose=verbose)
-            record = client.get(swarm_hash, verbose=verbose)
+            record = client.get(data_hash, verbose=verbose)
         except typer.Exit:
             raise
         except exceptions.DataNotRegisteredError:
-            _json_error("not_registered", f"{swarm_hash} is not registered on-chain.", data_hash=swarm_hash)
-            typer.secho(f"Not found: {swarm_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
+            _json_error("not_registered", f"{data_hash} is not registered on-chain.", data_hash=data_hash)
+            typer.secho(f"Not found: {data_hash} is not registered on-chain.", fg=typer.colors.YELLOW)
             raise typer.Exit(code=1)
         except exceptions.ChainConnectionError as e:
             _json_chain_error(e)
@@ -4490,17 +4754,17 @@ def chain_status(
             raise typer.Exit(code=1)
 
         if output_json:
-            _echo_json(json.dumps({"hash": swarm_hash, "status": record.status.name}, indent=2))
+            _echo_json(json.dumps({"hash": data_hash, "status": record.status.name}, indent=2))
             return
 
-        hash_short = f"{swarm_hash[:12]}...{swarm_hash[-8:]}" if len(swarm_hash) > 20 else swarm_hash
+        hash_short = f"{data_hash[:12]}...{data_hash[-8:]}" if len(data_hash) > 20 else data_hash
         typer.echo(f"\nStatus: {hash_short}")
         typer.echo(f"  Status: {record.status.name}")
 
 
 @_chain_command("transfer")
 def chain_transfer(
-    swarm_hash: Annotated[str, typer.Argument(help="Swarm reference hash to transfer.")],
+    data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to transfer.")],
     to: Annotated[str, typer.Option("--to", help="New owner address.")],
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
@@ -4513,7 +4777,7 @@ def chain_transfer(
         _chain_config["gas_limit"] = gas
     try:
         client = _get_chain_client(verbose=verbose, require_wallet=True)
-        result = client.transfer_ownership(swarm_hash, new_owner=to, verbose=verbose)
+        result = client.transfer_ownership(data_hash, new_owner=to, verbose=verbose)
     except typer.Exit:
         raise
     except exceptions.InsufficientFundsError as e:
@@ -4545,7 +4809,7 @@ def chain_transfer(
 
     to_short = f"{to[:10]}...{to[-4:]}" if len(to) > 14 else to
     typer.secho(f"\nOwnership transferred!", fg=typer.colors.GREEN, bold=True)
-    typer.echo(f"  Hash:    {swarm_hash}")
+    typer.echo(f"  Hash:    {data_hash}")
     typer.echo(f"  New owner: {to_short}")
     typer.echo(f"  Tx:      {result.tx_hash}")
     typer.echo(f"  Block:   {result.block_number}")
@@ -4624,8 +4888,8 @@ def chain_delegate(
 
 @_chain_command("transform")
 def chain_transform(
-    original_hash: Annotated[str, typer.Argument(help="Hash of the original data.")],
-    new_hash: Annotated[str, typer.Argument(help="Hash of the transformed data.")],
+    original_hash: Annotated[str, typer.Argument(help="Data hash of the original data.")],
+    new_hash: Annotated[str, typer.Argument(help="Data hash of the transformed data.")],
     description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation.")] = "",
     restrict_original: Annotated[bool, typer.Option("--restrict-original", help="Set original hash status to RESTRICTED after transform.")] = False,
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
@@ -4722,8 +4986,8 @@ def chain_transform(
 
 @_chain_command("protect")
 def chain_protect(
-    original_hash: Annotated[str, typer.Argument(help="Hash of the original data to protect.")],
-    new_hash: Annotated[str, typer.Argument(help="Hash of the replacement/transformed data.")],
+    original_hash: Annotated[str, typer.Argument(help="Data hash of the original data to protect.")],
+    new_hash: Annotated[str, typer.Argument(help="Data hash of the replacement/transformed data.")],
     description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation.")] = "",
     anchor_new: Annotated[bool, typer.Option("--anchor-new", help="Anchor the new hash if not already registered.")] = False,
     data_type: Annotated[str, typer.Option("--type", "-t", help="Data type for anchoring new hash.")] = "swarm-provenance",
@@ -4829,7 +5093,7 @@ def chain_protect(
 
 @_chain_command("merge")
 def chain_merge(
-    hashes: Annotated[List[str], typer.Argument(help="Source hashes followed by the new (merged) hash. Minimum 3 values (2 sources + 1 new).")],
+    hashes: Annotated[List[str], typer.Argument(help="Source data hashes followed by the new (merged) data hash. Minimum 3 values (2 sources + 1 new).")],
     description: Annotated[str, typer.Option("--description", "-d", help="Description of the merge.")] = "",
     data_type: Annotated[str, typer.Option("--type", "-t", help="Data type for the merged result.")] = "merged",
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
@@ -4938,7 +5202,7 @@ def main(
     gateway_url: Annotated[Optional[str], typer.Option(
         "--gateway-url",
         help="Gateway URL (when backend=gateway).",
-        show_default=config.GATEWAY_URL,  # shown in --help (#144)
+        show_default=redact_gateway_url(config.GATEWAY_URL),  # shown in --help (#144), redacted (#275)
     )] = None,
     x402: Annotated[Optional[bool], typer.Option(
         "--x402/--no-x402",
