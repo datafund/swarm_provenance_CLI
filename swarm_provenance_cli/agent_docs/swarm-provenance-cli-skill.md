@@ -190,7 +190,7 @@ swarm-prov-upload --chain base-sepolia chain get <new> --follow --depth 10 --jso
 - `chain merge` needs a contract with `recordMergeTransformation` (contract v2 or later). The `base-sepolia` preset contract has it.
 - `chain protect <original> <new> --description "<what changed>"` is a composite command: it checks that the original is ACTIVE, records the transformation and restricts the original, in two transactions. Do not use its `--anchor-new` option: it anchors the new hash before the transformation, so the transformation is then refused for the reason above.
 - If the restrict transaction of `chain protect` or `chain transform --restrict-original` fails after the transform succeeded, the transform is already recorded: do not send it again. The CLI prints `Restrict manually: swarm-prov-upload chain status <original> --set restricted`. After the user approves, run it with the same `--chain`: `swarm-prov-upload --chain base-sepolia chain status <original> --set restricted`.
-- `chain get --follow` walks the lineage. Its JSON has `chain`, `depth` and `root`. Set `--depth` explicitly: the default is 10 from v0.13.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
+- `chain get --follow` walks the lineage in both directions (parents, children and other sources of a child). Its JSON has `chain`, `depth` and `root`, and after v0.14.0 also `count`; `depth` is the number of records, not a path length, and is a deprecated alias of `count`. Read each record's `parents` and `transformations` for the edges; the list order is not a lineage order. In the table, after v0.14.0, each record is labelled by its relation to the queried record, as far as the links the walk read show (`Queried`, `Parent`, `Child`, `Co-source of [k]` and others); v0.14.0 and earlier label `[1]` "Original" and every other record "Derived", parents included (#316). Set `--depth` explicitly: the default is 10 from v0.13.0 (which also limits it to 1 to 50 and fills in each record's `parents` field), and 50 in v0.12.0.
 - `chain transform`, `chain merge`, `chain protect` and `chain get --follow` are all in v0.12.0.
 - Record reads (`chain get`, `chain get --follow`, `chain verify`) decode with the bundled ABI of the current contract, which the `base-sepolia` preset is. If `CHAIN_CONTRACT` points at an older contract (v1 or v2), these reads fail with a decode error; use the preset contract.
 
@@ -205,8 +205,8 @@ With `--json`, stdout carries one JSON document and progress text goes to stderr
 | Command | Fields on success |
 |---|---|
 | `chain anchor` | `tx_hash`, `block_number`, `gas_used`, `explorer_url`, `swarm_hash` (the anchored data hash; the field name is kept), `data_type`, `owner`, `storage_ref` |
-| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (v0.13.0 or later) |
-| `chain get --follow` | `chain` (a list of records), `depth`, `root` |
+| `chain get` | `data_hash`, `owner`, `timestamp`, `data_type`, `storage_ref`, `status` (a number: 0 ACTIVE, 1 RESTRICTED, 2 DELETED), `accessors`, `transformations`, and `parents` (v0.13.0 or later; without `--follow` it is `null` in v0.14.0 and earlier, and filled after v0.14.0; `null` there means not read, never "no parents") |
+| `chain get --follow` | `chain` (a list of records), `depth` (the record count; deprecated alias of `count`), `root`, and `count` (after v0.14.0) |
 | `chain balance` | `address`, `balance_wei`, `balance_eth`, `chain`, `contract_address` |
 | `chain wait` | `tx_hash`, `block_number`, `gas_used`, `status`, `explorer_url`, `event`, `emitted_count` |
 | `upload-collection` | `collection_hash`, `files` (each with `path`, `size`, `content_hash`), `total_size`, `file_count`, `stamp_id`, `swarm_reference`, `provenance_standard` |

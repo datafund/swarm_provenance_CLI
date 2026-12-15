@@ -267,7 +267,7 @@ Trace data lineage back through transformations:
 # Get full provenance record
 swarm-prov-upload chain get <hash>
 
-# Walk the full transformation chain (follows links to root)
+# Walk the full transformation chain (follows links to parents and children)
 swarm-prov-upload chain get <hash> --follow
 
 # Limit traversal depth (1-50, default 10; new in v0.13.0)

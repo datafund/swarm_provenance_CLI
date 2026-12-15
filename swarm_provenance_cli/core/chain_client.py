@@ -2324,6 +2324,48 @@ class ChainClient:
         )
 
     @_read_method
+    def get_parents(
+        self,
+        swarm_hash: str,
+        verbose: bool = False,
+    ) -> Optional[List[str]]:
+        """
+        Read the hashes a data hash was derived from (#316).
+
+        Uses the contract's ``getTransformationParents`` state read
+        (contract v2 and later): one read, plus the version check, which is
+        cached per client. A transform child has one parent, a merge child
+        has one per source, and a record that was not derived has none.
+
+        Args:
+            swarm_hash: Data hash (SHA-256 of the content).
+            verbose: Enable debug output.
+
+        Returns:
+            Parent hashes as lower-case hex without 0x, in contract order and
+            without duplicates. None when they were not read: a contract
+            without ``getTransformationParents`` (v1), where only an event
+            scan could find them.
+
+        Raises:
+            ChainConnectionError: If the read fails on every RPC.
+            ChainError: If another read error occurs.
+        """
+        logger.debug("Get parents: hash=%s", swarm_hash)
+        self._check_read_contract_code()
+        if not self._contract.supports_transformation_links():
+            logger.debug("Contract has no transformation links: parents not read")
+            return None
+        parents = [
+            p.hex() if isinstance(p, bytes) else str(p)
+            for p in self._contract.get_transformation_parents(swarm_hash)
+        ]
+        parents = list(dict.fromkeys(parents))
+        if verbose:
+            print(f"DEBUG: Parents: {len(parents)}")
+        return parents
+
+    @_read_method
     def verify(
         self,
         swarm_hash: str,
