@@ -4468,6 +4468,32 @@ class TestChainGetLineageLabels:
         output = self._run(mocker, records).stdout
         legend = output.index("relation to the queried record [1]")
         assert legend < output.index("[1] Queried")
+        # The legend does not claim more than the links read show
+        assert "a larger --depth can reveal more" in output[legend:output.index("[1] Queried")]
+
+    def test_parent_edge_taken_from_parents_list(self, mocker):
+        """A parent edge known only from the child's parents list still makes a Parent.
+
+        p's transformations lack the link to q, but q's parents list p.
+        """
+        p, q = _lineage_hash(110), _lineage_hash(111)
+        records = _lineage_records([q, p], {})
+        records[0].parents = [p]
+        assert self._labels(mocker, records) == ["Queried", "Parent"]
+
+    def test_depth_limit_can_hide_ancestry(self, mocker):
+        """h -> U1 -> U2 -> W -> Q, Q -> c, h -> c, walked with --depth 2.
+
+        The edge U1 -> U2 is not read (U1 and U2 are at the depth limit), so h
+        is only shown to be a co-source of c, though it is Q's ancestor. The
+        label claims less, never something false.
+        """
+        h, u1, u2, w, q, c = (_lineage_hash(n) for n in range(120, 126))
+        graph = {h: [u1, c], u1: [u2], u2: [w], w: [q], q: [c]}
+        records = _lineage_records([q, c, w, h, u2], graph, unread={h, u2})
+        # u1 is not walked, and u2's parent edge (u1 -> u2) is not read
+        labels = self._labels(mocker, records)
+        assert labels == ["Queried", "Child", "Parent", "Co-source of [2]", "Ancestor"]
 
     def test_json_count_and_deprecated_depth(self, mocker):
         """--follow --json adds count; depth keeps its old value, the record count."""

@@ -630,18 +630,18 @@ Each record's label gives its relation to the queried record `[1]`, from the tra
 | `Child` | This record was derived from the queried record directly. |
 | `Descendant` | This record was derived from the queried record through other records. |
 | `Ancestor and descendant (cycle)` | The links form a cycle through both records. |
-| `Co-source of [k]` | Not in the queried record's line, but a direct source of record `k`, which was derived from the queried record. For example, another input of a merge. |
-| `Also derived from [k]` | Not in the queried record's line, but derived directly from record `k`, an ancestor of the queried record. For example, another output of the queried record's parent. |
-| `Related via [k]` | None of the above. Record `k` is the first listed record it has a link with. |
+| `Co-source of [k]` | Not shown, by the links the walk read, to be an ancestor or descendant of the queried record, but a direct source of record `k`, which was derived from the queried record. For example, another input of a merge. |
+| `Also derived from [k]` | Not shown, by the links the walk read, to be an ancestor or descendant of the queried record, but derived directly from record `k`, an ancestor of the queried record. For example, another output of the queried record's parent. |
+| `Related via [k]` | None of the above is shown by the links the walk read. Record `k` is the first listed record it has a link with. |
 
-A label states only what the links read by the walk show. Records at the depth limit are not expanded: their `Derived from` line says `not read (depth limit)`. A link to a record that the walk did not reach is marked `(not walked)`.
+A label states only what the links read by the walk show. Records at the depth limit are not expanded: their `Derived from` line says `not read (depth limit)`. A link to a record that the walk did not reach is marked `(not walked)`. Because their parents are not read, records at the depth limit can hide ancestry: a record labelled `Co-source of [k]`, `Also derived from [k]` or `Related via [k]` may still be an ancestor or descendant of the queried record through links the walk did not read. A larger `--depth` may turn such a label into `Ancestor` or `Descendant`.
 
 Example: `raw` was transformed into `cleaned`, then `cleaned`, `analyze.py` and `environment.txt` were merged into `summary`. Querying `cleaned`:
 
 ```
 Provenance Chain (5 records):
 ═══════════════════════════════════
-Labels give each record's relation to the queried record [1]; "Derived from" and "Derived into" list its recorded transformations.
+Labels give each record's relation to the queried record [1], as shown by the links read (a larger --depth can reveal more); "Derived from" and "Derived into" list its recorded transformations.
 
 ┌─── [1] Queried ───
 │  Hash:   (cleaned)

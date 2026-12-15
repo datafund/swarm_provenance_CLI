@@ -3956,19 +3956,22 @@ def _chain_lineage(records) -> dict:
     has ``parents`` None: its parent edges are unknown, not absent.
 
     Each label states only what the known edges prove, so a missing edge can
-    make a label claim less, never something false:
+    make a label claim less, never something false. The last three labels
+    mean only that the known edges do not show the record in the queried
+    hash's line: at the depth limit, an unread edge can hide that it is an
+    ancestor or descendant, and a larger depth may change the label.
 
     - "Queried": records[0].
     - "Parent" / "Child": a direct edge to or from the queried hash. Its
       parents and links are always read, so these are complete.
     - "Ancestor" / "Descendant": a directed path of known edges.
     - "Ancestor and descendant (cycle)": a directed path both ways.
-    - "Co-source of [k]": not in the queried hash's line, but a direct
-      source of record k, a descendant of the queried hash.
-    - "Also derived from [k]": not in its line, but derived directly from
-      record k, an ancestor of the queried hash.
-    - "Related via [k]": none of the above; record k is the first listed
-      record it shares an edge with.
+    - "Co-source of [k]": not shown by the known edges to be in the queried
+      hash's line, but a direct source of record k, a descendant of it.
+    - "Also derived from [k]": not shown to be in its line, but derived
+      directly from record k, an ancestor of the queried hash.
+    - "Related via [k]": none of the above is shown; record k is the first
+      listed record it shares an edge with.
 
     Returns a dict with "labels" (one per record), "edges" (a list of
     (parent, child) hash pairs in a stable order) and "descriptions" (a dict
@@ -4122,8 +4125,9 @@ def chain_get(
 
         typer.echo(f"\nProvenance Chain ({len(chain_records)} records):")
         typer.echo("\u2550" * 35)
-        typer.echo("Labels give each record's relation to the queried record [1]; "
-                   "\"Derived from\" and \"Derived into\" list its recorded transformations.")
+        typer.echo("Labels give each record's relation to the queried record [1], as shown by "
+                   "the links read (a larger --depth can reveal more); \"Derived from\" and "
+                   "\"Derived into\" list its recorded transformations.")
 
         for i, (record, h) in enumerate(zip(chain_records, hashes), 1):
             hash_short = _short_chain_hash(record.data_hash)
