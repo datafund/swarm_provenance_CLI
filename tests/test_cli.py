@@ -3018,6 +3018,7 @@ class TestChainGetCommand:
             accessors=[],
             transformations=[],
         )
+        mock_client.get_parents.return_value = []
 
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
@@ -3028,6 +3029,7 @@ class TestChainGetCommand:
         output = json.loads(result.stdout)
         assert output["data_hash"] == DUMMY_SWARM_REF
         assert output["status"] == 0  # ACTIVE
+        assert output["parents"] == []
 
     def test_get_with_transformations(self, mocker):
         """Tests chain get shows transformations."""
@@ -4133,8 +4135,10 @@ class TestChainGetFollow:
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
         assert "Provenance Chain (2 records)" in result.stdout
-        assert "Original" in result.stdout
-        assert "Derived" in result.stdout
+        # Labels give the relation to the queried hash, not the position (#316)
+        assert "[1] Queried" in result.stdout
+        assert "Original" not in result.stdout
+        assert "filtered PII" in result.stdout
         mock_client.get_provenance_chain.assert_called_once_with(
             hash_a, max_depth=None, verbose=False
         )
@@ -4283,6 +4287,298 @@ class TestChainGetFollowFailClosed:
         assert output["chain"][0]["parents"] == []
         assert "parents" in output["chain"][1]
         assert output["chain"][1]["parents"] is None
+
+
+def _lineage_hash(n):
+    """A distinct 64-char hex hash for node n."""
+    return f"{n:064x}"
+
+
+def _lineage_records(order, children, unread=(), extra_links=None):
+    """ChainProvenanceRecords for a lineage, in the walk order ``order``.
+
+    ``children`` maps a hash to its child hashes (the full graph). Each
+    record carries its links to all children, with the description
+    "<parent>-><child>", and its parents, except the hashes in ``unread``
+    (records at the depth limit), whose parents is None.
+    """
+    from swarm_provenance_cli.models import (
+        ChainProvenanceRecord, ChainTransformation, DataStatusEnum,
+    )
+
+    parents = {}
+    for parent, kids in children.items():
+        for kid in kids:
+            parents.setdefault(kid, []).append(parent)
+    return [
+        ChainProvenanceRecord(
+            data_hash=h,
+            owner=DUMMY_ADDRESS,
+            timestamp=1700000000,
+            data_type="swarm-provenance",
+            status=DataStatusEnum.ACTIVE,
+            transformations=[
+                ChainTransformation(description=f"{h[-2:]}->{c[-2:]}", new_data_hash=c)
+                for c in children.get(h, [])
+            ],
+            parents=None if h in unread else parents.get(h, []),
+        )
+        for h in order
+    ]
+
+
+class TestChainGetLineageLabels:
+    """chain get --follow labels each record by its relation to the queried hash (#316)."""
+
+    RAW, CLEANED, SUMMARY, ANALYZE, ENV = (_lineage_hash(n) for n in range(1, 6))
+    # The issue's example: raw -> cleaned, then cleaned + analyze.py + environment.txt -> summary
+    EXAMPLE = {RAW: [CLEANED], CLEANED: [SUMMARY], ANALYZE: [SUMMARY], ENV: [SUMMARY]}
+
+    def _run(self, mocker, records, *extra):
+        mock_client = mocker.MagicMock()
+        mock_client.get_provenance_chain.return_value = records
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+        result = runner.invoke(app, ["chain", "get", records[0].data_hash, "--follow", *extra])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        return result
+
+    def _labels(self, mocker, records):
+        """The label of each record, in table order."""
+        output = self._run(mocker, records).stdout
+        found = re.findall(r"^┌─── \[(\d+)\] (.+?) ───$", output, re.M)
+        assert [int(n) for n, _ in found] == list(range(1, len(records) + 1)), output
+        return [label for _, label in found]
+
+    def test_issue_example_from_cleaned_never_calls_a_parent_derived(self, mocker):
+        """Querying cleaned: raw is its Parent, summary its Child, the other sources Co-sources."""
+        records = _lineage_records(
+            [self.CLEANED, self.SUMMARY, self.RAW, self.ANALYZE, self.ENV], self.EXAMPLE)
+        labels = self._labels(mocker, records)
+        assert labels == ["Queried", "Child", "Parent", "Co-source of [2]", "Co-source of [2]"]
+        output = self._run(mocker, records).stdout
+        assert "Derived " not in output.replace("Derived from", "").replace("Derived into", "")
+        assert "Original" not in output
+
+    def test_transform_child_queried_shows_its_parent_as_parent(self, mocker):
+        """A two-record transform queried from the child: the parent is not called Derived."""
+        records = _lineage_records([self.CLEANED, self.RAW], {self.RAW: [self.CLEANED]})
+        assert self._labels(mocker, records) == ["Queried", "Parent"]
+        output = self._run(mocker, records).stdout
+        # The edge and its description are printed on both sides
+        assert f"Derived from: [2] {self.RAW[:12]}...{self.RAW[-8:]}: 01->02" in output
+        assert f"Derived into: [1] {self.CLEANED[:12]}...{self.CLEANED[-8:]}: 01->02" in output
+
+    def test_merge_child_queried_lists_all_sources_as_parents(self, mocker):
+        """A merge child: each source is a Parent, with the edge description."""
+        records = _lineage_records(
+            [self.SUMMARY, self.CLEANED, self.ANALYZE, self.ENV, self.RAW], self.EXAMPLE)
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Parent", "Parent", "Ancestor"]
+        output = self._run(mocker, records).stdout
+        assert "Derived from: [2]" in output
+        assert "               [3]" in output and "               [4]" in output
+
+    def test_co_parent_queried_from_source_side(self, mocker):
+        """Querying analyze.py: summary is its Child, cleaned a Co-source, raw Related via cleaned."""
+        records = _lineage_records(
+            [self.ANALYZE, self.SUMMARY, self.CLEANED, self.ENV, self.RAW], self.EXAMPLE)
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Co-source of [2]", "Co-source of [2]", "Related via [3]"]
+
+    def test_parent_ancestor_child_descendant(self, mocker):
+        """A line g -> p -> q -> c -> d queried at q."""
+        g, p, q, c, d = (_lineage_hash(n) for n in range(10, 15))
+        records = _lineage_records([q, c, p, d, g], {g: [p], p: [q], q: [c], c: [d]})
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Parent", "Descendant", "Ancestor"]
+
+    def test_diamond_direct_edge_wins_over_longer_path(self, mocker):
+        """raw -> a, raw -> b, a + b -> c, and raw -> c: c is a Child of raw."""
+        raw, a, b, c = (_lineage_hash(n) for n in range(20, 24))
+        records = _lineage_records([raw, a, b, c], {raw: [a, b, c], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Child", "Child"]
+        records = _lineage_records([raw, a, b, c], {raw: [a, b], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Child", "Descendant"]
+
+    def test_diamond_queried_from_one_branch(self, mocker):
+        """raw -> a, raw -> b, a + b -> c, queried at a: b feeds c, so it is a Co-source."""
+        raw, a, b, c = (_lineage_hash(n) for n in range(20, 24))
+        records = _lineage_records([a, raw, c, b], {raw: [a, b], a: [c], b: [c]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Child", "Co-source of [3]"]
+
+    def test_sibling_is_also_derived_from_the_shared_parent(self, mocker):
+        """raw -> a, raw -> b, queried at a: b is Also derived from raw."""
+        raw, a, b = (_lineage_hash(n) for n in range(30, 33))
+        records = _lineage_records([a, raw, b], {raw: [a, b]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Also derived from [2]"]
+
+    def test_sibling_of_an_ancestor_names_that_ancestor(self, mocker):
+        """g -> p -> q and g -> s, queried at q: s is Also derived from g, not from p."""
+        g, p, q, s = (_lineage_hash(n) for n in range(40, 44))
+        records = _lineage_records([q, p, g, s], {g: [p, s], p: [q]})
+        assert self._labels(mocker, records) == ["Queried", "Parent", "Ancestor", "Also derived from [3]"]
+
+    def test_co_source_names_the_first_listed_descendant(self, mocker):
+        """x feeds two children of q: its label names the first one listed."""
+        q, c1, c2, x = (_lineage_hash(n) for n in range(50, 54))
+        records = _lineage_records([q, c1, c2, x], {q: [c1, c2], x: [c2, c1]})
+        assert self._labels(mocker, records)[3] == "Co-source of [2]"
+
+    def test_related_via_parent_and_child_edges(self, mocker):
+        """Records outside the line and not next to it are Related via their first listed neighbour."""
+        q, c, x, y, z = (_lineage_hash(n) for n in range(60, 65))
+        # x is a co-source of c; y was derived from x; z is a source of x
+        records = _lineage_records([q, c, x, y, z], {q: [c], x: [c, y], z: [x]})
+        assert self._labels(mocker, records) == [
+            "Queried", "Child", "Co-source of [2]", "Related via [3]", "Related via [3]"]
+
+    def test_record_without_known_edges_is_related(self, mocker):
+        """A record no known edge connects is only Related (no claimed link)."""
+        q, x = _lineage_hash(70), _lineage_hash(71)
+        records = _lineage_records([q, x], {})
+        assert self._labels(mocker, records) == ["Queried", "Related"]
+
+    def test_cycle_is_labelled_both_ways(self, mocker):
+        """a -> b -> a, queried at a: b is an ancestor and a descendant."""
+        a, b = _lineage_hash(80), _lineage_hash(81)
+        records = _lineage_records([a, b], {a: [b], b: [a]})
+        assert self._labels(mocker, records) == ["Queried", "Ancestor and descendant (cycle)"]
+
+    def test_depth_limit_parents_shown_as_not_read(self, mocker):
+        """At the depth limit parents are not read: shown as such, and the labels still hold.
+
+        y -> q -> c and y -> x; c and x are at the depth limit (parents None).
+        """
+        q, c, x, y = (_lineage_hash(n) for n in range(90, 94))
+        graph = {q: [c], y: [q, x]}
+        records = _lineage_records([q, c, y, x], graph, unread={c, x})
+        assert self._labels(mocker, records) == ["Queried", "Child", "Parent", "Also derived from [3]"]
+        output = self._run(mocker, records).stdout
+        assert output.count("Derived from: not read (depth limit)") == 2
+
+    def test_child_outside_the_walk_is_marked_not_walked(self, mocker):
+        """A link to a record the walk did not reach is printed, marked not walked."""
+        q, c = _lineage_hash(100), _lineage_hash(101)
+        records = _lineage_records([q], {q: [c]})
+        output = self._run(mocker, records).stdout
+        assert f"Derived into: {c[:12]}...{c[-8:]}: 64->65 (not walked)" in output
+        assert "Derived from: none" in output
+
+    def test_legend_above_table(self, mocker):
+        records = _lineage_records([self.CLEANED, self.RAW], {self.RAW: [self.CLEANED]})
+        output = self._run(mocker, records).stdout
+        legend = output.index("relation to the queried record [1]")
+        assert legend < output.index("[1] Queried")
+        # The legend does not claim more than the links read show
+        assert "a larger --depth can reveal more" in output[legend:output.index("[1] Queried")]
+
+    def test_parent_edge_taken_from_parents_list(self, mocker):
+        """A parent edge known only from the child's parents list still makes a Parent.
+
+        p's transformations lack the link to q, but q's parents list p.
+        """
+        p, q = _lineage_hash(110), _lineage_hash(111)
+        records = _lineage_records([q, p], {})
+        records[0].parents = [p]
+        assert self._labels(mocker, records) == ["Queried", "Parent"]
+
+    def test_depth_limit_can_hide_ancestry(self, mocker):
+        """h -> U1 -> U2 -> W -> Q, Q -> c, h -> c, walked with --depth 2.
+
+        The edge U1 -> U2 is not read (U1 and U2 are at the depth limit), so h
+        is only shown to be a co-source of c, though it is Q's ancestor. The
+        label claims less, never something false.
+        """
+        h, u1, u2, w, q, c = (_lineage_hash(n) for n in range(120, 126))
+        graph = {h: [u1, c], u1: [u2], u2: [w], w: [q], q: [c]}
+        records = _lineage_records([q, c, w, h, u2], graph, unread={h, u2})
+        # u1 is not walked, and u2's parent edge (u1 -> u2) is not read
+        labels = self._labels(mocker, records)
+        assert labels == ["Queried", "Child", "Parent", "Co-source of [2]", "Ancestor"]
+
+    def test_json_count_and_deprecated_depth(self, mocker):
+        """--follow --json adds count; depth keeps its old value, the record count."""
+        records = _lineage_records(
+            [self.CLEANED, self.SUMMARY, self.RAW, self.ANALYZE, self.ENV], self.EXAMPLE)
+        output = json.loads(self._run(mocker, records, "--json").stdout)
+        assert output["count"] == 5
+        assert output["depth"] == 5
+        assert output["root"] == self.CLEANED
+        assert output["chain"][0]["parents"] == [self.RAW]
+
+
+class TestChainGetSingleJsonParents:
+    """chain get <hash> --json fills parents with an extra read (#316)."""
+
+    @staticmethod
+    def _record(data_hash):
+        from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
+
+        return ChainProvenanceRecord(
+            data_hash=data_hash, owner=DUMMY_ADDRESS, timestamp=1700000000,
+            data_type="swarm-provenance", status=DataStatusEnum.ACTIVE,
+        )
+
+    def _client(self, mocker, parents=None, error=None):
+        mock_client = mocker.MagicMock()
+        mock_client.get.return_value = self._record(DUMMY_SWARM_REF)
+        if error is not None:
+            mock_client.get_parents.side_effect = error
+        else:
+            mock_client.get_parents.return_value = parents
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
+        return mock_client
+
+    @staticmethod
+    def _runner():
+        try:
+            return CliRunner(mix_stderr=False)
+        except TypeError:  # Click 8.2+ always keeps them apart
+            return CliRunner()
+
+    @pytest.mark.parametrize("parents", [
+        [_lineage_hash(1), _lineage_hash(2), _lineage_hash(3)],  # merge child
+        [_lineage_hash(1)],  # transform child
+        [],  # a record that was not derived
+    ])
+    def test_json_lists_parents(self, mocker, parents):
+        mock_client = self._client(mocker, parents=parents)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        assert json.loads(result.stdout)["parents"] == parents
+        mock_client.get_parents.assert_called_once_with(DUMMY_SWARM_REF, verbose=False)
+
+    def test_parents_not_supported_stays_null(self, mocker):
+        """A v1 contract: get_parents returns None, so parents stays null, without a warning."""
+        self._client(mocker, parents=None)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        assert json.loads(result.stdout)["parents"] is None
+        assert "WARNING" not in result.stderr
+
+    @pytest.mark.parametrize("error", [
+        exceptions.ChainConnectionError("Cannot reach any RPC", rpc_url="https://rpc.example/key123"),
+        exceptions.ChainError("Read reverted"),
+        ValueError("unexpected answer from https://rpc.example/key123"),
+    ])
+    def test_failed_parent_read_gives_null_and_a_stderr_warning(self, mocker, error):
+        """A failed parent read: exit 0, parents null (not []), one JSON document on stdout."""
+        self._client(mocker, error=error)
+        result = self._runner().invoke(app, ["chain", "get", DUMMY_SWARM_REF, "--json"])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        output = json.loads(result.stdout)  # exactly one JSON document
+        assert output["parents"] is None
+        assert output["data_hash"] == DUMMY_SWARM_REF
+        assert "WARNING: Could not read the parents" in result.stderr
+        assert "WARNING" not in result.stdout
+        assert "key123" not in result.stderr
+
+    def test_text_output_does_not_read_parents(self, mocker):
+        """Single-record text output is unchanged: no extra read."""
+        mock_client = self._client(mocker, parents=[_lineage_hash(1)])
+        result = runner.invoke(app, ["chain", "get", DUMMY_SWARM_REF])
+        assert result.exit_code == 0, f"CLI Failed: {result.output}"
+        mock_client.get_parents.assert_not_called()
+        assert "Provenance Record:" in result.stdout
 
 
 # =============================================================================

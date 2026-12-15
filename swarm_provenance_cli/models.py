@@ -407,8 +407,10 @@ class ChainProvenanceRecord(BaseModel):
     parents: Optional[List[str]] = Field(
         default=None,
         description=(
-            "Hashes this data was derived from, filled by a provenance chain walk. "
-            "None when the node was not expanded (at the depth limit, or a single record read)"
+            "Hashes this data was derived from, filled by a provenance chain walk "
+            "or by ChainClient.get_parents(). None when not read: a node at the depth "
+            "limit, a plain ChainClient.get() read, or a parent read that failed or "
+            "is not supported (contract v1)"
         ),
     )
 
