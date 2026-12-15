@@ -14012,3 +14012,178 @@ class TestChainDocsTerms:
         text = (self.ROOT / doc).read_text()
         assert "**Data hash**: the SHA-256 of the content" in text
         assert "**Swarm reference**" in text
+
+
+class TestKnownNotaryMismatch:
+    """A record signed by the other Datafund gateway's notary names that
+    notary and how to accept it, and still fails (#320)."""
+
+    # No test can sign with the real notary keys, so the table of known
+    # notaries is replaced by two test keys
+    STAGING_KEY = "0x" + "51" * 32
+    PRODUCTION_KEY = "0x" + "50" * 32
+    UNKNOWN_KEY = "0x" + "55" * 32
+
+    @pytest.fixture(autouse=True)
+    def _known(self, monkeypatch):
+        pytest.importorskip("eth_account")
+        from swarm_provenance_cli.core import notary_utils
+        # raising=False: without the table (before #320) the tests fail on
+        # their assertions, not in this fixture
+        monkeypatch.setattr(notary_utils, "KNOWN_NOTARIES", {
+            "production": self._addr(self.PRODUCTION_KEY),
+            "staging": self._addr(self.STAGING_KEY),
+        }, raising=False)
+
+    @staticmethod
+    def _addr(key):
+        from eth_account import Account
+        return Account.from_key(key).address
+
+    def _record(self, key):
+        from eth_account import Account
+        return _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, Account.from_key(key))])
+
+    def _download(self, mocker, tmp_path, record, gateway_notary, *args):
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = json.dumps(record).encode("utf-8")
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=gateway_notary, message=None)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
+
+    def test_staging_signed_record_read_through_production(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY))
+
+        assert result.exit_code == 1
+        assert (f"  Signature: ✗ FAILED - Signed by the staging gateway notary ({staging}), "
+                "not by the notary of the gateway you are reading from, the production gateway "
+                f"notary ({production}). The signature is valid for that notary. "
+                f"Set --notary-address to {staging} to accept it.") in result.output
+        assert "Notary signature verification failed; nothing was saved." in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_production_signed_record_read_through_staging(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._download(mocker, tmp_path, self._record(self.PRODUCTION_KEY),
+                                self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 1
+        assert (f"Signed by the production gateway notary ({production}), not by the notary of "
+                "the gateway you are reading from, the staging gateway notary (") in result.output
+        assert f"Set --notary-address to {production} to accept it." in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_a_pin_to_another_address_names_the_option(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        pin = "0x" + "ab" * 20
+
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY), "--notary-address", pin)
+
+        assert result.exit_code == 1
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary set in "
+                f"--notary-address / NOTARY_ADDRESS ({pin}). The signature is valid for that "
+                f"notary. Set --notary-address to {staging} to accept it.") in result.output
+
+    def test_pinned_to_the_signing_notary_passes(self, mocker, tmp_path):
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                self._addr(self.PRODUCTION_KEY),
+                                "--require-signature", "--notary-address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "Signature: ✓ Verified" in result.output
+        assert "signed by the pinned notary" in result.output
+
+    def test_unknown_signer_output_is_unchanged(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY)
+
+        result = self._download(mocker, tmp_path, self._record(self.UNKNOWN_KEY), production)
+
+        assert result.exit_code == 1
+        assert (f"  Signature: ✗ FAILED - Signer mismatch: expected {production}, "
+                f"got {self._addr(self.UNKNOWN_KEY)}\n") in result.output
+        assert "gateway notary" not in result.output
+
+    def test_the_expected_address_from_the_gateway_is_cleaned(self, mocker, tmp_path):
+        # The gateway's address is quoted in the message: no control or bidi characters
+        result = self._download(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                "0xab\x07‮cd")
+
+        assert result.exit_code == 1
+        assert "Signed by the staging gateway notary" in result.output
+        assert "\x07" not in result.output
+        assert "‮" not in result.output
+
+    def _notary_verify(self, mocker, tmp_path, record, gateway_notary, *args):
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        test_file = tmp_path / "signed.json"
+        test_file.write_text(json.dumps(record))
+        mock_client = mocker.MagicMock()
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=gateway_notary, message=None)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args])
+
+    def test_notary_verify_against_the_gateway(self, mocker, tmp_path):
+        staging = self._addr(self.STAGING_KEY).lower()
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.STAGING_KEY),
+                                     self._addr(self.PRODUCTION_KEY))
+
+        assert result.exit_code == 1
+        assert "✗ FAILED" in result.output
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary of the "
+                f"gateway it was checked against, the production gateway notary ({production}). "
+                f"The signature is valid for that notary. Set --address to {staging} to accept it."
+                ) in result.output
+
+    def test_notary_verify_with_an_address(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY).lower()
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.PRODUCTION_KEY), None,
+                                     "--address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 1
+        assert (f"Signed by the production gateway notary ({production}), not by the notary set "
+                "in --address / NOTARY_ADDRESS, the staging gateway notary (") in result.output
+        assert f"Set --address to {production} to accept it." in result.output
+
+    def test_notary_verify_pinned_to_the_signing_notary_passes(self, mocker, tmp_path):
+        result = self._notary_verify(mocker, tmp_path, self._record(self.STAGING_KEY), None,
+                                     "--address", self._addr(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "VERIFIED" in result.output
+
+    def test_notary_verify_unknown_signer_is_unchanged(self, mocker, tmp_path):
+        production = self._addr(self.PRODUCTION_KEY)
+
+        result = self._notary_verify(mocker, tmp_path, self._record(self.UNKNOWN_KEY), production)
+
+        assert result.exit_code == 1
+        assert (f"             Signer mismatch: expected {production}, "
+                f"got {self._addr(self.UNKNOWN_KEY)}\n") in result.output
+        assert "gateway notary" not in result.output
+
+    def test_upload_sign_names_the_notary_and_the_download_option(self, requests_mock, tmp_path):
+        upload = TestSignedUploadConfirmation()
+        upload.NOTARY_KEY = self.PRODUCTION_KEY
+        staging = self._addr(self.STAGING_KEY).lower()
+
+        result = upload._signed_upload(requests_mock, tmp_path, upload._stored_record(self.STAGING_KEY))
+
+        assert result.exit_code == 0, result.output
+        assert "Signature added" not in result.output
+        assert "could not be confirmed" in result.output
+        assert (f"Signed by the staging gateway notary ({staging}), not by the notary of the "
+                "gateway you are reading from, the production gateway notary (") in result.output
+        assert f"Pass --notary-address {staging} to download to accept it.)." in result.output
+        assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output

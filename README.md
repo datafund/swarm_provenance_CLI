@@ -875,6 +875,14 @@ Against the Swarm reference itself:
 
 The expected signer comes from `GET /api/v1/notary/info` on the same gateway, so a gateway serving forged documents could also name its own key; pin the notary address you trust with `--notary-address` or `NOTARY_ADDRESS`. The saved `<hash>.meta.json` is the document as downloaded, signatures included, so it can be checked again later with `swarm-prov-upload notary verify --file <hash>.meta.json`. `--strict` is kept as an alias of `--require-signature`.
 
+A record signed by the notary of the other Datafund gateway (production `0x085656cBb5548B07295d2FeBD2fFCEe596c3c63A`, staging `0x54e5e8477D2352dFBCab55B0306bA77038074670`, the addresses each gateway publishes at `/api/v1/notary/info`) still fails the check, but the message names that notary instead of reporting a plain signer mismatch, for example when a staging record is downloaded through the default gateway:
+
+```
+Signature: ✗ FAILED - Signed by the staging gateway notary (0x54e5e8477d2352dfbcab55b0306ba77038074670), not by the notary of the gateway you are reading from, the production gateway notary (0x085656cbb5548b07295d2febd2ffcee596c3c63a). The signature is valid for that notary. Set --notary-address to 0x54e5e8477d2352dfbcab55b0306ba77038074670 to accept it.
+```
+
+The record was not changed: download it with `--notary-address` set to that address if you trust that notary, or through the gateway that signed it. This message is shown only when the record's declared signer is that known notary, its data hash matches and its signature recovers to it. With a pinned address it says `not by the notary set in --notary-address / NOTARY_ADDRESS`; `notary verify` says `not by the notary of the gateway it was checked against` or `not by the notary set in --address / NOTARY_ADDRESS`, and `Set --address to <address> to accept it.`; the check after `upload --sign notary` says `Pass --notary-address <address> to download to accept it.`. Any other signer gives `Signer mismatch: expected <expected>, got <signer>` as before. The wording is the SDK's (#269).
+
 #### Signature structure
 
 The notary adds a signature entry in the following format:
