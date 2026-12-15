@@ -616,6 +616,55 @@ The `--follow` flag on `chain get` walks the full transformation chain using bre
 - Cycles are detected and skipped (visited set prevents infinite loops)
 - The walk fails closed: if any read fails during the walk (an RPC error, or a linked hash that reads as not registered), the command prints an error and exits with code 1. It never prints a partial chain. New in v0.13.0.
 - Each record in `--json` output has a `parents` list with the hashes it was derived from. Records at the depth limit are not expanded, so their `parents` is `null`. New in v0.13.0.
+- The walk follows links in both directions: to the records derived from a record and to the records it was derived from. So the list can hold parents, children, and other sources of a child (co-sources). The table labels each record by its relation to the queried record, not by its position ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)); see [Reading the --follow table](#reading-the---follow-table).
+
+### Reading the --follow table
+
+Each record's label gives its relation to the queried record `[1]`, from the transformation links that the walk read. Each record also lists its links: `Derived from` (the records it was made from) and `Derived into` (the records made from it), with the description recorded for each transformation.
+
+| Label | Meaning |
+|-------|---------|
+| `Queried` | The hash you passed. |
+| `Parent` | The queried record was derived from this record directly. |
+| `Ancestor` | The queried record was derived from this record through other records. |
+| `Child` | This record was derived from the queried record directly. |
+| `Descendant` | This record was derived from the queried record through other records. |
+| `Ancestor and descendant (cycle)` | The links form a cycle through both records. |
+| `Co-source of [k]` | Not in the queried record's line, but a direct source of record `k`, which was derived from the queried record. For example, another input of a merge. |
+| `Also derived from [k]` | Not in the queried record's line, but derived directly from record `k`, an ancestor of the queried record. For example, another output of the queried record's parent. |
+| `Related via [k]` | None of the above. Record `k` is the first listed record it has a link with. |
+
+A label states only what the links read by the walk show. Records at the depth limit are not expanded: their `Derived from` line says `not read (depth limit)`. A link to a record that the walk did not reach is marked `(not walked)`.
+
+Example: `raw` was transformed into `cleaned`, then `cleaned`, `analyze.py` and `environment.txt` were merged into `summary`. Querying `cleaned`:
+
+```
+Provenance Chain (5 records):
+═══════════════════════════════════
+Labels give each record's relation to the queried record [1]; "Derived from" and "Derived into" list its recorded transformations.
+
+┌─── [1] Queried ───
+│  Hash:   (cleaned)
+│  ...
+│  Derived from: [3] (raw): clean
+│  Derived into: [2] (summary): analyze
+└────────────────────────────
+
+┌─── [2] Child ───
+│  Hash:   (summary)
+│  ...
+│  Derived from: [1] (cleaned): analyze
+│                [4] (analyze.py): analyze
+│                [5] (environment.txt): analyze
+│  Derived into: none
+└────────────────────────────
+
+┌─── [3] Parent ───            (raw)
+┌─── [4] Co-source of [2] ───  (analyze.py)
+┌─── [5] Co-source of [2] ───  (environment.txt)
+```
+
+Before [#316](https://github.com/datafund/swarm_provenance_CLI/issues/316), the table labelled record `[1]` "Original" and every other record "Derived", so in this example the parent `raw` was labelled "Derived".
 
 **CLI commands:**
 ```bash
@@ -625,11 +674,15 @@ swarm-prov-upload chain get aaa... --follow
 # Limit to 2 levels
 swarm-prov-upload chain get aaa... --follow --depth 2
 
-# JSON output includes the chain array, "depth" (the number of records in the chain) and "root" (the hash you passed)
+# JSON output includes the chain array, "count" (the number of records in the chain) and "root" (the hash you passed)
 swarm-prov-upload chain get aaa... --follow --json
-# Output: {"chain": [...], "depth": 4, "root": "aaa..."}
+# Output: {"chain": [...], "count": 4, "depth": 4, "root": "aaa..."}
 # Each record in "chain" has "parents": [...], or null at the depth limit
 ```
+
+In `--follow --json` output, `count` is the number of records. `depth` has the same value: it is a deprecated alias of `count`, kept for existing scripts, and is not a path length. Use `count`. `count` is new, and `depth` deprecated, after v0.14.0 ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)).
+
+`chain get <hash> --json` without `--follow` also fills `parents`, after v0.14.0 ([#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)): one hash for a transform, one per source for a merge, and `[]` for a record that was not derived. This costs one extra contract read. If that read fails, the command still prints the record with `"parents": null`, prints a warning on stderr, and exits 0. `null` there means the parents were not read; it never means "no parents". The text output of `chain get <hash>` does not read parents.
 
 ## Error recovery
 

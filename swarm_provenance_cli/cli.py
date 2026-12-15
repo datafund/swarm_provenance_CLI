@@ -3934,6 +3934,117 @@ def chain_verify(
         raise typer.Exit(code=1)
 
 
+def _norm_chain_hash(value: str) -> str:
+    """A chain hash as lower-case hex without 0x, the form the chain reads return."""
+    value = str(value).lower()
+    return value[2:] if value.startswith("0x") else value
+
+
+def _short_chain_hash(value: str) -> str:
+    """A long hash shortened for the table: first 12 and last 8 characters."""
+    return f"{value[:12]}...{value[-8:]}" if len(value) > 20 else value
+
+
+def _chain_lineage(records) -> dict:
+    """Edges and relation labels for a `chain get --follow` walk (#316).
+
+    The walk follows children and parents, so its breadth-first order is not
+    a line, and a record's position says nothing about how it relates to the
+    queried hash (records[0]). This works from the edges the records carry:
+    each transformation link is a parent -> child edge, and each read
+    ``parents`` list gives child <- parent edges. A record at the depth limit
+    has ``parents`` None: its parent edges are unknown, not absent.
+
+    Each label states only what the known edges prove, so a missing edge can
+    make a label claim less, never something false:
+
+    - "Queried": records[0].
+    - "Parent" / "Child": a direct edge to or from the queried hash. Its
+      parents and links are always read, so these are complete.
+    - "Ancestor" / "Descendant": a directed path of known edges.
+    - "Ancestor and descendant (cycle)": a directed path both ways.
+    - "Co-source of [k]": not in the queried hash's line, but a direct
+      source of record k, a descendant of the queried hash.
+    - "Also derived from [k]": not in its line, but derived directly from
+      record k, an ancestor of the queried hash.
+    - "Related via [k]": none of the above; record k is the first listed
+      record it shares an edge with.
+
+    Returns a dict with "labels" (one per record), "edges" (a list of
+    (parent, child) hash pairs in a stable order) and "descriptions" (a dict
+    of (parent, child) -> list of transformation descriptions).
+    """
+    hashes = [_norm_chain_hash(r.data_hash) for r in records]
+    index = {}
+    for i, h in enumerate(hashes):
+        index.setdefault(h, i)
+
+    edges = []
+    descriptions = {}
+
+    def add_edge(parent, child, description=None):
+        key = (parent, child)
+        if key not in descriptions:
+            descriptions[key] = []
+            edges.append(key)
+        if description is not None and description not in descriptions[key]:
+            descriptions[key].append(description)
+
+    for h, record in zip(hashes, records):
+        for t in record.transformations:
+            if t.new_data_hash:
+                add_edge(h, _norm_chain_hash(t.new_data_hash), t.description)
+    for h, record in zip(hashes, records):
+        for p in record.parents or []:
+            add_edge(_norm_chain_hash(p), h)
+
+    children, parents = {}, {}
+    for p, c in edges:
+        children.setdefault(p, []).append(c)
+        parents.setdefault(c, []).append(p)
+
+    def reach(start, step):
+        seen, todo = set(), [start]
+        while todo:
+            for nxt in step.get(todo.pop(), []):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+        return seen
+
+    queried = hashes[0] if hashes else None
+    down = reach(queried, children)
+    up = reach(queried, parents)
+
+    def first(candidates):
+        # The 1-based table number of the first listed candidate, or None
+        found = sorted(index[c] for c in candidates if c in index)
+        return found[0] + 1 if found else None
+
+    labels = []
+    for i, h in enumerate(hashes):
+        if i == 0:
+            labels.append("Queried")
+        elif h in up and h in down:
+            labels.append("Ancestor and descendant (cycle)")
+        elif h in up:
+            labels.append("Parent" if (h, queried) in descriptions else "Ancestor")
+        elif h in down:
+            labels.append("Child" if (queried, h) in descriptions else "Descendant")
+        else:
+            k = first(c for c in children.get(h, []) if c in down)
+            if k is not None:
+                labels.append(f"Co-source of [{k}]")
+                continue
+            k = first(p for p in parents.get(h, []) if p in up)
+            if k is not None:
+                labels.append(f"Also derived from [{k}]")
+                continue
+            k = first(n for n in children.get(h, []) + parents.get(h, []) if n != h)
+            labels.append(f"Related via [{k}]" if k is not None else "Related")
+    return {"labels": labels, "edges": edges, "descriptions": descriptions}
+
+
 @_chain_command("get")
 def chain_get(
     data_hash: Annotated[str, typer.Argument(help="Data hash (SHA-256 of the content) to look up.")],
@@ -3979,37 +4090,78 @@ def chain_get(
         if output_json:
             output = {
                 "chain": [r.model_dump() for r in chain_records],
+                "count": len(chain_records),
+                # Deprecated alias of count: the number of records, not a
+                # path length (#316)
                 "depth": len(chain_records),
                 "root": data_hash,
             }
             _echo_json(json.dumps(output, indent=2))
             return
 
+        lineage = _chain_lineage(chain_records)
+        hashes = [_norm_chain_hash(r.data_hash) for r in chain_records]
+        number = {}
+        for i, h in enumerate(hashes, 1):
+            number.setdefault(h, i)
+
+        def edge_text(h, description_list, missing_note):
+            # "[n] hash: description", or "hash (missing_note)" outside the table
+            text = f"[{number[h]}] {_short_chain_hash(h)}" if h in number else _short_chain_hash(h)
+            if description_list:
+                text += ": " + "; ".join(d if d else "transformation" for d in description_list)
+            if h not in number:
+                text += f" ({missing_note})"
+            return text
+
+        def edge_lines(title, items):
+            # One edge per line, the later ones aligned under the first
+            for j, item in enumerate(items):
+                prefix = f"{title}: " if j == 0 else " " * (len(title) + 2)
+                typer.echo(f"\u2502  {prefix}{item}")
+
         typer.echo(f"\nProvenance Chain ({len(chain_records)} records):")
         typer.echo("\u2550" * 35)
+        typer.echo("Labels give each record's relation to the queried record [1]; "
+                   "\"Derived from\" and \"Derived into\" list its recorded transformations.")
 
-        for i, record in enumerate(chain_records, 1):
-            hash_short = f"{record.data_hash[:12]}...{record.data_hash[-8:]}" if len(record.data_hash) > 20 else record.data_hash
+        for i, (record, h) in enumerate(zip(chain_records, hashes), 1):
+            hash_short = _short_chain_hash(record.data_hash)
             owner_short = f"{record.owner[:10]}...{record.owner[-4:]}" if len(record.owner) > 14 else record.owner
 
-            label = "Original" if i == 1 else "Derived"
+            label = lineage["labels"][i - 1]
             typer.echo(f"\n\u250c\u2500\u2500\u2500 [{i}] {label} \u2500\u2500\u2500")
             typer.echo(f"\u2502  Hash:   {hash_short}")
             typer.echo(f"\u2502  Type:   {record.data_type}")
             if record.storage_ref:
-                ref_short = f"{record.storage_ref[:12]}...{record.storage_ref[-8:]}" if len(record.storage_ref) > 20 else record.storage_ref
+                ref_short = _short_chain_hash(record.storage_ref)
                 typer.echo(f"\u2502  Storage: {ref_short}")
             typer.echo(f"\u2502  Owner:  {owner_short}")
             typer.echo(f"\u2502  Status: {record.status.name}")
 
-            if record.transformations:
-                for t in record.transformations:
-                    typer.echo(f"\u2502")
-                    desc = t.description if t.description else "transformation"
-                    typer.echo(f"\u2514\u2500\u2500\u2500\u2500 -> [{desc}] \u2500\u2500\u2500\u2500")
+            # Parent edges: read only for expanded records (#170)
+            if record.parents is None:
+                typer.echo("\u2502  Derived from: not read (depth limit)")
+            elif not record.parents:
+                typer.echo("\u2502  Derived from: none")
             else:
-                typer.echo(f"\u2502")
-                typer.echo(f"\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500")
+                edge_lines("Derived from", [
+                    edge_text(p, lineage["descriptions"].get((p, h)), "not walked")
+                    for p in dict.fromkeys(_norm_chain_hash(p) for p in record.parents)
+                ])
+
+            # Child edges: the record's transformation links, always read
+            into = []
+            for t in record.transformations:
+                if t.new_data_hash:
+                    into.append(edge_text(_norm_chain_hash(t.new_data_hash), [t.description], "not walked"))
+                else:
+                    into.append(f"hash not recorded: {t.description or 'transformation'}")
+            if into:
+                edge_lines("Derived into", into)
+            else:
+                typer.echo("\u2502  Derived into: none")
+            typer.echo("\u2514" + "\u2500" * 28)
 
         return
 
@@ -4037,6 +4189,16 @@ def chain_get(
         raise typer.Exit(code=1)
 
     if output_json:
+        # A single read does not fill parents; read them for --json (#316).
+        # A failed read leaves them null (not read), never [] (no parents).
+        try:
+            record.parents = client.get_parents(data_hash, verbose=verbose)
+        except Exception as e:
+            reason = str(e) if isinstance(e, exceptions.ChainError) else redact_urls(f"{type(e).__name__}: {e}")
+            typer.secho(
+                f"WARNING: Could not read the parents of {data_hash}, so \"parents\" is null: {reason}",
+                fg=typer.colors.YELLOW, err=True,
+            )
         _echo_json(json.dumps(record.model_dump(), indent=2))
         return
 
