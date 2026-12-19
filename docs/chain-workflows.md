@@ -184,11 +184,11 @@ On contract v2 and later, the CLI reads the links from the contract state. Use c
 # 1. Anchor original dataset
 swarm-prov-upload chain anchor aaa... --type dataset
 
-# 2. Process data, upload result, then record the transformation
+# 2. Process data, upload result, then record the transformation.
+#    This registers bbb... on-chain: do not anchor bbb... before or after it.
 swarm-prov-upload chain transform aaa... bbb... --description "Removed PII"
 
-# 3. Further transform and record
-swarm-prov-upload chain anchor bbb... --type dataset
+# 3. Further transform and record (registers ccc...)
 swarm-prov-upload chain transform bbb... ccc... --description "Aggregated by region"
 
 # 4. View the record of the original
@@ -474,29 +474,28 @@ The `chain protect` command combines multiple steps into a single atomic-intent 
 │                        Data Protection Workflow                             │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-  Manual steps (4 commands):            chain protect (1 command):
+  Manual steps (3 commands):            chain protect (1 command):
 
-  1. chain anchor <new>                 chain protect <orig> <new> \
-  2. chain transform <orig> <new> \       --anchor-new \
+  1. chain transform <orig> <new> \     chain protect <orig> <new> \
        --description "..."                --description "Removed PII"
-  3. chain status <orig> --set restricted
-  4. chain verify <orig>                Does all 4 steps automatically:
-                                        1. Verify original is ACTIVE
-                                        2. Anchor new hash (--anchor-new)
-                                        3. Record transformation
-                                        4. Restrict original
+  2. chain status <orig> --set restricted
+  3. chain verify <orig>                Runs these steps automatically:
+                                        1. Check that the original is ACTIVE
+                                           and the new hash is not registered
+                                           (reads only)
+                                        2. Record transformation (this
+                                           registers the new hash)
+                                        3. Restrict original
 ```
+
+Do not anchor the new hash before you run `chain protect` or `chain transform`. The transformation registers the new hash itself, with the data type of the original, and the contract refuses a transformation whose new hash is already registered ("New data hash already exists"). `chain protect` checks this before it sends anything: if the new hash is already registered, it exits 1 at the `verify` step, and nothing is sent.
+
+**Behaviour change (#288):** `chain protect` no longer anchors the new hash. The `--anchor-new` and `--type` options are deprecated: they are hidden from the help, do nothing, and print a warning to stderr. They will be removed in a later release. Before this change, `--anchor-new` anchored the new hash first, so the transformation step then always failed on the contract.
 
 **CLI commands:**
 ```bash
-# Full protect workflow (new hash already anchored)
+# Full protect workflow (bbb... must not be registered yet)
 swarm-prov-upload chain protect aaa... bbb... --description "Removed PII"
-
-# Protect with auto-anchor of new hash
-swarm-prov-upload chain protect aaa... bbb... --anchor-new --description "Redacted"
-
-# Protect with custom data type for the new hash
-swarm-prov-upload chain protect aaa... bbb... --anchor-new --type dataset -d "Anonymized"
 
 # JSON output includes all sub-operation results
 swarm-prov-upload chain protect aaa... bbb... --json
@@ -508,16 +507,14 @@ swarm-prov-upload chain protect aaa... bbb... --json
 swarm-prov-upload upload --file clean-data.txt
 # Output: bbb...
 
-# 2. Anchor it
-swarm-prov-upload chain anchor bbb... --type dataset
-
-# 3. Record the transformation link
+# 2. Record the transformation link. This registers bbb... on-chain:
+#    do not anchor bbb... yourself.
 swarm-prov-upload chain transform aaa... bbb... --description "Removed PII"
 
-# 4. Restrict the original
+# 3. Restrict the original
 swarm-prov-upload chain status aaa... --set restricted
 
-# Alternatively, steps 3+4 in one command:
+# Alternatively, steps 2+3 in one command:
 swarm-prov-upload chain transform aaa... bbb... --restrict-original -d "Removed PII"
 ```
 
@@ -549,7 +546,8 @@ Combine multiple data sources into one. Unlike `transform` (1-to-1), `merge` lin
 
   Key differences from transform:
   - Multiple sources (2-50) instead of one
-  - New hash is auto-registered by the contract
+  - New hash is auto-registered by the contract: do not anchor it first,
+    and do not merge into it twice ("New data hash already exists")
   - All source hashes must already be anchored
 ```
 
@@ -559,16 +557,16 @@ Combine multiple data sources into one. Unlike `transform` (1-to-1), `merge` lin
 swarm-prov-upload chain anchor aaa... --type survey-data
 swarm-prov-upload chain anchor bbb... --type survey-data
 
-# 2. Record the merge
+# 2. Record the merge. This registers mmm... with the default data type "merged".
 swarm-prov-upload chain merge aaa... bbb... mmm... --description "Combined survey regions"
+#    Or, instead of the command above, set the data type of the merged record.
+#    A new hash can be registered only once, so run one of the two, not both:
+#    swarm-prov-upload chain merge aaa... bbb... mmm... --type "combined-dataset" -d "Merged"
 
-# 3. Merge with custom type
-swarm-prov-upload chain merge aaa... bbb... mmm... --type "combined-dataset" -d "Merged"
-
-# 4. Verify the merged hash is registered
+# 3. Verify the merged hash is registered
 swarm-prov-upload chain verify mmm...
 
-# 5. View the merged record
+# 4. View the merged record
 swarm-prov-upload chain get mmm... --json
 ```
 
@@ -692,10 +690,9 @@ The `chain protect` command runs multiple operations sequentially. If a later st
 
 | Step Failed | What Happened | Recovery |
 |------------|---------------|----------|
-| Step 1 (verify) | Nothing committed | Fix preconditions and retry |
-| Step 2 (anchor new) | Nothing committed | Fix anchor issue and retry |
-| Step 3 (transform) | New hash may be anchored | Record transform manually |
-| Step 4 (restrict) | Transform recorded, original still ACTIVE (or the restrict transaction may still be mined, exit 3) | Restrict manually; after exit 3, run the printed `chain wait` command first |
+| Step 1 (verify) | Nothing committed: the original is not registered or not ACTIVE, the new hash is already registered, or a read failed | Fix preconditions and retry. If the new hash is already registered, use the hash of the new data, which must not be anchored yet |
+| Step 2 (transform) | Nothing committed (or the transform transaction may still be mined, exit 3) | Fix the cause and retry; after exit 3, run the printed `chain wait` command first |
+| Step 3 (restrict) | Transform recorded, original still ACTIVE (or the restrict transaction may still be mined, exit 3) | Restrict manually; after exit 3, run the printed `chain wait` command first |
 
 If a step fails, the command lists the steps that were recorded before it, with their transaction hashes, and prints the error of the failed step. It exits 1, or 3 when the failed step's transaction may still be mined (see [Exit codes](#exit-codes)). Exit code 3, the `chain wait` command, and the `receipt_timeout` error with its `wait_command` field are new in v0.13.0.
 

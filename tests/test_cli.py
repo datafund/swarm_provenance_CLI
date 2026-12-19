@@ -4664,6 +4664,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4677,7 +4678,7 @@ class TestChainProtectCommand:
         mock_client.set_status.assert_called_once_with(DUMMY_SWARM_REF, status=1, verbose=False)
 
     def test_protect_with_anchor_new(self, mocker):
-        """Tests chain protect with --anchor-new flag."""
+        """--anchor-new is deprecated: it warns and never anchors the new hash (#288)."""
         from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
@@ -4719,6 +4720,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4726,8 +4728,10 @@ class TestChainProtectCommand:
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
-        assert "anchored" in result.stdout.lower()
-        mock_client.anchor.assert_called_once_with(new_hash, data_type="swarm-provenance", verbose=False)
+        assert "--anchor-new is deprecated" in result.output
+        mock_client.anchor.assert_not_called()
+        mock_client.verify.assert_called_once_with(new_hash, verbose=False)
+        mock_client.transform.assert_called_once_with(DUMMY_SWARM_REF, new_hash, description="", verbose=False)
 
     def test_protect_json_output(self, mocker):
         """Tests chain protect with --json output."""
@@ -4762,6 +4766,7 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4787,6 +4792,7 @@ class TestChainProtectCommand:
             status=DataStatusEnum.RESTRICTED,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4804,6 +4810,7 @@ class TestChainProtectCommand:
         mock_client = mocker.MagicMock()
         mock_client.get.side_effect = DataNotRegisteredError("Not found", data_hash=DUMMY_SWARM_REF)
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4839,6 +4846,7 @@ class TestChainProtectCommand:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4877,6 +4885,7 @@ class TestChainProtectCommand:
         )
         mock_client.set_status.side_effect = ChainTransactionError("reverted")
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4892,10 +4901,10 @@ class TestChainProtectCommand:
         assert output["failed_step"] == "restrict"
         assert output["error"]["error"] == "transaction_failed"
 
-    def test_protect_anchor_new_failure(self, mocker):
-        """Tests protect exits when anchor-new fails."""
+    def test_protect_new_hash_check_failure(self, mocker):
+        """Tests protect exits when the check of the new hash fails (was: anchor-new fails, #288)."""
         from swarm_provenance_cli.models import ChainProvenanceRecord, DataStatusEnum
-        from swarm_provenance_cli.exceptions import ChainTransactionError
+        from swarm_provenance_cli.exceptions import ChainError
 
         mock_client = mocker.MagicMock()
         mock_client.get.return_value = ChainProvenanceRecord(
@@ -4905,20 +4914,20 @@ class TestChainProtectCommand:
             data_type="swarm-provenance",
             status=DataStatusEnum.ACTIVE,
         )
-        mock_client.anchor.side_effect = ChainTransactionError("already registered")
-
+        mock_client.verify.side_effect = ChainError("read failed")
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
+            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
         )
 
         assert result.exit_code == 1
-        assert "anchor" in result.stdout.lower()
+        assert "Failed to check the new hash: read failed" in result.stdout
+        mock_client.anchor.assert_not_called()
         mock_client.transform.assert_not_called()
 
     def test_protect_transform_failure(self, mocker):
-        """Tests protect exits when transform fails (after successful anchor)."""
+        """Tests protect exits when transform fails, and never anchors (#288)."""
         from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, AnchorResult,
         )
@@ -4944,6 +4953,7 @@ class TestChainProtectCommand:
         )
         mock_client.transform.side_effect = ChainTransactionError("reverted")
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -4951,11 +4961,12 @@ class TestChainProtectCommand:
         )
 
         assert result.exit_code == 1
-        assert "transformation" in result.stdout.lower() or "transform" in result.stdout.lower()
+        assert "Failed to record transformation: reverted" in result.stdout
+        mock_client.anchor.assert_not_called()
         mock_client.set_status.assert_not_called()
 
     def test_protect_json_with_anchor_new(self, mocker):
-        """Tests protect JSON output includes anchor key when --anchor-new used."""
+        """Tests protect JSON output has no anchor key, also with --anchor-new (#288)."""
         from swarm_provenance_cli.models import (
             ChainProvenanceRecord, DataStatusEnum, TransformResult, AnchorResult,
         )
@@ -4997,17 +5008,19 @@ class TestChainProtectCommand:
             owner=DUMMY_ADDRESS,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
-        result = runner.invoke(
+        result = _json_runner().invoke(
             app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new", "--json"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
         import json
-        output = json.loads(result.stdout)
-        assert "anchor" in output
+        output = json.loads(result.stdout)  # the deprecation warning is on stderr
+        assert "anchor" not in output
         assert "transform" in output
+        mock_client.anchor.assert_not_called()
         assert "restrict" in output
         assert output["partial_failure"] is False
 
@@ -5024,6 +5037,7 @@ class TestChainProtectCommand:
             status=DataStatusEnum.DELETED,
         )
 
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
@@ -5033,6 +5047,188 @@ class TestChainProtectCommand:
         assert result.exit_code == 1
         assert "DELETED" in result.stdout
         assert "expected ACTIVE" in result.stdout
+
+
+class _FakeProvenanceContract:
+    """A chain client that enforces the registration rules of DataProvenance.sol (#288).
+
+    - registerData (anchor) reverts with "Data already registered" when the
+      hash is registered.
+    - recordTransformation (transform) requires the new hash to be
+      unregistered ("New data hash already exists"), and then registers it.
+    Every write is listed in `sent`; reads are not.
+    """
+
+    OWNER = DUMMY_ADDRESS
+
+    def __init__(self, registered):
+        from swarm_provenance_cli.models import DataStatusEnum
+
+        self.records = {h: {"data_type": "swarm-provenance", "status": DataStatusEnum.ACTIVE} for h in registered}
+        self.sent = []
+
+    def get(self, data_hash, verbose=False):
+        from swarm_provenance_cli.models import ChainProvenanceRecord
+
+        if data_hash not in self.records:
+            raise exceptions.DataNotRegisteredError("Data not registered", data_hash=data_hash)
+        record = self.records[data_hash]
+        return ChainProvenanceRecord(
+            data_hash=data_hash, owner=self.OWNER, timestamp=1700000000,
+            data_type=record["data_type"], status=record["status"],
+        )
+
+    def verify(self, data_hash, verbose=False):
+        return data_hash in self.records
+
+    def anchor(self, data_hash, data_type="swarm-provenance", verbose=False, **kwargs):
+        from swarm_provenance_cli.models import AnchorResult, DataStatusEnum
+
+        self.sent.append(("anchor", data_hash))
+        if data_hash in self.records:
+            raise exceptions.DataAlreadyRegisteredError(
+                "Data already registered", data_hash=data_hash, owner=self.OWNER,
+                timestamp=1700000000, data_type=data_type,
+            )
+        self.records[data_hash] = {"data_type": data_type, "status": DataStatusEnum.ACTIVE}
+        return AnchorResult(
+            tx_hash="0x" + "a1" * 32, block_number=1, gas_used=1, explorer_url=None,
+            swarm_hash=data_hash, data_type=data_type, owner=self.OWNER,
+        )
+
+    def transform(self, original_hash, new_hash, description="", verbose=False):
+        from swarm_provenance_cli.models import TransformResult, DataStatusEnum
+
+        self.sent.append(("transform", original_hash, new_hash))
+        if new_hash in self.records:
+            raise exceptions.ChainTransactionError(
+                "Transaction reverted: execution reverted: New data hash already exists",
+                tx_hash="0x" + "d4" * 32,
+            )
+        self.records[new_hash] = {
+            "data_type": self.records[original_hash]["data_type"], "status": DataStatusEnum.ACTIVE,
+        }
+        return TransformResult(
+            tx_hash="0x" + "b2" * 32, block_number=2, gas_used=1, explorer_url=None,
+            original_hash=original_hash, new_hash=new_hash, description=description,
+        )
+
+    def set_status(self, data_hash, status, verbose=False):
+        from swarm_provenance_cli.models import AnchorResult, DataStatusEnum
+
+        self.sent.append(("set_status", data_hash, status))
+        self.records[data_hash]["status"] = DataStatusEnum(status)
+        return AnchorResult(
+            tx_hash="0x" + "c3" * 32, block_number=3, gas_used=1, explorer_url=None,
+            swarm_hash=data_hash, data_type="", owner=self.OWNER,
+        )
+
+
+class TestChainProtectContractRules:
+    """chain protect follows the contract: never anchor the new hash (#288)."""
+
+    NEW = "c" * 64
+
+    def _fake(self, mocker, registered):
+        fake = _FakeProvenanceContract(registered)
+        mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=fake)
+        return fake
+
+    @pytest.mark.parametrize("extra", [[], ["--anchor-new"], ["--anchor-new", "--type", "dataset"]],
+                             ids=["plain", "anchor-new", "anchor-new-type"])
+    def test_protect_succeeds_and_never_anchors(self, mocker, extra):
+        from swarm_provenance_cli.models import DataStatusEnum
+
+        fake = self._fake(mocker, [DUMMY_SWARM_REF])
+
+        result = runner.invoke(app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted"] + extra)
+
+        assert result.exit_code == 0, result.output
+        assert "Protect complete" in result.output
+        assert fake.sent == [
+            ("transform", DUMMY_SWARM_REF, self.NEW),
+            ("set_status", DUMMY_SWARM_REF, 1),
+        ]
+        assert fake.records[DUMMY_SWARM_REF]["status"] == DataStatusEnum.RESTRICTED
+        # The transformation registered the new hash with the original's data type
+        assert fake.records[self.NEW]["data_type"] == "swarm-provenance"
+
+    def test_protect_json_has_no_anchor_key(self, mocker):
+        self._fake(mocker, [DUMMY_SWARM_REF])
+
+        result = _json_runner().invoke(
+            app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted", "--anchor-new", "--json"]
+        )
+
+        assert result.exit_code == 0, result.output
+        output = json.loads(result.stdout)
+        assert "anchor" not in output
+        assert output["transform"]["new_hash"] == self.NEW
+        assert output["partial_failure"] is False
+
+    @pytest.mark.parametrize("extra", [[], ["--anchor-new"]], ids=["plain", "anchor-new"])
+    def test_registered_new_hash_fails_before_any_write(self, mocker, extra):
+        fake = self._fake(mocker, [DUMMY_SWARM_REF, self.NEW])
+
+        result = _json_runner().invoke(
+            app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted"] + extra
+        )
+
+        assert result.exit_code == 1, result.output
+        assert fake.sent == []
+        assert "New hash is already registered on-chain" in result.stderr
+        assert self.NEW in result.stderr
+        assert "Protect complete" not in result.stdout
+
+    def test_registered_new_hash_fails_before_any_write_json(self, mocker):
+        fake = self._fake(mocker, [DUMMY_SWARM_REF, self.NEW])
+
+        result = _json_runner().invoke(
+            app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted", "--json"]
+        )
+
+        assert result.exit_code == 1, result.output
+        assert fake.sent == []
+        output = json.loads(result.stdout)
+        assert output["failed_step"] == "verify"
+        assert output["partial_failure"] is False
+        assert output["transform"] is None
+        assert output["restrict"] is None
+        assert "anchor" not in output
+        assert output["error"]["error"] == "already_registered"
+        assert output["error"]["data_hash"] == self.NEW
+
+    @pytest.mark.parametrize("extra,option", [
+        (["--anchor-new"], "--anchor-new"),
+        (["--type", "dataset"], "--type"),
+        (["-t", "dataset"], "--type"),
+    ], ids=["anchor-new", "type", "t"])
+    def test_deprecated_options_warn_on_stderr(self, mocker, extra, option):
+        self._fake(mocker, [DUMMY_SWARM_REF])
+
+        result = _json_runner().invoke(
+            app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted", "--json"] + extra
+        )
+
+        assert result.exit_code == 0, result.output
+        assert f"WARNING: {option} is deprecated" in result.stderr
+        assert "removed in a later release" in result.stderr
+        json.loads(result.stdout)  # stdout stays one JSON document
+
+    def test_no_warning_without_deprecated_options(self, mocker):
+        self._fake(mocker, [DUMMY_SWARM_REF])
+
+        result = _json_runner().invoke(app, ["chain", "protect", DUMMY_SWARM_REF, self.NEW, "-d", "Redacted"])
+
+        assert result.exit_code == 0, result.output
+        assert "deprecated" not in result.stderr
+
+    def test_deprecated_options_hidden_from_help(self):
+        result = runner.invoke(app, ["chain", "protect", "--help"], terminal_width=200)
+
+        assert result.exit_code == 0, result.output
+        assert "--anchor-new" not in result.output
+        assert "--type" not in result.output
 
 
 # =============================================================================
@@ -7461,7 +7657,6 @@ class TestChainNotRecorded:
 class TestChainCompositeNotRecorded:
     """protect and transform --restrict-original exit 1 when a step is not recorded (#166)."""
 
-    ANCHOR_TX = "0x" + "a1" * 32
     TRANSFORM_TX = "0x" + "b2" * 32
     STEP_TX = "0x" + "c3" * 32
     STEP_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + STEP_TX
@@ -7481,7 +7676,7 @@ class TestChainCompositeNotRecorded:
 
     def _client(self, mocker):
         from swarm_provenance_cli.models import (
-            AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
+            ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
         mock_client = mocker.MagicMock()
@@ -7494,11 +7689,7 @@ class TestChainCompositeNotRecorded:
             accessors=[],
             transformations=[],
         )
-        mock_client.anchor.return_value = AnchorResult(
-            tx_hash=self.ANCHOR_TX, block_number=1, gas_used=1,
-            explorer_url="https://base-sepolia.blockscout.com/tx/" + self.ANCHOR_TX,
-            swarm_hash="c" * 64, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
-        )
+        mock_client.verify.return_value = False  # the new hash is not registered
         mock_client.transform.return_value = TransformResult(
             tx_hash=self.TRANSFORM_TX, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
@@ -7506,7 +7697,7 @@ class TestChainCompositeNotRecorded:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
-    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--anchor-new"]
+    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d"]
     TRANSFORM = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
 
     def test_transform_restrict_not_recorded(self, mocker):
@@ -7538,11 +7729,10 @@ class TestChainCompositeNotRecorded:
     @pytest.mark.parametrize(
         "step,method,event,done",
         [
-            ("anchor", "anchor", "DataRegistered", []),
-            ("transform", "transform", "DataTransformed", ["ANCHOR_TX"]),
-            ("restrict", "set_status", "DataStatusChanged", ["ANCHOR_TX", "TRANSFORM_TX"]),
+            ("transform", "transform", "DataTransformed", []),
+            ("restrict", "set_status", "DataStatusChanged", ["TRANSFORM_TX"]),
         ],
-        ids=["anchor", "transform", "restrict"],
+        ids=["transform", "restrict"],
     )
     def test_protect_step_not_recorded(self, mocker, step, method, event, done):
         client = self._client(mocker)
@@ -7561,11 +7751,10 @@ class TestChainCompositeNotRecorded:
     @pytest.mark.parametrize(
         "step,method,event",
         [
-            ("anchor", "anchor", "DataRegistered"),
             ("transform", "transform", "DataTransformed"),
             ("restrict", "set_status", "DataStatusChanged"),
         ],
-        ids=["anchor", "transform", "restrict"],
+        ids=["transform", "restrict"],
     )
     def test_protect_step_not_recorded_json(self, mocker, step, method, event):
         client = self._client(mocker)
@@ -7576,15 +7765,11 @@ class TestChainCompositeNotRecorded:
         assert result.exit_code == 1, result.output
         output = json.loads(result.output)
         # Partial only when an earlier step was recorded
-        assert output["partial_failure"] is (step != "anchor")
+        assert output["partial_failure"] is (step != "transform")
         assert output["unconfirmed"]["tx_hash"] == self.STEP_TX
         assert output["unconfirmed"]["event"] == event
         assert output["restrict"] is None
-        if step == "anchor":
-            assert "anchor" not in output
-            assert output["transform"] is None
-        else:
-            assert output["anchor"]["tx_hash"] == self.ANCHOR_TX
+        assert "anchor" not in output  # protect never anchors the new hash (#288)
         if step == "restrict":
             assert output["transform"]["tx_hash"] == self.TRANSFORM_TX
         if step == "transform":
@@ -7632,20 +7817,18 @@ class TestChainCompositeStepFailures:
     """Every step failure in protect and transform --restrict-original exits 1,
     keeps the completed transactions, and uses the same JSON keys (#175)."""
 
-    ANCHOR_TX = "0x" + "a1" * 32
-    ANCHOR_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + "0x" + "a1" * 32
     TRANSFORM_TX = "0x" + "b2" * 32
     TRANSFORM_EXPLORER = "https://base-sepolia.blockscout.com/tx/" + "0x" + "b2" * 32
     REVERT_TX = "0x" + "d4" * 32
 
-    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--anchor-new"]
+    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d"]
     TRANSFORM = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
 
-    # (step, client method, transactions completed before it)
+    # (step, client method, transactions completed before it). protect has no
+    # anchor step (#288): the transform is its first write.
     PROTECT_STEPS = [
-        ("anchor", "anchor", []),
-        ("transform", "transform", ["ANCHOR_TX"]),
-        ("restrict", "set_status", ["ANCHOR_TX", "TRANSFORM_TX"]),
+        ("transform", "transform", []),
+        ("restrict", "set_status", ["TRANSFORM_TX"]),
     ]
     TRANSFORM_STEPS = [
         ("transform", "transform", []),
@@ -7654,7 +7837,7 @@ class TestChainCompositeStepFailures:
 
     def _client(self, mocker):
         from swarm_provenance_cli.models import (
-            AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
+            ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
         mock_client = mocker.MagicMock()
@@ -7667,11 +7850,7 @@ class TestChainCompositeStepFailures:
             accessors=[],
             transformations=[],
         )
-        mock_client.anchor.return_value = AnchorResult(
-            tx_hash=self.ANCHOR_TX, block_number=1, gas_used=1,
-            explorer_url=self.ANCHOR_EXPLORER,
-            swarm_hash="c" * 64, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
-        )
+        mock_client.verify.return_value = False  # the new hash is not registered
         mock_client.transform.return_value = TransformResult(
             tx_hash=self.TRANSFORM_TX, block_number=2, gas_used=1,
             explorer_url=self.TRANSFORM_EXPLORER,
@@ -7708,10 +7887,7 @@ class TestChainCompositeStepFailures:
         assert output["error"]["error"] == error
         assert "unconfirmed" not in output
         assert output["restrict"] is None
-        if "ANCHOR_TX" in done:
-            assert output["anchor"]["tx_hash"] == self.ANCHOR_TX
-        else:
-            assert "anchor" not in output
+        assert "anchor" not in output  # protect never anchors the new hash (#288)
         if "TRANSFORM_TX" in done:
             assert output["transform"]["tx_hash"] == self.TRANSFORM_TX
         else:
@@ -7760,11 +7936,12 @@ class TestChainCompositeStepFailures:
     @pytest.mark.parametrize(
         "args,method,step,done",
         [
-            (PROTECT, "transform", "transform", ["ANCHOR_TX"]),
-            (PROTECT, "set_status", "restrict", ["ANCHOR_TX", "TRANSFORM_TX"]),
+            (PROTECT, "verify", "verify", []),
+            (PROTECT, "transform", "transform", []),
+            (PROTECT, "set_status", "restrict", ["TRANSFORM_TX"]),
             (TRANSFORM, "set_status", "restrict", ["TRANSFORM_TX"]),
         ],
-        ids=["protect-transform", "protect-restrict", "transform-restrict"],
+        ids=["protect-verify-new", "protect-transform", "protect-restrict", "transform-restrict"],
     )
     def test_connection_error_mid_flow(self, mocker, args, method, step, done):
         from swarm_provenance_cli.exceptions import ChainConnectionError
@@ -7790,7 +7967,7 @@ class TestChainCompositeStepFailures:
         from swarm_provenance_cli.exceptions import InsufficientFundsError
 
         client = self._client(mocker)
-        client.transform.side_effect = InsufficientFundsError(
+        client.set_status.side_effect = InsufficientFundsError(
             "Insufficient funds",
             wallet_address=DUMMY_ADDRESS,
             balance_wei=0,
@@ -7802,15 +7979,15 @@ class TestChainCompositeStepFailures:
 
         assert result.exit_code == 1, result.output
         error_at = result.output.index("ERROR:")
-        assert -1 < result.output.find(self.ANCHOR_TX) < error_at
+        assert -1 < result.output.find(self.TRANSFORM_TX) < error_at
         # One error line, naming the step
-        assert "ERROR: Failed to record transformation: insufficient funds for gas." in result.output
+        assert "ERROR: Failed to restrict original: insufficient funds for gas." in result.output
         assert result.output.count("ERROR:") == 1
         assert DUMMY_ADDRESS in result.output[error_at:]
 
         result = runner.invoke(app, self.PROTECT + ["--json"])
 
-        output = self._assert_json(result, "transform", ["ANCHOR_TX"], "insufficient_funds")
+        output = self._assert_json(result, "restrict", ["TRANSFORM_TX"], "insufficient_funds")
         assert output["error"]["wallet_address"] == DUMMY_ADDRESS
         assert output["error"]["estimated_cost_eth"] == "0.001000"
 
@@ -7840,13 +8017,12 @@ class TestChainCompositeStepFailures:
     @pytest.mark.parametrize(
         "args,method,event,label",
         [
-            (PROTECT, "anchor", "DataRegistered", "Failed to anchor new hash"),
             (PROTECT, "transform", "DataTransformed", "Failed to record transformation"),
             (PROTECT, "set_status", "DataStatusChanged", "Failed to restrict original"),
             (TRANSFORM, "transform", "DataTransformed", "Failed to record transformation"),
             (TRANSFORM, "set_status", "DataStatusChanged", "Failed to restrict original"),
         ],
-        ids=["protect-anchor", "protect-transform", "protect-restrict", "transform-transform", "transform-restrict"],
+        ids=["protect-transform", "protect-restrict", "transform-transform", "transform-restrict"],
     )
     def test_not_recorded_names_the_step(self, mocker, args, method, event, label):
         from swarm_provenance_cli.exceptions import TransactionNotRecordedError
@@ -7881,7 +8057,7 @@ class TestChainCompositeStepFailures:
         protect = json.loads(runner.invoke(app, self.PROTECT + ["--json"]).output)
         transform = json.loads(runner.invoke(app, self.TRANSFORM + ["--json"]).output)
 
-        assert set(protect) == {"anchor", "transform", "restrict", "partial_failure"}
+        assert set(protect) == {"transform", "restrict", "partial_failure"}
         assert set(transform) == {"transform", "restrict", "partial_failure"}
         assert protect["partial_failure"] is False
         assert transform["partial_failure"] is False
@@ -7997,6 +8173,7 @@ class TestChainCompositeStepFailures:
 
         output = self._assert_json(result, "verify", [], "not_registered")
         assert output["error"]["data_hash"] == DUMMY_SWARM_REF
+        client.verify.assert_not_called()
         client.anchor.assert_not_called()
 
     def test_protect_not_active_json(self, mocker):
@@ -8010,6 +8187,7 @@ class TestChainCompositeStepFailures:
         output = self._assert_json(result, "verify", [], "not_active")
         assert output["error"]["status"] == "RESTRICTED"
         assert "expected ACTIVE" in output["error"]["message"]
+        client.verify.assert_not_called()
         client.anchor.assert_not_called()
 
     def _insufficient_funds(self):
@@ -8045,10 +8223,11 @@ class TestChainCompositeStepFailures:
     @pytest.mark.parametrize(
         "args,method,step,done",
         [
-            (PROTECT, "transform", "transform", ["ANCHOR_TX"]),
+            (PROTECT, "verify", "verify", []),
+            (PROTECT, "transform", "transform", []),
             (TRANSFORM, "set_status", "restrict", ["TRANSFORM_TX"]),
         ],
-        ids=["protect-transform", "transform-restrict"],
+        ids=["protect-verify-new", "protect-transform", "transform-restrict"],
     )
     @pytest.mark.parametrize("error_cls", ["ChainConfigurationError", "ChainValidationError"])
     def test_other_chain_error_mid_flow(self, mocker, args, method, step, done, error_cls):
@@ -8073,12 +8252,11 @@ class TestChainCompositeStepFailures:
     @pytest.mark.parametrize(
         "args,method,step,event",
         [
-            (PROTECT, "anchor", "anchor", "DataRegistered"),
             (PROTECT, "transform", "transform", "DataTransformed"),
             (TRANSFORM, "transform", "transform", "DataTransformed"),
             (TRANSFORM, "set_status", "restrict", "DataStatusChanged"),
         ],
-        ids=["protect-anchor", "protect-transform", "transform-transform", "transform-restrict"],
+        ids=["protect-transform", "transform-transform", "transform-restrict"],
     )
     def test_not_verified_failed_step(self, mocker, args, method, step, event):
         from swarm_provenance_cli.exceptions import TransactionNotVerifiedError
@@ -9064,7 +9242,7 @@ class TestSendOutcomeUnknown:
 
     def _protect_client(self, mocker):
         from swarm_provenance_cli.models import (
-            AnchorResult, ChainProvenanceRecord, DataStatusEnum, TransformResult,
+            ChainProvenanceRecord, DataStatusEnum, TransformResult,
         )
 
         mock_client = mocker.MagicMock()
@@ -9073,10 +9251,7 @@ class TestSendOutcomeUnknown:
             data_type="swarm-provenance", status=DataStatusEnum.ACTIVE,
             accessors=[], transformations=[],
         )
-        mock_client.anchor.return_value = AnchorResult(
-            tx_hash=self.ANCHOR_TX, block_number=1, gas_used=1, explorer_url=None,
-            swarm_hash="c" * 64, data_type="swarm-provenance", owner=DUMMY_ADDRESS,
-        )
+        mock_client.verify.return_value = False  # the new hash is not registered
         mock_client.transform.return_value = TransformResult(
             tx_hash=self.TRANSFORM_TX, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
@@ -9084,18 +9259,17 @@ class TestSendOutcomeUnknown:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
-    ANCHOR_TX = "0x" + "a1" * 32
     TRANSFORM_TX = "0x" + "b2" * 32
-    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--anchor-new"]
+    PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d"]
     TRANSFORM = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
 
     @pytest.mark.parametrize(
         "step,method,event,done",
         [
-            ("anchor", "anchor", "DataRegistered", []),
-            ("transform", "transform", "DataTransformed", ["ANCHOR_TX"]),
+            # protect has no anchor step (#288): the transform is its first write
+            ("transform", "transform", "DataTransformed", []),
         ],
-        ids=["anchor", "transform"],
+        ids=["transform"],
     )
     def test_protect_step(self, mocker, step, method, event, done):
         client = self._protect_client(mocker)
@@ -9367,8 +9541,9 @@ class TestAnchorDuplicateCheckErrorsRealClient:
         assert result.output.index("Traceback") < result.output.index(error_line)
 
 
-class TestProtectAnchorStepErrorsRealClient:
-    """chain protect --anchor-new: step 2's duplicate check fails at the RPC (#187).
+class TestProtectNewHashCheckErrorsRealClient:
+    """chain protect: the read-only check that the new hash is not registered
+    fails at the RPC (#187; was the --anchor-new duplicate check before #288).
 
     Step 1 is answered by a patched ChainClient.get; every later get() is
     the real one against the partial stub.
@@ -9409,15 +9584,15 @@ class TestProtectAnchorStepErrorsRealClient:
         assert "eth_sendRawTransaction" not in failing_rpc_server.methods
         assert "eth_call" in failing_rpc_server.methods
 
-    _COMMAND = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
+    _COMMAND = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
 
     @pytest.mark.parametrize("mode", _PARTIAL_FAILURES)
     def test_text_and_verbose(self, rpc, mode):
         rpc(mode)
         if mode == "jsonrpc":
-            expected = "ERROR: Failed to anchor new hash: The RPC rejected the request: invalid api key in /…"
+            expected = "ERROR: Failed to check the new hash: The RPC rejected the request: invalid api key in /…"
         else:
-            expected = "ERROR: Failed to anchor new hash. Cannot connect to chain: "
+            expected = "ERROR: Failed to check the new hash. Cannot connect to chain: "
 
         result = runner.invoke(app, self._COMMAND)
         assert result.exit_code == 1, result.output
@@ -9442,7 +9617,9 @@ class TestProtectAnchorStepErrorsRealClient:
             result = _Runner(mix_stderr=False).invoke(app, self._COMMAND + ["--json"] + extra)
             assert result.exit_code == 1, result.output
             output = json.loads(result.stdout)
-            assert output["failed_step"] == "anchor"
+            assert output["failed_step"] == "verify"
+            assert output["partial_failure"] is False
+            assert output["transform"] is None
             assert output["error"]["error"] == error
             assert RPC_KEY not in result.stdout + result.stderr
             assert ("Traceback (most recent call last)" in result.stderr) == bool(extra)
@@ -9760,6 +9937,7 @@ class TestReceiptTimeoutAndReplaced:
             tx_hash="0x" + "b2" * 32, block_number=2, gas_used=1, explorer_url=None,
             original_hash=DUMMY_SWARM_REF, new_hash="c" * 64, description="d",
         )
+        mock_client.verify.return_value = False  # the new hash is not registered
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
         return mock_client
 
@@ -10187,6 +10365,7 @@ def _successful_chain_client(mocker):
                    "merge_transform"):
         getattr(client, method).return_value = _json_result()
     client.get.return_value = _active_record()
+    client.verify.return_value = False  # protect: the new hash is not registered (#288)
     client.get_provenance_chain.return_value = [_json_result()]
     mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=client)
     return client
@@ -10407,6 +10586,10 @@ def _chain_error_cases():
                      ("not_registered", "not_registered", 1), ("unexpected", "chain_error", 1)]
         for kind, code, exit_code in kinds:
             cases.append(pytest.param(args, method, kind, code, exit_code, id=f"{command_id}-{kind}"))
+    # protect: the read-only check that the new hash is not registered (#288)
+    for kind, code in [("connection", "connection_failed"), ("chain", "chain_error"), ("unexpected", "chain_error")]:
+        cases.append(pytest.param(["chain", "protect", DUMMY_SWARM_REF, "b" * 64], "verify", kind, code, 1,
+                                  id=f"protect-new-hash-{kind}"))
     return cases
 
 
@@ -11496,6 +11679,22 @@ class TestChainLineageAndDuplicateCheckWithRealClient:
             bytes.fromhex(self.HASH), "0x" + "1" * 40, 1, "t", b"\x00" * 32, [], [], 0,
         )
 
+    def _record_only_original(self, mock_chain_deps):
+        """getDataRecord answers with a record for HASH, and the empty record (owner 0) otherwise."""
+        from unittest.mock import MagicMock
+
+        def get_data_record(data_hash):
+            call = MagicMock()
+            if bytes(data_hash) == bytes.fromhex(self.HASH):
+                call.call.return_value = (
+                    bytes.fromhex(self.HASH), "0x" + "1" * 40, 1, "t", b"\x00" * 32, [], [], 0,
+                )
+            else:
+                call.call.return_value = (b"\x00" * 32, "0x" + "0" * 40, 0, "", b"\x00" * 32, [], [], 0)
+            return call
+
+        mock_chain_deps["contract"].functions.getDataRecord.side_effect = get_data_record
+
     @pytest.mark.parametrize("output_json", [False, True], ids=["text", "json"])
     def test_follow_incomplete_lineage_fails_closed(
         self, real_web3_exceptions, mock_chain_deps, monkeypatch, output_json
@@ -11564,7 +11763,7 @@ class TestChainLineageAndDuplicateCheckWithRealClient:
         from typer.testing import CliRunner as _Runner
 
         _inject_real_exceptions(real_web3_exceptions)
-        self._record(mock_chain_deps)
+        self._record_only_original(mock_chain_deps)
         mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
             real_web3_exceptions.Web3RPCError("rate limited")
         )
