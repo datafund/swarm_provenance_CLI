@@ -14514,6 +14514,16 @@ class TestNotaryVerifyAddressCheck:
         gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
         return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args]), gateway
 
+    def _refuse(self, mocker, tmp_path, *args):
+        """notary verify on a file with a dummy signature: no eth_account
+        needed, because a refused address stops before the file is read."""
+        test_file = tmp_path / "dummy.json"
+        test_file.write_text(json.dumps({"data": {"a": 1}, "signatures": [{
+            "type": "notary", "signer": "0x" + "12" * 20, "timestamp": "2026-12-01T10:00:00+00:00",
+            "data_hash": "abc", "signature": "0x" + "ab" * 65}]}))
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args]), gateway
+
     def test_padded_address_verifies(self, mocker, tmp_path):
         result, gateway = self._verify(mocker, tmp_path, "--address", f"  {self._addr()}\t ")
 
@@ -14522,7 +14532,7 @@ class TestNotaryVerifyAddressCheck:
         gateway.assert_not_called()
 
     def test_invalid_address_is_refused(self, mocker, tmp_path):
-        result, gateway = self._verify(mocker, tmp_path, "--address", " notary.eth ")
+        result, gateway = self._refuse(mocker, tmp_path, "--address", " notary.eth ")
 
         assert result.exit_code == 1
         assert "ERROR: --address / NOTARY_ADDRESS is not an address: 'notary.eth'\n" in result.output
@@ -14541,7 +14551,7 @@ class TestNotaryVerifyAddressCheck:
         assert "not valid JSON" not in result.output
 
     def test_whitespace_only_address_is_refused(self, mocker, tmp_path):
-        result, gateway = self._verify(mocker, tmp_path, "--address", "   ")
+        result, gateway = self._refuse(mocker, tmp_path, "--address", "   ")
 
         assert result.exit_code == 1
         assert "ERROR: --address / NOTARY_ADDRESS is not an address: ''\n" in result.output
@@ -14567,7 +14577,7 @@ class TestNotaryVerifyAddressCheck:
     def test_invalid_environment_variable_is_refused(self, mocker, monkeypatch, tmp_path):
         monkeypatch.setenv("NOTARY_ADDRESS", "notary.eth")
 
-        result, gateway = self._verify(mocker, tmp_path)
+        result, gateway = self._refuse(mocker, tmp_path)
 
         assert result.exit_code == 1
         assert "ERROR: --address / NOTARY_ADDRESS is not an address: 'notary.eth'\n" in result.output
