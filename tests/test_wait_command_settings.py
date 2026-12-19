@@ -240,6 +240,18 @@ def test_preset_contract_is_not_named(mocker, monkeypatch):
     assert data["wait_command_note"] is None
 
 
+def test_preset_contract_of_another_chain_is_named(mocker, monkeypatch):
+    """Only the preset of the active chain is skipped: the base-sepolia address on base is named."""
+    from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
+
+    other = CHAIN_PRESETS["base-sepolia"]["contract_address"]
+    monkeypatch.setitem(_chain_config, "chain", "base")
+    monkeypatch.setitem(_chain_config, "contract", other)
+    _, data = _access_json(mocker, [])
+    assert data["wait_command"].startswith("swarm-prov-upload --chain base chain wait ")
+    assert f"CHAIN_CONTRACT={other}" in data["wait_command_note"]
+
+
 FALLBACK_KEY = "FALLBACKKEYFALLBACK"
 FALLBACKS = [f"https://fb1.example.org/v2/{FALLBACK_KEY}", "https://fb2.example.org"]
 

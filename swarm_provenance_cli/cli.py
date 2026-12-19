@@ -3584,7 +3584,8 @@ def _wait_command_parts(tx_hash: Optional[str], event_name: Optional[str] = None
     """The `chain wait` command that resumes a wait, and a note on what to set before it runs (#290).
 
     The command repeats the chain settings of this command as global
-    options, so it has the same effect in a new shell or another folder:
+    options, so it checks the same chain in a new shell or another folder
+    (a settings file there can still set the RPC URLs or the contract):
     --chain always, when the chain is one that --chain accepts, and
     --chain-rpc when a custom RPC URL is set and can be printed. A setting
     that no option can carry (an RPC URL that can hold a key, CHAIN_CONTRACT,

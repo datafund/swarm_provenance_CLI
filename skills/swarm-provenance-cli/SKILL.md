@@ -154,7 +154,7 @@ The chain commands use two different hashes. Keep them apart:
 
 Anchoring sends a transaction to the DataProvenance contract and costs gas, so it needs the user's approval. `chain anchor` sends without a prompt.
 
-- Pass the chain explicitly with the global option `--chain base-sepolia` (testnet) on every `chain` command. Without it, the CLI uses `CHAIN_NAME` from the environment or the settings file; in versions after v0.15.0 it names the chain settings it took from that file on stderr (`Chain settings taken from that file: ...`), but it still does not show their values. The `base` preset has no contract address, but `CHAIN_NAME=base` together with a `CHAIN_CONTRACT` would send on Base mainnet with no notice.
+- Pass the chain explicitly with the global option `--chain base-sepolia` (testnet) on every `chain` command. Without it, the CLI uses `CHAIN_NAME` from the environment or the settings file; in versions after v0.15.0 it names the chain settings it took from that file on stderr (`Chain settings taken from that file: ...`), but it still does not show their values. The `base` preset has no contract address, but `CHAIN_NAME=base` together with a `CHAIN_CONTRACT` would send on Base mainnet. When both come from the environment, the CLI still prints no notice; in versions after v0.15.0, when they come from the settings file, the notice names them.
 - Run `chain balance --json` first and read its `chain`, `address` and `balance_eth` fields.
 - When you ask the user to approve the gas, name the chain, the wallet address and its balance. The CLI shows no gas estimate before it sends; it only stops before sending when the balance is too low for the estimated cost.
 
