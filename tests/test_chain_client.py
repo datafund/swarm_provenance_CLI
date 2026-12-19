@@ -1875,18 +1875,23 @@ class TestV1Fallback:
     """Tests for v1 fallback when getDataRecord decode fails."""
 
     def test_get_data_record_v1_fallback(self, real_web3_exceptions, mock_chain_deps):
-        """Tests fallback to dataRecords() when v4 ABI decode fails on v1."""
+        """Tests the v1 read when the v4 ABI decode fails on a v1 contract (#281).
+
+        The v1 layout has no storageRef and string[] transformations; the
+        result has the v4 8-field shape with a zero storageRef.
+        """
         from swarm_provenance_cli.chain.contract import DataProvenanceContract
 
-        # getDataRecord fails (v4 ABI decode error on v1 contract)
-        mock_chain_deps["contract"].functions.getDataRecord.return_value.call.side_effect = OverflowError("decode")
+        functions = mock_chain_deps["contract"].functions
+        # The v4 read fails; the read with the v1 layout returns 7 fields
+        functions.getDataRecord.return_value.call.side_effect = [
+            OverflowError("decode"),
+            (DUMMY_HASH_BYTES, DUMMY_ADDRESS, 1700000000, "swarm-provenance",
+             ["plain string description"], [OTHER_ADDRESS], 0),
+        ]
         # getTransformationLinks also fails (v1 contract)
-        mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
+        functions.getTransformationLinks.return_value.call.side_effect = (
             real_web3_exceptions.ContractLogicError("execution reverted")
-        )
-        # dataRecords returns scalar-only tuple (v1: 5 fields, no storageRef)
-        mock_chain_deps["contract"].functions.dataRecords.return_value.call.return_value = (
-            DUMMY_HASH_BYTES, DUMMY_ADDRESS, 1700000000, "swarm-provenance", 0
         )
 
         contract = DataProvenanceContract(
@@ -1895,36 +1900,13 @@ class TestV1Fallback:
         )
         record = contract.get_data_record(DUMMY_HASH)
 
-        # Should return 8-element tuple with zero storageRef and empty arrays
         assert record[0] == DUMMY_HASH_BYTES
         assert record[1] == DUMMY_ADDRESS
         assert record[4] == b"\x00" * 32  # storageRef (zero)
-        assert record[5] == []  # transformations (empty)
-        assert record[6] == []  # accessors (empty)
-
-    def test_get_data_record_v4_fallback_with_storage_ref(self, real_web3_exceptions, mock_chain_deps):
-        """Tests fallback to dataRecords() on v4 contract (6-field tuple with storageRef)."""
-        from swarm_provenance_cli.chain.contract import DataProvenanceContract
-
-        storage_ref = bytes.fromhex("bb" * 32)
-        mock_chain_deps["contract"].functions.getDataRecord.return_value.call.side_effect = OverflowError("decode")
-        mock_chain_deps["contract"].functions.getTransformationLinks.return_value.call.side_effect = (
-            real_web3_exceptions.ContractLogicError("execution reverted")
-        )
-        # dataRecords on v4 returns 6 fields including storageRef
-        mock_chain_deps["contract"].functions.dataRecords.return_value.call.return_value = (
-            DUMMY_HASH_BYTES, DUMMY_ADDRESS, 1700000000, "swarm-provenance", storage_ref, 0
-        )
-
-        contract = DataProvenanceContract(
-            web3=mock_chain_deps["web3_instance"],
-            contract_address=DUMMY_CONTRACT,
-        )
-        record = contract.get_data_record(DUMMY_HASH)
-
-        assert record[4] == storage_ref  # storageRef preserved
-        assert record[5] == []  # transformations (empty)
-        assert record[6] == []  # accessors (empty)
+        assert record[5] == ["plain string description"]
+        assert record[6] == [OTHER_ADDRESS]
+        assert record[7] == 0
+        functions.dataRecords.return_value.call.assert_not_called()
 
 
 class TestEventCache:

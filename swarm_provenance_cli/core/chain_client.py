@@ -2470,8 +2470,8 @@ class ChainClient:
         or CHAIN_DEPLOY_BLOCK / ``deploy_block``). When the deploy block is
         unknown, per-node event queries scan the last 50,000 blocks; if
         the chain is longer, the lineage may be incomplete and the call
-        raises ChainConfigurationError instead (#231). On contract v1 and v2
-        the walk currently fails (#281).
+        raises ChainConfigurationError instead (#231). Records on contract
+        v1 and v2 are read with their own layout (#281).
 
         The walk fails closed: if any read fails, including the event scan
         and the contract version check, the call raises instead of

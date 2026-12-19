@@ -277,7 +277,7 @@ swarm-prov-upload chain get <hash> --follow --depth 2
 swarm-prov-upload chain get <hash> --follow --json
 ```
 
-On contract v2 and later, the walk reads the transformation links from the contract state. It works on contract v3 and v4. On v1 and v2, the walk fails ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281); see [Contract versions](#contract-versions)).
+On contract v2 and later, the walk reads the transformation links from the contract state. On contract v1, it reads them from the contract's events, which needs `CHAIN_DEPLOY_BLOCK` and an RPC that serves event logs from the deploy block on; the preset RPCs reject `eth_getLogs` below block 52,500,000, so the walk fails on v1 with them (see [Contract versions](#contract-versions)).
 
 ### Record data access
 
@@ -514,7 +514,11 @@ The DataProvenance contract has four deployments on Base Sepolia. They are named
 
 The five lineage functions are `recordTransformation`, `recordMergeTransformation`, `getTransformationParents`, `getChildHashes` and `getTransformationLinks`.
 
-Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). The causes differ by command and are listed in #281.
+The base-sepolia preset is v4. The CLI reads records on all four versions: the bundled ABI is v4, and when a record does not decode with it, the CLI checks the contract version and reads the record with the v1 or v2 layout ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). v1 and v2 records have no storage reference, and v1 records keep only the transformation descriptions, without the derived hashes. Some commands still need a later version:
+
+- `chain lookup` and `chain anchor --storage-ref` need contract v3 or later. `chain lookup` on v1 and v2 fails because the contract has no `getDataHashByStorageRef`.
+- `chain set-storage-ref` needs contract v4: v3 has storage references but no `setStorageRef`.
+- `chain get --follow` on v1 reads the links from the contract's events. It needs `CHAIN_DEPLOY_BLOCK` and an RPC that serves event logs from that block on. The preset RPCs reject `eth_getLogs` below block 52,500,000, so the walk fails on v1 with them.
 
 ### Base (mainnet)
 
