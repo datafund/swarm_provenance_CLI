@@ -3575,7 +3575,7 @@ def _chain_setting_source(name: str, option: Optional[str] = None) -> str:
     if option and _chain_options_given.get("rpc_url" if option == "--chain-rpc" else "chain"):
         return option
     if name in (getattr(config, "DOTENV_CHAIN_SETTINGS", None) or []) and config.DOTENV_PATH:
-        return f"the .env file {_sanitize_gateway_text(config.DOTENV_PATH, limit=500)}"
+        return f"the settings file {_sanitize_gateway_text(config.DOTENV_PATH, limit=500)}"
     return "the environment"
 
 
@@ -3597,6 +3597,7 @@ def _wait_command_parts(tx_hash: Optional[str], event_name: Optional[str] = None
     """
     if not tx_hash:
         return None, None
+    from .chain.provider import CHAIN_PRESETS
     tx_hash = tx_hash if tx_hash.startswith("0x") else "0x" + tx_hash
     args = ["swarm-prov-upload"]
     to_set = []
@@ -3604,7 +3605,6 @@ def _wait_command_parts(tx_hash: Optional[str], event_name: Optional[str] = None
     if chain in CHAIN_OPTION_VALUES:
         args += ["--chain", chain]
     elif chain:
-        from .chain.provider import CHAIN_PRESETS
         value = f"={chain}" if chain in CHAIN_PRESETS else " to the same value"
         to_set.append(f"CHAIN_NAME{value} (from {_chain_setting_source('CHAIN_NAME')})")
     rpc_url = _chain_config.get("rpc_url")
@@ -3618,7 +3618,17 @@ def _wait_command_parts(tx_hash: Optional[str], event_name: Optional[str] = None
                 f"{_chain_setting_source('CHAIN_RPC_URL', '--chain-rpc')} "
                 "(not shown, because it can contain a key)"
             )
+    if _chain_config.get("rpc_fallbacks"):
+        # Explicit fallbacks replace the preset ones; they can hold keys, so only the name is shown
+        to_set.append(
+            "CHAIN_RPC_URLS to the fallback RPC URLs from "
+            f"{_chain_setting_source('CHAIN_RPC_URLS')} (not shown, because they can contain a key)"
+        )
     contract = _chain_config.get("contract")
+    preset_contract = CHAIN_PRESETS.get(chain or "", {}).get("contract_address")
+    if contract and preset_contract and str(contract).lower() == preset_contract.lower():
+        # The preset address: a shell without CHAIN_CONTRACT uses the same contract
+        contract = None
     if contract:
         value = f"={contract}" if _CONTRACT_ADDRESS_RE.fullmatch(str(contract)) else " to the same address"
         to_set.append(f"CHAIN_CONTRACT{value} (from {_chain_setting_source('CHAIN_CONTRACT')})")
@@ -5370,8 +5380,11 @@ def main(
         if config.DOTENV_PAYMENT_SETTINGS:
             typer.secho(f"Payment settings taken from that file: {', '.join(config.DOTENV_PAYMENT_SETTINGS)}",
                         fg=typer.colors.YELLOW, err=True)
-        if config.DOTENV_CHAIN_SETTINGS:
-            typer.secho(f"Chain settings taken from that file: {', '.join(config.DOTENV_CHAIN_SETTINGS)}",
+        # A setting that --chain or --chain-rpc replaces in this command does not take effect
+        overridden = {name for name, option in (("CHAIN_NAME", chain), ("CHAIN_RPC_URL", chain_rpc)) if option}
+        chain_settings = [name for name in config.DOTENV_CHAIN_SETTINGS if name not in overridden]
+        if chain_settings:
+            typer.secho(f"Chain settings taken from that file: {', '.join(chain_settings)}",
                         fg=typer.colors.YELLOW, err=True)
     _chain_options_given.update(chain=False, rpc_url=False)
     if idempotency_key is not None:

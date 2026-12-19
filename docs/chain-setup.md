@@ -438,7 +438,7 @@ The transaction was sent, but no receipt arrived within 120 seconds. The transac
 swarm-prov-upload --chain base-sepolia chain wait 0x<tx hash> --event DataRegistered
 ```
 
-The command includes `--chain`, and `--chain-rpc` when the RPC URL is safe to print. When a setting cannot go into the command (an RPC URL with a path, query or credentials, a custom `CHAIN_CONTRACT`, or a chain that `--chain` does not accept), a note after it (`wait_command_note` in JSON) says which environment variable to set first. See [Chain workflows](chain-workflows.md) for details.
+The command includes `--chain`, and `--chain-rpc` when the RPC URL is safe to print. When a setting cannot go into the command (an RPC URL with a path, query or credentials, fallback RPC URLs in `CHAIN_RPC_URLS`, a `CHAIN_CONTRACT` other than the preset, or a chain that `--chain` does not accept), a note after it (`wait_command_note` in JSON) says which environment variable to set first. See [Chain workflows](chain-workflows.md) for details.
 
 `chain wait` sends nothing and needs no wallet key, so running it again after its own timeout is safe. Use `--count N` for a batch write, and `--timeout SECONDS` to wait longer than 120 seconds. It exits 0 when the transaction is confirmed (with `--event`, when the contract emitted the events), 1 when it reverted, was not recorded, was replaced or is not found, and 3 when it is still pending (`receipt_timeout`), when the RPC answered the receipt lookup with an error (`outcome_unknown`), or when no RPC can be reached (with `--json`, `{"error": "connection_failed", ...}`).
 

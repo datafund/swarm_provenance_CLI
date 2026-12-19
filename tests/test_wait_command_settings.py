@@ -228,6 +228,52 @@ def test_contract_is_named_in_the_note(mocker, monkeypatch):
     assert f"CHAIN_CONTRACT={CONTRACT}" in data["wait_command_note"]
 
 
+def test_preset_contract_is_not_named(mocker, monkeypatch):
+    """CHAIN_CONTRACT set to the preset address: a shell without it uses the same contract."""
+    from swarm_provenance_cli.chain.provider import CHAIN_PRESETS
+
+    preset = CHAIN_PRESETS["base-sepolia"]["contract_address"]
+    monkeypatch.setitem(_chain_config, "contract", preset.lower())
+    result = _access(mocker, [])
+    assert "CHAIN_CONTRACT" not in result.output
+    _, data = _access_json(mocker, [])
+    assert data["wait_command_note"] is None
+
+
+FALLBACK_KEY = "FALLBACKKEYFALLBACK"
+FALLBACKS = [f"https://fb1.example.org/v2/{FALLBACK_KEY}", "https://fb2.example.org"]
+
+
+def test_fallback_rpc_urls_are_named_never_their_values(mocker, monkeypatch):
+    # Explicit fallbacks replace the preset ones, so a clean shell would try other RPCs
+    monkeypatch.setitem(_chain_config, "rpc_fallbacks", FALLBACKS)
+    result = _access(mocker, [])
+    assert result.exit_code == 3, result.output
+    note = [line for line in result.output.splitlines() if "Before you run" in line]
+    assert len(note) == 1, result.output
+    assert "CHAIN_RPC_URLS" in note[0]
+    assert "the environment" in note[0]
+    for text in (FALLBACK_KEY, "fb1.example.org", "fb2.example.org"):
+        assert text not in result.output
+
+    result, data = _access_json(mocker, [])
+    assert "CHAIN_RPC_URLS" in data["wait_command_note"]
+    assert "--chain-rpc" not in data["wait_command"]
+    for text in (FALLBACK_KEY, "fb1.example.org", "fb2.example.org"):
+        assert text not in result.stdout
+
+
+def test_fallback_rpc_urls_from_settings_file_name_the_file(mocker, monkeypatch, tmp_path):
+    settings = tmp_path / "settings"  # never created or read: only its path is named
+    monkeypatch.setitem(_chain_config, "rpc_fallbacks", FALLBACKS)
+    monkeypatch.setattr(config, "DOTENV_PATH", str(settings))
+    monkeypatch.setattr(config, "DOTENV_CHAIN_SETTINGS", ["CHAIN_RPC_URLS"])
+    result, data = _access_json(mocker, [])
+    assert "CHAIN_RPC_URLS" in data["wait_command_note"]
+    assert f"the settings file {settings}" in data["wait_command_note"]
+    assert FALLBACK_KEY not in result.stdout
+
+
 def test_chain_name_that_chain_option_does_not_accept_is_named_in_the_note(mocker, monkeypatch):
     monkeypatch.setitem(_chain_config, "chain", "localhost")
     monkeypatch.setitem(_chain_config, "rpc_url", RPC_PLAIN)
@@ -317,6 +363,26 @@ def test_notice_names_chain_settings_on_their_own_line(mocker, monkeypatch, tmp_
     lines = result.output.splitlines()
     assert "Payment settings taken from that file: X402_ENABLED" in lines
     assert "Chain settings taken from that file: CHAIN_NAME, CHAIN_RPC_URL" in lines
+
+
+@pytest.mark.parametrize("args, listed", [
+    (["--chain", "base-sepolia"], "CHAIN_RPC_URL, CHAIN_CONTRACT"),
+    (["--chain-rpc", RPC_PLAIN], "CHAIN_NAME, CHAIN_CONTRACT"),
+])
+def test_notice_leaves_out_a_setting_that_an_option_replaces(mocker, monkeypatch, tmp_path, args, listed):
+    monkeypatch.setattr(config, "DOTENV_PATH", str(tmp_path / "settings"))
+    monkeypatch.setattr(config, "DOTENV_CHAIN_SETTINGS", ["CHAIN_NAME", "CHAIN_RPC_URL", "CHAIN_CONTRACT"])
+
+    result = _access(mocker, args)
+
+    assert f"Chain settings taken from that file: {listed}" in result.output.splitlines()
+
+
+def test_no_chain_notice_when_options_replace_every_chain_setting(mocker, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DOTENV_PATH", str(tmp_path / "settings"))
+    monkeypatch.setattr(config, "DOTENV_CHAIN_SETTINGS", ["CHAIN_NAME", "CHAIN_RPC_URL"])
+    result = _access(mocker, ["--chain", "base", "--chain-rpc", RPC_PLAIN])
+    assert "Chain settings taken" not in result.output
 
 
 def test_no_chain_notice_without_chain_settings(mocker, monkeypatch, tmp_path):
