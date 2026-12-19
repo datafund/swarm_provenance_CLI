@@ -1,4 +1,4 @@
-"""The live check script's safety rules, without any payment or network call (#249)."""
+"""The live check script's safety rules and its payment report, without any payment or network call (#249, #283)."""
 
 import importlib.util
 from pathlib import Path
@@ -10,6 +10,16 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "x402_live_check.p
 FAKE_KEY = "0x" + "11" * 32  # not a real key; never used to sign here
 TX_V2 = "0x" + "aa" * 32
 TX_V1 = "0x" + "bb" * 32
+ADDRESS = "0x" + "cc" * 20  # stands for the wallet address; must never be printed
+BATCH = "ab" * 32
+
+
+class Made(list):
+    """The settings of each GatewayClient made, in order; .clients holds the clients."""
+
+    def __init__(self):
+        super().__init__()
+        self.clients = []
 
 
 @pytest.fixture
@@ -29,8 +39,12 @@ def key_file(tmp_path):
 
 @pytest.fixture
 def fake_gateway(live_check, monkeypatch):
-    """GatewayClient stand-in: records the settings, pays nothing."""
-    made = []
+    """GatewayClient stand-in: records the settings, pays nothing.
+
+    Each step pays once with a settlement transaction; the bought stamp is
+    usable at once, and the wait between stamp checks is 0 s.
+    """
+    made = Made()
 
     def make(**kwargs):
         client = MagicMock()
@@ -38,20 +52,23 @@ def fake_gateway(live_check, monkeypatch):
             network=kwargs["x402_network"], protocol=kwargs["x402_protocol"])
         hook = kwargs["x402_on_payment_sent"]
 
-        def acquire(size=None):
-            hook({"transaction": TX_V2, "payer": "0x" + "cc" * 20})
-            return MagicMock(success=True, batch_id="ab" * 32)
+        def purchase(size=None, **_):
+            hook({"transaction": TX_V2, "payer": ADDRESS})
+            return BATCH
 
         def upload(data, stamp_id, content_type=None):
-            hook({"transaction": TX_V1, "payer": "0x" + "cc" * 20})
+            hook({"transaction": TX_V1, "payer": ADDRESS})
             return "ef" * 32
 
-        client.acquire_stamp_from_pool.side_effect = acquire
+        client.purchase_stamp.side_effect = purchase
+        client.get_stamp.return_value = MagicMock(usable=True)
         client.upload_data.side_effect = upload
         made.append(kwargs)
+        made.clients.append(client)
         return client
 
     monkeypatch.setattr(live_check, "GatewayClient", make)
+    monkeypatch.setattr(live_check, "STAMP_CHECK_INTERVAL", 0)
     return made
 
 
@@ -95,11 +112,132 @@ def test_pays_v2_then_v1_capped_on_base_sepolia(live_check, fake_gateway, key_fi
 
     out = capsys.readouterr()
     assert out.out.splitlines() == [
-        f"v2 (pool acquire): paid; transactions: {TX_V2}",
+        f"v2 (stamp purchase): paid; transactions: {TX_V2}",
         f"v1 (upload): paid; transactions: {TX_V1}",
     ]
     assert FAKE_KEY not in out.out + out.err
     assert "cc" * 20 not in out.out + out.err  # never the wallet address
+
+
+def test_v2_step_buys_a_stamp_and_v1_uploads_on_it(live_check, fake_gateway, key_file):
+    """The v2 step uses a route that always charges, not the pool (#283)."""
+    assert live_check.main([key_file]) == 0
+    v2_client, v1_client = fake_gateway.clients
+    v2_client.purchase_stamp.assert_called_once_with(size="small")
+    v2_client.acquire_stamp_from_pool.assert_not_called()
+    v1_client.upload_data.assert_called_once()
+    assert v1_client.upload_data.call_args.args[1] == BATCH
+
+
+def test_max_pay_is_the_cap_of_both_payments(live_check, fake_gateway, key_file):
+    assert live_check.main([key_file, "--max-pay", "0.05"]) == 0
+    assert [settings["x402_max_auto_pay_usd"] for settings in fake_gateway] == ["0.05", "0.05"]
+    assert all("x402_payment_callback" not in settings for settings in fake_gateway)
+
+
+def _with(live_check, monkeypatch, change):
+    """Wrap the fake GatewayClient: change(client, hook) adjusts each client made."""
+    original = live_check.GatewayClient
+
+    def make(**kwargs):
+        client = original(**kwargs)
+        change(client, kwargs["x402_on_payment_sent"], kwargs["x402_protocol"])
+        return client
+
+    monkeypatch.setattr(live_check, "GatewayClient", make)
+
+
+def test_success_without_payment_is_not_paid(live_check, fake_gateway, key_file, monkeypatch, capsys):
+    """A step that succeeds without sending a payment is a failure, never "paid" (#283)."""
+    def unpaid(client, hook, protocol):
+        if protocol == "v2":
+            client.purchase_stamp.side_effect = lambda size=None, **_: BATCH
+
+    _with(live_check, monkeypatch, unpaid)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "v2 (stamp purchase): failed (no payment requested)"
+    assert out[1] == f"v1 (upload): paid; transactions: {TX_V1}"
+
+
+def test_payment_without_settlement_transaction_is_not_paid(live_check, fake_gateway, key_file,
+                                                            monkeypatch, capsys):
+    """A payment sent without a settlement transaction is not reported as paid (#283)."""
+    def no_transaction(client, hook, protocol):
+        if protocol == "v1":
+            def upload(data, stamp_id, content_type=None):
+                hook({"transaction": None, "payer": ADDRESS})
+                return "ef" * 32
+            client.upload_data.side_effect = upload
+
+    _with(live_check, monkeypatch, no_transaction)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"v2 (stamp purchase): paid; transactions: {TX_V2}"
+    assert out[1] == ("v1 (upload): failed (payment sent; no settlement transaction reported); "
+                      "transactions: none reported")
+
+
+def test_one_payment_without_transaction_among_several_is_not_paid(live_check, fake_gateway, key_file,
+                                                                   monkeypatch, capsys):
+    def two_payments(client, hook, protocol):
+        if protocol == "v2":
+            def purchase(size=None, **_):
+                hook({"transaction": TX_V2, "payer": ADDRESS})
+                hook({"transaction": None, "payer": ADDRESS})
+                return BATCH
+            client.purchase_stamp.side_effect = purchase
+
+    _with(live_check, monkeypatch, two_payments)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == ("v2 (stamp purchase): failed (payment sent; no settlement transaction reported); "
+                      f"transactions: {TX_V2}, none reported")
+
+
+def test_v1_waits_until_the_bought_stamp_is_usable(live_check, fake_gateway, key_file, monkeypatch, capsys):
+    states = [MagicMock(usable=False), None, MagicMock(usable=None), MagicMock(usable=True)]
+
+    def slow_stamp(client, hook, protocol):
+        client.get_stamp.side_effect = lambda stamp_id, **_: states.pop(0)
+
+    _with(live_check, monkeypatch, slow_stamp)
+    assert live_check.main([key_file]) == 0
+    assert states == []
+    assert fake_gateway.clients[1].upload_data.call_args.args[1] == BATCH
+
+
+def test_v1_fails_when_the_bought_stamp_never_becomes_usable(live_check, fake_gateway, key_file,
+                                                             monkeypatch, capsys):
+    def never_usable(client, hook, protocol):
+        client.get_stamp.return_value = MagicMock(usable=False)
+
+    _with(live_check, monkeypatch, never_usable)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == "v1 (upload): failed (stamp not usable)"
+    assert all(not c.upload_data.called for c in fake_gateway.clients)
+    assert sum(c.get_stamp.call_count for c in fake_gateway.clients) == live_check.STAMP_CHECKS
+
+
+def test_stamp_check_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeypatch, capsys):
+    def failing_check(client, hook, protocol):
+        client.get_stamp.side_effect = RuntimeError(f"payer {ADDRESS} key {FAKE_KEY}")
+
+    _with(live_check, monkeypatch, failing_check)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr()
+    assert "v1 (upload): failed (RuntimeError)" in out.out
+    assert ADDRESS not in out.out + out.err and FAKE_KEY not in out.out + out.err
+
+
+def test_stamp_id_skips_the_wait(live_check, fake_gateway, key_file):
+    stamp = "cd" * 32
+    assert live_check.main([key_file, "--stamp-id", stamp]) == 0
+    v2_client, v1_client = fake_gateway.clients
+    v2_client.purchase_stamp.assert_called_once()  # the v2 payment is still made
+    assert not v2_client.get_stamp.called and not v1_client.get_stamp.called
+    assert v1_client.upload_data.call_args.args[1] == stamp
 
 
 def test_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeypatch, capsys):
@@ -107,15 +245,31 @@ def test_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeyp
 
     def failing(**kwargs):
         client = original(**kwargs)
-        client.acquire_stamp_from_pool.side_effect = RuntimeError("payer 0x" + "cc" * 20)
+        client.purchase_stamp.side_effect = RuntimeError("payer 0x" + "cc" * 20)
         return client
 
     monkeypatch.setattr(live_check, "GatewayClient", failing)
     assert live_check.main([key_file]) == 1
     out = capsys.readouterr().out
-    assert "v2 (pool acquire): failed (RuntimeError)" in out
+    assert "v2 (stamp purchase): failed (RuntimeError)" in out
     assert "v1 (upload): skipped" in out
     assert "cc" * 20 not in out
+
+
+def test_v1_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeypatch, capsys):
+    """An error that names the payer or holds the key is shown by its type, in either step."""
+    def failing_upload(client, hook, protocol):
+        if protocol == "v1":
+            def upload(data, stamp_id, content_type=None):
+                hook({"transaction": TX_V1, "payer": ADDRESS})
+                raise ValueError(f"payer {ADDRESS} key {FAKE_KEY}")
+            client.upload_data.side_effect = upload
+
+    _with(live_check, monkeypatch, failing_upload)
+    assert live_check.main([key_file]) == 1
+    out = capsys.readouterr()
+    assert out.out.splitlines()[1] == f"v1 (upload): failed (ValueError); transactions: {TX_V1}"
+    assert ADDRESS not in out.out + out.err and FAKE_KEY not in out.out + out.err
 
 
 def test_refuses_a_client_not_on_base_sepolia(live_check, monkeypatch, key_file, capsys):
@@ -123,7 +277,21 @@ def test_refuses_a_client_not_on_base_sepolia(live_check, monkeypatch, key_file,
     client._get_x402_client.return_value = MagicMock(network="base", protocol="v2")
     monkeypatch.setattr(live_check, "GatewayClient", lambda **kwargs: client)
     assert "base-sepolia" in _refused(live_check, [key_file], capsys)
+    client.purchase_stamp.assert_not_called()
     client.acquire_stamp_from_pool.assert_not_called()
+
+
+@pytest.mark.parametrize("network,protocol", [("base", "v1"), ("base-sepolia", "v2")])
+def test_refuses_a_v1_client_not_on_base_sepolia_v1(live_check, fake_gateway, key_file, monkeypatch,
+                                                    capsys, network, protocol):
+    """The check is made for the second client too, before its payment is sent."""
+    def wrong_v1(client, hook, made_protocol):
+        if made_protocol == "v1":
+            client._get_x402_client.return_value = MagicMock(network=network, protocol=protocol)
+
+    _with(live_check, monkeypatch, wrong_v1)
+    assert "base-sepolia" in _refused(live_check, [key_file], capsys)
+    assert not fake_gateway.clients[1].upload_data.called
 
 
 def test_empty_key_file_is_refused(live_check, fake_gateway, tmp_path, capsys):

@@ -21,22 +21,34 @@ Usage:
                    (default 0.10). A larger payment request is refused
                    before anything is signed.
     --stamp-id     A usable stamp on the gateway for the v1 upload. Without
-                   it, the stamp the v2 step takes from the pool is used.
+                   it, the script waits until the stamp that the v2 step
+                   bought is usable (up to 10 minutes), and uploads on it.
 
 What it does:
 
-1. x402 v2 (protocol v2, PAYMENT-SIGNATURE): POST /api/v1/pool/acquire,
-   which takes a small stamp from the gateway's pool.
+1. x402 v2 (protocol v2, PAYMENT-SIGNATURE): POST /api/v1/stamps/, which
+   buys a small stamp. This route always asks for a payment when x402 is on.
+   The pool (POST /api/v1/pool/acquire) is not used: payment there is
+   optional, and on a test network the gateway hands out pool stamps for
+   free and never asks for one (#283).
 2. x402 v1 (protocol v1, X-PAYMENT): POST /api/v1/data/ with 32 bytes,
    on that stamp (or --stamp-id).
 
+A step is reported as "paid" only when it succeeded, the client sent a
+signed payment that the gateway accepted, and the gateway reported a
+settlement transaction for every payment sent. A step that succeeded without
+a payment reports "failed (no payment requested)"; a payment without a
+settlement transaction reports "failed (payment sent; no settlement
+transaction reported)". Both count as failures: the script exists to prove
+that a payment was made.
+
 The network is always base-sepolia. The script prints, for each step, only
-the outcome and the settlement transaction hash. It never prints the key or
+the outcome and the settlement transaction hashes. It never prints the key or
 the wallet address. An error is shown by its type only, because messages can
 name the payer.
 
 Needs only this package with its x402 extra: pip install -e .[x402]
-Exit code: 0 when both payments succeeded, 1 otherwise, 2 when it refuses to run
+Exit code: 0 when both steps were paid and settled, 1 otherwise, 2 when it refuses to run
 (bad arguments, the production gateway or plain http, a limit above 0.10, an
 empty or unreadable key file, or a client not set to base-sepolia), with the
 reason on stderr.
@@ -45,6 +57,7 @@ reason on stderr.
 import argparse
 import os
 import sys
+import time
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
@@ -60,6 +73,9 @@ from swarm_provenance_cli.core.x402_client import (  # noqa: E402
 
 NETWORK = "base-sepolia"
 MAX_PAY_LIMIT = Decimal("0.10")
+# A bought stamp takes about a minute to become usable: check every 10 s, up to 10 minutes.
+STAMP_CHECKS = 60
+STAMP_CHECK_INTERVAL = 10
 
 
 def _refuse(message):
@@ -127,10 +143,45 @@ def _client(gateway_url, key, protocol, max_pay, sent):
     return client
 
 
-def _report(label, ok, sent, error=None):
-    transactions = [p.get("transaction") or "none reported" for p in sent]
-    outcome = "paid" if ok else f"failed ({type(error).__name__})" if error else "failed"
-    print(f"{label}: {outcome}; transactions: {', '.join(transactions) if transactions else 'none'}")
+def _report(label, ok, sent, error=None, reason=None):
+    """Print the step's outcome; True only when a payment was sent and settled (#283).
+
+    sent holds what the x402_on_payment_sent hook got: one entry for each
+    signed payment that the gateway accepted and charged to this step, with
+    the settlement transaction from X-Payment-Transaction or the payment
+    receipt (PAYMENT-RESPONSE for v2, X-PAYMENT-RESPONSE for v1).
+    """
+    transactions = [p.get("transaction") for p in sent]
+    paid = False
+    if error is not None:
+        outcome = f"failed ({type(error).__name__})"
+    elif reason:
+        outcome = f"failed ({reason})"
+    elif not ok:
+        outcome = "failed"
+    elif not sent:
+        outcome = "failed (no payment requested)"
+    elif not all(transactions):
+        outcome = "failed (payment sent; no settlement transaction reported)"
+    else:
+        outcome, paid = "paid", True
+    line = f"{label}: {outcome}"
+    if sent:
+        line += "; transactions: " + ", ".join(t or "none reported" for t in transactions)
+    print(line)
+    return paid
+
+
+def _wait_until_usable(client, stamp_id):
+    """True once the gateway says the stamp is usable; False after STAMP_CHECKS checks."""
+    for check in range(STAMP_CHECKS):
+        if check:
+            time.sleep(STAMP_CHECK_INTERVAL)
+        stamp = client.get_stamp(stamp_id)
+        # Only the usable flag decides; the gateway may send it as null
+        if stamp is not None and stamp.usable is True:
+            return True
+    return False
 
 
 def main(argv=None):
@@ -146,34 +197,33 @@ def main(argv=None):
     key = _read_key(args.key_file)
     results = []
 
-    # 1. x402 v2: take a small stamp from the pool.
+    # 1. x402 v2: buy a small stamp. Not the pool: on a test network it is
+    # free and never asks for a payment (#283).
     sent = []
-    stamp_id = args.stamp_id
+    bought = None
     try:
-        acquired = _client(gateway_url, key, "v2", max_pay, sent).acquire_stamp_from_pool(size="small")
-        ok = bool(acquired.success and acquired.batch_id)
-        stamp_id = stamp_id or (acquired.batch_id if ok else None)
-        _report("v2 (pool acquire)", ok, sent)
+        bought = _client(gateway_url, key, "v2", max_pay, sent).purchase_stamp(size="small")
+        results.append(_report("v2 (stamp purchase)", bool(bought), sent))
     except Exception as e:  # report the type only: messages can name the payer
-        ok = False
-        _report("v2 (pool acquire)", ok, sent, e)
-    results.append(ok)
+        results.append(_report("v2 (stamp purchase)", False, sent, e))
 
-    # 2. x402 v1: upload 32 bytes on that stamp.
+    # 2. x402 v1: upload 32 bytes on that stamp (or --stamp-id).
     sent = []
+    stamp_id = args.stamp_id or bought
     if not stamp_id:
         print("v1 (upload): skipped; no stamp (pass --stamp-id)")
         results.append(False)
     else:
         try:
-            reference = _client(gateway_url, key, "v1", max_pay, sent).upload_data(
-                os.urandom(32), stamp_id, content_type="application/octet-stream")
-            ok = bool(reference)
-            _report("v1 (upload)", ok, sent)
+            client = _client(gateway_url, key, "v1", max_pay, sent)
+            if not args.stamp_id and not _wait_until_usable(client, stamp_id):
+                results.append(_report("v1 (upload)", False, sent, reason="stamp not usable"))
+            else:
+                reference = client.upload_data(
+                    os.urandom(32), stamp_id, content_type="application/octet-stream")
+                results.append(_report("v1 (upload)", bool(reference), sent))
         except Exception as e:
-            ok = False
-            _report("v1 (upload)", ok, sent, e)
-        results.append(ok)
+            results.append(_report("v1 (upload)", False, sent, e))
 
     return 0 if all(results) else 1
 
