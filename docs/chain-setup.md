@@ -314,8 +314,9 @@ An error document has an `error` code and a `message`, and some codes add fields
 | `configuration_error` | The chain settings are not valid, for example an unsupported `CHAIN_NAME`, an invalid `CHAIN_CONTRACT` or `CHAIN_DEPLOY_BLOCK`, a deploy block later than the chain head, or no contract code at the contract address on any RPC | |
 | `invalid_gas_limit` | A chain write would use a `CHAIN_GAS_LIMIT` that is not a whole number of at least 21000 | |
 | `missing_dependencies` | The blockchain extras are not installed | `install` |
-| `connection_failed` | No RPC can be reached | `rpc_url` (redacted) |
+| `connection_failed` | No RPC can be reached | `rpc_url` (redacted; omitted in composite step `error` objects) |
 | `not_registered` | The data hash (or Swarm reference) has no on-chain record | `data_hash` or `storage_ref` |
+| `not_active` | `chain protect`: the original hash status is not `ACTIVE` | `status` |
 | `already_registered` | `chain anchor`: the hash is already anchored | `data_hash`, `owner`, `timestamp`, `data_type` |
 | `transaction_failed` | The transaction reverted or could not be sent | `tx_hash` |
 | `insufficient_funds` | The wallet cannot pay the gas | `wallet_address`, `balance_eth`, `estimated_cost_eth`, `chain` |
