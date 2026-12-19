@@ -188,6 +188,8 @@ DEFAULT_POSTAGE_DURATION_HOURS=25    # Stamp validity in hours (gateway only, mi
 DEFAULT_POSTAGE_AMOUNT=1000000000    # Legacy: for local backend
 ```
 
+The gateway URL (`PROVENANCE_GATEWAY_URL` or `--gateway-url`) can have a path and a query, for example `https://gw.example.org/prefix/key?token=abc`. Every request goes under the full path (`https://gw.example.org/prefix/key/api/v1/...`), with or without a trailing slash, and carries the query: the request's own parameters come first, then the parameters of the gateway URL. When both have a parameter of the same name, the CLI sends the request's value and leaves out the gateway URL's. A fragment (`#...`) is not sent. The CLI never prints the path or the query of the gateway URL (they can hold a key); it shows `https://gw.example.org/…` instead.
+
 ## Free tier mode (optional)
 
 For development and testing, use the gateway free tier — no wallet or payment configuration needed. Rate-limited to 3 requests/minute.
