@@ -8963,7 +8963,7 @@ class TestSendOutcomeUnknown:
         assert self.STEP_EXPLORER in result.output
         assert "connection reset" in result.output
         # Exit 3: the resume command is printed (#240 review 3)
-        assert f"Wait for it: swarm-prov-upload chain wait {self.STEP_TX} --event DataAccessed" in result.output
+        assert f"Wait for it: swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event DataAccessed" in result.output
 
     def test_single_command_text_without_explorer(self, mocker):
         """Without an explorer (a local chain), the check is done with chain get."""
@@ -8999,7 +8999,7 @@ class TestSendOutcomeUnknown:
         assert output["explorer_url"] == self.STEP_EXPLORER
         assert output["reason"] == "connection reset"
         assert "emitted_count" not in output
-        assert output["wait_command"] == f"swarm-prov-upload chain wait {self.STEP_TX} --event DataAccessed"
+        assert output["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event DataAccessed"
 
     def test_wait_command_with_count_and_without_hash(self, mocker):
         error = self._error("DataRegistered")
@@ -9048,7 +9048,7 @@ class TestSendOutcomeUnknown:
         assert "Failed to restrict original. Outcome unknown" in result.output
         assert self.STEP_TX in result.output
         assert transform_tx in result.output
-        assert f"Wait for it: swarm-prov-upload chain wait {self.STEP_TX} --event DataStatusChanged" in result.output
+        assert f"Wait for it: swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event DataStatusChanged" in result.output
 
         result = runner.invoke(app, args + ["--json"])
         assert result.exit_code == 3, result.output  # may still be mined (#167)
@@ -9058,7 +9058,7 @@ class TestSendOutcomeUnknown:
         assert output["unconfirmed"]["error"] == "outcome_unknown"
         assert output["unconfirmed"]["tx_hash"] == self.STEP_TX
         assert output["unconfirmed"]["wait_command"] == (
-            f"swarm-prov-upload chain wait {self.STEP_TX} --event DataStatusChanged"
+            f"swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event DataStatusChanged"
         )
         assert "error" not in output
 
@@ -9684,7 +9684,7 @@ class TestReceiptTimeoutAndReplaced:
         assert "chain wait again is safe" not in result.output
         assert self.STEP_TX in result.output
         assert self.STEP_EXPLORER in result.output
-        assert f"swarm-prov-upload chain wait {self.STEP_TX} --event {event}" in result.output
+        assert f"swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event {event}" in result.output
         assert "--count" not in result.output
 
     @pytest.mark.parametrize("method,args,event", WRITES, ids=[w[0] for w in WRITES])
@@ -9701,7 +9701,7 @@ class TestReceiptTimeoutAndReplaced:
         assert output["event"] == event
         assert output["expected_count"] == 1
         assert output["timeout"] == 120
-        assert output["wait_command"] == f"swarm-prov-upload chain wait {self.STEP_TX} --event {event}"
+        assert output["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event {event}"
 
     @pytest.mark.parametrize("method,args,event", WRITES, ids=[w[0] for w in WRITES])
     def test_write_replaced(self, mocker, method, args, event):
@@ -9733,14 +9733,14 @@ class TestReceiptTimeoutAndReplaced:
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
-        assert f"swarm-prov-upload chain wait {self.STEP_TX} --event DataRegistered --count 3" in result.output
+        assert f"swarm-prov-upload --chain base-sepolia chain wait {self.STEP_TX} --event DataRegistered --count 3" in result.output
 
     def test_timeout_command_adds_0x_prefix(self, mocker):
         self._client(mocker, "access", self._timeout(tx_hash="e5" * 32))
 
         result = runner.invoke(app, ["chain", "access", DUMMY_SWARM_REF])
 
-        assert f"swarm-prov-upload chain wait 0x{'e5' * 32} --event DataAccessed" in result.output
+        assert f"swarm-prov-upload --chain base-sepolia chain wait 0x{'e5' * 32} --event DataAccessed" in result.output
 
     PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--description", "d"]
     TRANSFORM = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--description", "d", "--restrict-original"]
@@ -9957,7 +9957,7 @@ class TestChainWait:
         # chain wait was only given the hash: it does not know that it was sent
         assert "may have been sent" in result.output
         assert "The transaction was sent" not in result.output
-        assert f"swarm-prov-upload chain wait {self.TX} --event DataRegistered" in result.output
+        assert f"swarm-prov-upload --chain base-sepolia chain wait {self.TX} --event DataRegistered" in result.output
 
         result = runner.invoke(app, ["chain", "wait", self.TX, "--json"])
         assert result.exit_code == 3, result.output
@@ -10015,7 +10015,7 @@ class TestChainWait:
         assert result.exit_code == 3, result.output
         assert "Cannot connect to chain" in result.output
         assert "may still be pending" in result.output
-        assert f"swarm-prov-upload chain wait {self.TX}" in result.output
+        assert f"swarm-prov-upload --chain base-sepolia chain wait {self.TX}" in result.output
         assert RPC_KEY not in result.output
 
     def test_connection_error_json(self, mocker):
@@ -10033,7 +10033,7 @@ class TestChainWait:
         assert output["error"] == "connection_failed"
         assert output["tx_hash"] == self.TX
         assert output["explorer_url"] == self.EXPLORER
-        assert output["wait_command"] == f"swarm-prov-upload chain wait {self.TX}"
+        assert output["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {self.TX}"
         assert RPC_KEY not in result.stdout
 
     def test_connection_error_json_wait_command_with_event(self, mocker):
@@ -10045,7 +10045,7 @@ class TestChainWait:
 
         assert result.exit_code == 3, result.output
         assert json.loads(result.stdout)["wait_command"] == (
-            f"swarm-prov-upload chain wait {self.TX} --event DataRegistered --count 2"
+            f"swarm-prov-upload --chain base-sepolia chain wait {self.TX} --event DataRegistered --count 2"
         )
 
     @pytest.mark.parametrize("error_name,error_key", [
@@ -11709,7 +11709,7 @@ class TestOutcomeUnknownAfterTheSend:
         assert "Outcome unknown" in result.stderr
         # Not "was sent": after "nonce too low" it may not have been
         assert "The transaction may have been sent, and it is not known whether it was mined." in result.stderr
-        assert f"Wait for it: swarm-prov-upload chain wait {self.SENT} --event DataRegistered" in result.stderr
+        assert f"Wait for it: swarm-prov-upload --chain base-sepolia chain wait {self.SENT} --event DataRegistered" in result.stderr
         assert "limit exceeded" in result.stderr
         web3.eth.send_raw_transaction.assert_called_once()
 
@@ -11730,7 +11730,7 @@ class TestOutcomeUnknownAfterTheSend:
         assert data["error"] == "outcome_unknown"
         assert data["tx_hash"] in (self.SENT, self.SENT[2:])
         assert data["reason"] == "limit exceeded"
-        assert data["wait_command"] == f"swarm-prov-upload chain wait {self.SENT} --event DataRegistered"
+        assert data["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {self.SENT} --event DataRegistered"
         web3.eth.send_raw_transaction.assert_called_once()
 
     def test_chain_wait_rpc_error_json(self, real_web3_errors, mock_chain_deps):
@@ -11751,7 +11751,7 @@ class TestOutcomeUnknownAfterTheSend:
         assert data["error"] == "outcome_unknown"
         assert data["tx_hash"] == self.SENT
         assert data["reason"] == "limit exceeded"
-        assert data["wait_command"] == f"swarm-prov-upload chain wait {self.SENT} --event DataRegistered"
+        assert data["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {self.SENT} --event DataRegistered"
 
     def test_duplicate_send_json(self, real_web3_errors, mock_chain_deps, not_registered):
         """#229: the send answered "already known": the hash is the signed transaction's."""
@@ -11773,7 +11773,7 @@ class TestOutcomeUnknownAfterTheSend:
         assert data["error"] == "outcome_unknown"
         assert data["tx_hash"] in (signed, signed[2:])
         assert data["reason"] == "already known"
-        assert data["wait_command"] == f"swarm-prov-upload chain wait {signed} --event DataRegistered"
+        assert data["wait_command"] == f"swarm-prov-upload --chain base-sepolia chain wait {signed} --event DataRegistered"
         web3.eth.send_raw_transaction.assert_called_once()
         web3.eth.wait_for_transaction_receipt.assert_not_called()
 

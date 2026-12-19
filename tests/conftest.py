@@ -17,6 +17,7 @@ def _no_dotenv_notice(monkeypatch):
 
     monkeypatch.setattr(config, "DOTENV_PATH", None)
     monkeypatch.setattr(config, "DOTENV_PAYMENT_SETTINGS", [])
+    monkeypatch.setattr(config, "DOTENV_CHAIN_SETTINGS", [])
 
 
 @pytest.fixture(autouse=True)
