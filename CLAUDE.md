@@ -199,6 +199,7 @@ swarm-prov-upload download <hash>                       # Download with signatur
 swarm-prov-upload download <hash> --no-verify           # Skip signature verification
 swarm-prov-upload download <hash> --require-signature   # Also fail when unsigned (--strict is an alias)
 swarm-prov-upload download <hash> --notary-address 0x.. # Pin the expected notary (or NOTARY_ADDRESS)
+swarm-prov-upload download <hash> --raw                 # Save the fetched bytes unchanged, unverified (content without a wrapper, #317)
 
 # Chain commands (optional, requires blockchain dependencies)
 swarm-prov-upload chain balance                                              # Wallet balance and chain info
