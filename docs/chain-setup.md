@@ -319,7 +319,7 @@ An error document has an `error` code and a `message`, and some codes add fields
 | `already_registered` | `chain anchor`: the hash is already anchored | `data_hash`, `owner`, `timestamp`, `data_type` |
 | `transaction_failed` | The transaction reverted or could not be sent | `tx_hash` |
 | `insufficient_funds` | The wallet cannot pay the gas | `wallet_address`, `balance_eth`, `estimated_cost_eth`, `chain` |
-| `receipt_timeout`, `outcome_unknown` | The transaction may still be mined (exit 3) | `tx_hash`, `wait_command` |
+| `receipt_timeout`, `outcome_unknown` | The transaction may still be mined (exit 3) | `tx_hash`, `wait_command`, `wait_command_note` |
 | `replaced`, `not_recorded`, `not_verified` | The transaction is not confirmed as recorded | `tx_hash`, `explorer_url` |
 | `not_found` | `chain wait`: the RPC does not know the transaction | `tx_hash` |
 | `chain_error` | Any other chain error | |
@@ -432,11 +432,13 @@ If the connection fails before the transaction is sent, the CLI prints "Cannot c
 
 ### "Not confirmed yet"
 
-The transaction was sent, but no receipt arrived within 120 seconds. The transaction may still be mined, so do not run the write again. The CLI prints the transaction hash, the explorer link and the command that waits for the transaction, and exits 3. With `--json`, it prints `{"error": "receipt_timeout", "tx_hash": ..., "event": ..., "expected_count": ..., "timeout": 120, "wait_command": "swarm-prov-upload chain wait 0x... --event ...", ...}`. To wait again, run the printed command, for example:
+The transaction was sent, but no receipt arrived within 120 seconds. The transaction may still be mined, so do not run the write again. The CLI prints the transaction hash, the explorer link and the command that waits for the transaction, and exits 3. With `--json`, it prints `{"error": "receipt_timeout", "tx_hash": ..., "event": ..., "expected_count": ..., "timeout": 120, "wait_command": "swarm-prov-upload --chain base-sepolia chain wait 0x... --event ...", "wait_command_note": null, ...}`. To wait again, run the printed command, for example:
 
 ```bash
-swarm-prov-upload chain wait 0x<tx hash> --event DataRegistered
+swarm-prov-upload --chain base-sepolia chain wait 0x<tx hash> --event DataRegistered
 ```
+
+The command includes `--chain`, and `--chain-rpc` when the RPC URL is safe to print. When a setting cannot go into the command (an RPC URL with a path, query or credentials, fallback RPC URLs in `CHAIN_RPC_URLS`, a `CHAIN_CONTRACT` other than the preset, or a chain that `--chain` does not accept), a note after it (`wait_command_note` in JSON) says which environment variable to set first. See [Chain workflows](chain-workflows.md) for details.
 
 `chain wait` sends nothing and needs no wallet key, so running it again after its own timeout is safe. Use `--count N` for a batch write, and `--timeout SECONDS` to wait longer than 120 seconds. It exits 0 when the transaction is confirmed (with `--event`, when the contract emitted the events), 1 when it reverted, was not recorded, was replaced or is not found, and 3 when it is still pending (`receipt_timeout`), when the RPC answered the receipt lookup with an error (`outcome_unknown`), or when no RPC can be reached (with `--json`, `{"error": "connection_failed", ...}`).
 

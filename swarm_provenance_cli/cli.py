@@ -10,6 +10,7 @@ import sys
 import time
 import json
 import re
+import shlex
 import uuid
 import warnings
 
@@ -347,6 +348,13 @@ _chain_config = {
     "deploy_block": config.CHAIN_DEPLOY_BLOCK,
     "gas_limit_error": config.CHAIN_GAS_LIMIT_ERROR,
 }
+
+# Which chain settings this command got from a global option (reset in
+# main()). The printed chain wait command names where each setting came from (#290).
+_chain_options_given = {"chain": False, "rpc_url": False}
+
+# The values the global --chain option accepts
+CHAIN_OPTION_VALUES = ("base-sepolia", "base")
 
 
 def _check_gas_limit_setting() -> None:
@@ -3541,17 +3549,114 @@ def _unconfirmed_exit_code(e: Exception) -> int:
     return 1
 
 
+# An RPC URL that redact_url leaves whole: scheme, plain host or IP literal,
+# optional port. Only such a URL is printed in a chain wait command (#290).
+_PRINTABLE_RPC_URL_RE = re.compile(
+    r"[a-z][a-z0-9+.-]*://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?/?"
+)
+_CONTRACT_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+
+
+def _printable_rpc_url(url: Optional[str]) -> Optional[str]:
+    """The RPC URL as it can be printed in a command, or None when it can hold a secret.
+
+    A URL with a path, query, fragment or user:password can hold a provider
+    key, and its redacted form would not reach the same endpoint, so it is
+    never printed.
+    """
+    shown = redact_url(url) if url else None
+    if not shown or REDACTED in shown or not _PRINTABLE_RPC_URL_RE.fullmatch(shown):
+        return None
+    return shown
+
+
+def _chain_setting_source(name: str, option: Optional[str] = None) -> str:
+    """Where the chain setting `name` of this command came from: an option, a .env file or the environment."""
+    if option and _chain_options_given.get("rpc_url" if option == "--chain-rpc" else "chain"):
+        return option
+    if name in (getattr(config, "DOTENV_CHAIN_SETTINGS", None) or []) and config.DOTENV_PATH:
+        return f"the settings file {_sanitize_gateway_text(config.DOTENV_PATH, limit=500)}"
+    return "the environment"
+
+
+def _wait_command_parts(tx_hash: Optional[str], event_name: Optional[str] = None,
+                        expected_count: Optional[int] = None):
+    """The `chain wait` command that resumes a wait, and a note on what to set before it runs (#290).
+
+    The command repeats the chain settings of this command as global
+    options, so it checks the same chain in a new shell or another folder
+    (a settings file there can still set the RPC URLs or the contract):
+    --chain always, when the chain is one that --chain accepts, and
+    --chain-rpc when a custom RPC URL is set and can be printed. A setting
+    that no option can carry (an RPC URL that can hold a key, CHAIN_CONTRACT,
+    a CHAIN_NAME that --chain does not accept) is named in the note, with
+    its source; an RPC URL is never printed there.
+
+    Returns:
+        (command, note): command is None without a hash; note is None when
+        nothing must be set.
+    """
+    if not tx_hash:
+        return None, None
+    from .chain.provider import CHAIN_PRESETS
+    tx_hash = tx_hash if tx_hash.startswith("0x") else "0x" + tx_hash
+    args = ["swarm-prov-upload"]
+    to_set = []
+    chain = _chain_config.get("chain")
+    if chain in CHAIN_OPTION_VALUES:
+        args += ["--chain", chain]
+    elif chain:
+        value = f"={chain}" if chain in CHAIN_PRESETS else " to the same value"
+        to_set.append(f"CHAIN_NAME{value} (from {_chain_setting_source('CHAIN_NAME')})")
+    rpc_url = _chain_config.get("rpc_url")
+    if rpc_url:
+        shown = _printable_rpc_url(rpc_url)
+        if shown:
+            args += ["--chain-rpc", shown]
+        else:
+            to_set.append(
+                "CHAIN_RPC_URL to the RPC URL from "
+                f"{_chain_setting_source('CHAIN_RPC_URL', '--chain-rpc')} "
+                "(not shown, because it can contain a key)"
+            )
+    if _chain_config.get("rpc_fallbacks"):
+        # Explicit fallbacks replace the preset ones; they can hold keys, so only the name is shown
+        to_set.append(
+            "CHAIN_RPC_URLS to the fallback RPC URLs from "
+            f"{_chain_setting_source('CHAIN_RPC_URLS')} (not shown, because they can contain a key)"
+        )
+    contract = _chain_config.get("contract")
+    preset_contract = CHAIN_PRESETS.get(chain or "", {}).get("contract_address")
+    if contract and preset_contract and str(contract).lower() == preset_contract.lower():
+        # The preset address: a shell without CHAIN_CONTRACT uses the same contract
+        contract = None
+    if contract:
+        value = f"={contract}" if _CONTRACT_ADDRESS_RE.fullmatch(str(contract)) else " to the same address"
+        to_set.append(f"CHAIN_CONTRACT{value} (from {_chain_setting_source('CHAIN_CONTRACT')})")
+    args += ["chain", "wait", tx_hash]
+    if event_name:
+        args += ["--event", event_name]
+        if expected_count is not None and expected_count != 1:
+            args += ["--count", str(expected_count)]
+    command = " ".join(shlex.quote(arg) for arg in args)
+    note = None
+    if to_set:
+        note = "Before you run it, set these environment variables: " + "; ".join(to_set) + "."
+    return command, note
+
+
 def _wait_command(e: "exceptions.TransactionUnconfirmedError") -> Optional[str]:
     """The `chain wait` command that resumes the wait for e's transaction, or None without a hash."""
-    if not e.tx_hash:
-        return None
-    tx_hash = e.tx_hash if e.tx_hash.startswith("0x") else "0x" + e.tx_hash
-    command = f"swarm-prov-upload chain wait {tx_hash}"
-    if e.event_name:
-        command += f" --event {e.event_name}"
-        if e.expected_count is not None and e.expected_count != 1:
-            command += f" --count {e.expected_count}"
-    return command
+    return _wait_command_parts(e.tx_hash, e.event_name, e.expected_count)[0]
+
+
+def _echo_wait_command(e: "exceptions.TransactionUnconfirmedError") -> None:
+    """Print the `Wait for it:` line and, when settings must be set first, the note (#290)."""
+    command, note = _wait_command_parts(e.tx_hash, e.event_name, e.expected_count)
+    if command:
+        typer.echo(f"  Wait for it: {command}", err=True)
+        if note:
+            typer.echo(f"  {note}", err=True)
 
 
 def _replaced_cli_advice(event_name: Optional[str]) -> str:
@@ -3605,7 +3710,8 @@ def _not_recorded_json(e: "exceptions.TransactionUnconfirmedError") -> dict:
         data["timeout"] = e.timeout
     if isinstance(e, exceptions.TransactionOutcomeUnknownError):
         # Exit 3: the command that resumes the wait, or None without a hash
-        data["wait_command"] = _wait_command(e)
+        data["wait_command"], data["wait_command_note"] = _wait_command_parts(
+            e.tx_hash, e.event_name, e.expected_count)
     return data
 
 
@@ -3650,9 +3756,7 @@ def _handle_not_recorded(
             f"arrived {within}. " + advice,
             fg=typer.colors.RED, err=True,
         )
-        command = _wait_command(e)
-        if command:
-            typer.echo(f"  Wait for it: {command}", err=True)
+        _echo_wait_command(e)
     elif isinstance(e, exceptions.TransactionReplacedError):
         typer.secho(
             prefix + "Replaced. Another transaction with the same nonce from the same "
@@ -3677,9 +3781,7 @@ def _handle_not_recorded(
             "not known whether it was mined. " + check,
             fg=typer.colors.RED, err=True,
         )
-        command = _wait_command(e)
-        if command:
-            typer.echo(f"  Wait for it: {command}", err=True)
+        _echo_wait_command(e)
         typer.echo(f"  Reason:      {redact_urls(getattr(e, 'reason', None) or str(e))}", err=True)
     else:
         typer.secho(
@@ -4501,11 +4603,7 @@ def chain_wait(
             explorer_url = None
         if not isinstance(explorer_url, str):
             explorer_url = None
-        again = f"swarm-prov-upload chain wait {tx_hash}"
-        if event:
-            again += f" --event {event}"
-            if count is not None and count != 1:
-                again += f" --count {count}"
+        again, again_note = _wait_command_parts(tx_hash, event, count)
         if output_json:
             _echo_json(json.dumps({
                 "error": "connection_failed",
@@ -4513,6 +4611,7 @@ def chain_wait(
                 "tx_hash": tx_hash,
                 "explorer_url": explorer_url,
                 "wait_command": again,
+                "wait_command_note": again_note,
             }, indent=2))
         else:
             typer.secho(f"ERROR: Cannot connect to chain: {e}", fg=typer.colors.RED, err=True)
@@ -4524,6 +4623,8 @@ def chain_wait(
                 err=True,
             )
             typer.echo(f"  {again}", err=True)
+            if again_note:
+                typer.echo(f"  {again_note}", err=True)
             if explorer_url:
                 typer.echo(f"  Explorer:    {explorer_url}", err=True)
         raise typer.Exit(code=EXIT_PENDING)
@@ -5280,6 +5381,13 @@ def main(
         if config.DOTENV_PAYMENT_SETTINGS:
             typer.secho(f"Payment settings taken from that file: {', '.join(config.DOTENV_PAYMENT_SETTINGS)}",
                         fg=typer.colors.YELLOW, err=True)
+        # A setting that --chain or --chain-rpc replaces in this command does not take effect
+        overridden = {name for name, option in (("CHAIN_NAME", chain), ("CHAIN_RPC_URL", chain_rpc)) if option}
+        chain_settings = [name for name in config.DOTENV_CHAIN_SETTINGS if name not in overridden]
+        if chain_settings:
+            typer.secho(f"Chain settings taken from that file: {', '.join(chain_settings)}",
+                        fg=typer.colors.YELLOW, err=True)
+    _chain_options_given.update(chain=False, rpc_url=False)
     if idempotency_key is not None:
         if not is_valid_idempotency_key(idempotency_key):
             _json_error("invalid_input", "--idempotency-key must be 1-255 printable ASCII characters.")
@@ -5350,8 +5458,10 @@ def main(
             typer.secho(f"ERROR: Invalid chain '{chain}'. Use 'base-sepolia' or 'base'.", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         _chain_config["chain"] = chain
+        _chain_options_given["chain"] = True
     if chain_rpc:
         _chain_config["rpc_url"] = chain_rpc
+        _chain_options_given["rpc_url"] = True
 
 if __name__ == "__main__":
      app()

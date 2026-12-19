@@ -21,13 +21,20 @@ PAYMENT_SETTING_NAMES = ("X402_ENABLED", "X402_AUTO_PAY", "X402_MAX_AUTO_PAY_USD
                          "PROVENANCE_GATEWAY_URL", "X402_RPC_URL",
                          "X402_PRIVATE_KEY_ENV", "CHAIN_WALLET_KEY_ENV",
                          "X402_PRIVATE_KEY", "SWARM_X402_PRIVATE_KEY", "PROVENANCE_WALLET_KEY")  # gitleaks:allow (names, not keys)
+# Settings that choose the chain, the RPC or the contract of chain writes and
+# chain wait (#290). Named, never their values: an RPC URL can hold a key.
+CHAIN_SETTING_NAMES = ("CHAIN_NAME", "CHAIN_RPC_URL", "CHAIN_RPC_URLS", "CHAIN_CONTRACT")
 DOTENV_PATH = _dotenv_path or None
 DOTENV_PAYMENT_SETTINGS = []
+DOTENV_CHAIN_SETTINGS = []
 if _dotenv_path:
     _dotenv_values = dotenv_values(_dotenv_path)
     DOTENV_PAYMENT_SETTINGS = [name for name, value in _dotenv_values.items()
                                if name in PAYMENT_SETTING_NAMES and value is not None
                                and name not in os.environ]
+    DOTENV_CHAIN_SETTINGS = [name for name, value in _dotenv_values.items()
+                             if name in CHAIN_SETTING_NAMES and value is not None
+                             and name not in os.environ]
     # X402_PRIVATE_KEY_ENV and CHAIN_WALLET_KEY_ENV name the variable that holds a
     # key. When that variable comes from the .env, name it too: only a valid
     # name that does not look like a key (the rule of x402_private_key_env_name)

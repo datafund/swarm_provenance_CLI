@@ -718,13 +718,15 @@ swarm-prov-upload chain status aaa... --set restricted
 ```bash
 # ERROR: Failed to restrict original. Not confirmed yet. The transaction was sent, but no receipt
 #   arrived within 120 seconds. It may still be mined: do not run the write again.
-#   Wait for it: swarm-prov-upload chain wait 0xe5e5... --event DataStatusChanged
+#   Wait for it: swarm-prov-upload --chain base-sepolia chain wait 0xe5e5... --event DataStatusChanged
 #   Transaction: 0xe5e5...
 #   ...
 #   After you have checked the transaction, restrict manually: swarm-prov-upload chain status aaa... --set restricted
 
-swarm-prov-upload chain wait 0xe5e5... --event DataStatusChanged
+swarm-prov-upload --chain base-sepolia chain wait 0xe5e5... --event DataStatusChanged
 ```
+
+The printed `chain wait` command repeats the chain settings that were active, so it checks the same chain when you run it in another shell or folder. It always includes `--chain <name>` for `base-sepolia` and `base`. It includes `--chain-rpc <url>` only when a custom RPC URL is active and the URL is safe to print: just a scheme, a host and an optional port, with no path, query, fragment or user name and password, because those can hold an API key. When a setting cannot go into the command, a note follows the "Wait for it:" line and says which environment variable to set before you run it, and where the value came from (`--chain-rpc`, the environment, or the settings file). The note names `CHAIN_RPC_URL` when the URL is not shown, `CHAIN_RPC_URLS` when fallback RPC URLs are set (they replace the preset fallbacks; their values are never shown), `CHAIN_CONTRACT` when a contract other than the preset is set, and `CHAIN_NAME` for a chain that `--chain` does not accept, such as `localhost`. The RPC URL itself is never printed in that case. Versions 0.15.0 and earlier print `swarm-prov-upload chain wait ...` without these options: add `--chain` yourself when you run it.
 
 **JSON output for partial failures:** `failed_step` names the step. A step whose transaction was sent but is not confirmed has its error under `unconfirmed`; any other failure has it under `error`.
 ```json
@@ -742,7 +744,8 @@ swarm-prov-upload chain wait 0xe5e5... --event DataStatusChanged
     "expected_count": 1,
     "reason": "...",
     "timeout": 120,
-    "wait_command": "swarm-prov-upload chain wait 0x... --event DataStatusChanged"
+    "wait_command": "swarm-prov-upload --chain base-sepolia chain wait 0x... --event DataStatusChanged",
+    "wait_command_note": null
   }
 }
 ```
@@ -781,7 +784,7 @@ swarm-prov-upload chain wait <tx_hash> --event DataRegistered --count 3 # batch 
 swarm-prov-upload chain wait <tx_hash> --timeout 300 --json
 ```
 
-`chain wait` waits for the receipt of a sent transaction and runs the same checks as a write: the receipt status, the contract's events when `--event` is given, and the replaced check after a timeout. It sends nothing and needs no wallet key, and it uses the fallback RPCs. For a hash the RPC does not know, it waits until `--timeout`, and then reports `not_found` (exit 1). If the RPC answers the receipt lookup with an error, such as a rate limit (-32005), it reports "Outcome unknown" (`outcome_unknown`) and exits 3. If no RPC can be reached during the wait, it exits 3, because the transaction may still be pending, and with `--json` prints `{"error": "connection_failed", "message": ..., "tx_hash": ..., "explorer_url": ..., "wait_command": "swarm-prov-upload chain wait 0x... --event ..."}`. Success output in JSON:
+`chain wait` waits for the receipt of a sent transaction and runs the same checks as a write: the receipt status, the contract's events when `--event` is given, and the replaced check after a timeout. It sends nothing and needs no wallet key, and it uses the fallback RPCs. For a hash the RPC does not know, it waits until `--timeout`, and then reports `not_found` (exit 1). If the RPC answers the receipt lookup with an error, such as a rate limit (-32005), it reports "Outcome unknown" (`outcome_unknown`) and exits 3. If no RPC can be reached during the wait, it exits 3, because the transaction may still be pending, and with `--json` prints `{"error": "connection_failed", "message": ..., "tx_hash": ..., "explorer_url": ..., "wait_command": "swarm-prov-upload --chain base-sepolia chain wait 0x... --event ...", "wait_command_note": null}`. Success output in JSON:
 
 ```json
 {

@@ -203,3 +203,62 @@ def test_chain_wallet_error_never_contains_key_shaped_env_name(monkeypatch):
 
     assert "e" * 16 not in str(exc_info.value)
     assert "CHAIN_WALLET_KEY_ENV" in str(exc_info.value)
+
+
+# --- Chain settings from the settings file are named too (#290) ---------------
+
+CHAIN_SETTINGS = ("CHAIN_NAME", "CHAIN_RPC_URL", "CHAIN_RPC_URLS", "CHAIN_CONTRACT")
+CHAIN_RPC_KEY = "ab12" * 8
+CHAIN_CONTRACT_VALUE = "0x" + "9c" * 20
+
+
+def _write_chain_settings(folder):
+    (folder / ".env").write_text(
+        "CHAIN_NAME=base\n"
+        f"CHAIN_RPC_URL=https://rpc-primary.example.invalid/v2/{CHAIN_RPC_KEY}\n"
+        "CHAIN_RPC_URLS=https://rpc-fallback.example.invalid/key-in-path\n"
+        f"CHAIN_CONTRACT={CHAIN_CONTRACT_VALUE}\n"
+    )
+
+
+def _chain_notice(stderr):
+    lines = [line for line in stderr.splitlines() if line.startswith("Chain settings taken")]
+    assert len(lines) == 1, stderr
+    return lines[0]
+
+
+def test_chain_settings_from_settings_file_are_named_never_their_values(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    _write_chain_settings(work)
+
+    result = _run_cli(["x402", "status"], work, _env(), tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    notice = _chain_notice(result.stderr)
+    for name in CHAIN_SETTINGS:
+        assert name in notice
+    # Chain settings are not payment settings
+    assert not any(line.startswith("Payment settings taken") for line in result.stderr.splitlines())
+    for value in (CHAIN_RPC_KEY, "rpc-primary", "rpc-fallback", "key-in-path", CHAIN_CONTRACT_VALUE):
+        assert value not in result.stdout + result.stderr
+
+
+def test_chain_setting_already_in_environment_is_not_attributed_to_settings_file(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    _write_chain_settings(work)
+    env = _env()
+    env["CHAIN_NAME"] = "base-sepolia"
+    env["CHAIN_RPC_URLS"] = "https://rpc-env.example.invalid"
+
+    result = _run_cli(["x402", "status"], work, env, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    notice = _chain_notice(result.stderr)
+    assert "CHAIN_RPC_URL," in notice or notice.endswith("CHAIN_RPC_URL")
+    assert "CHAIN_CONTRACT" in notice
+    assert "CHAIN_NAME" not in notice
+    assert "CHAIN_RPC_URLS" not in notice
+    for value in (CHAIN_RPC_KEY, "rpc-primary", "rpc-env", CHAIN_CONTRACT_VALUE):
+        assert value not in result.stdout + result.stderr
