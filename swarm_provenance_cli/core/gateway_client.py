@@ -152,9 +152,9 @@ def gateway_request_url(base_url: str, path: str, params=None) -> str:
     """The URL of a request to the gateway at ``base_url`` (#314).
 
     The gateway URL's scheme, user info, host, port and path, then ``path``,
-    whether or not the gateway path ends in a slash. The query is the
-    request's own ``params``, encoded exactly as ``requests`` encodes
-    ``params=``, followed by the gateway URL's query parameters as written.
+    whether or not the gateway path ends in a slash. The query is the query
+    of ``path`` (if any), then ``params``, encoded exactly as ``requests``
+    encodes ``params=``, then the gateway URL's query parameters as written.
     When both have a parameter of the same name (compared percent-decoded),
     the request's value is sent and the gateway's is left out. A fragment is
     dropped. For a gateway URL without a query this is the URL that
@@ -164,17 +164,26 @@ def gateway_request_url(base_url: str, path: str, params=None) -> str:
     """
     base = base_url.partition("#")[0]
     prefix, _, gateway_query = base.partition("?")
-    url = prefix.rstrip("/") + "/" + path.lstrip("/")
+    # An API path may carry its own query: it comes first, as with params=
+    api_path, _, path_query = path.partition("?")
+    url = prefix.rstrip("/") + "/" + api_path.lstrip("/")
     # The function PreparedRequest.prepare_url uses for params=, so the
     # encoding is the same (tests/test_gateway_request_url.py pins it)
-    own_query = requests.models.RequestEncodingMixin._encode_params(params) if params else ""
-    if isinstance(own_query, bytes):
-        own_query = own_query.decode("utf-8")
+    params_query = requests.models.RequestEncodingMixin._encode_params(params) if params else ""
+    if isinstance(params_query, bytes):
+        params_query = params_query.decode("utf-8")
+    own_query = "&".join(part for part in (path_query, params_query) if part)
     own_names = {unquote_plus(pair.partition("=")[0]) for pair in own_query.split("&") if pair}
     kept = [pair for pair in gateway_query.split("&")
             if pair and unquote_plus(pair.partition("=")[0]) not in own_names]
     query = "&".join(part for part in [own_query, *kept] if part)
     return f"{url}?{query}" if query else url
+
+
+def _strip_path_slashes(url: str) -> str:
+    """``url`` without trailing slashes on its path; the query and fragment are kept as written (#314)."""
+    cut = min((i for i in (url.find("?"), url.find("#")) if i >= 0), default=len(url))
+    return url[:cut].rstrip("/") + url[cut:]
 
 
 def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str]:
@@ -499,7 +508,8 @@ class GatewayClient:
             InsecureGatewayWarning: If x402 is enabled and the gateway URL is
                                     plain http on a non-loopback host.
         """
-        self.base_url = (base_url or os.getenv("PROVENANCE_GATEWAY_URL", self.DEFAULT_URL)).rstrip("/")
+        # Only the path loses its trailing slashes: a query value may end in one (#314)
+        self.base_url = _strip_path_slashes(base_url or os.getenv("PROVENANCE_GATEWAY_URL", self.DEFAULT_URL))
         self.api_key = api_key or os.getenv("PROVENANCE_GATEWAY_API_KEY")
         self.free_tier = free_tier
 

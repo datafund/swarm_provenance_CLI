@@ -103,7 +103,8 @@ PARAMS_SHAPES = [
     "https://gw.example.org/prefix",
     "https://gw.example.org/prefix/",
 ])
-@pytest.mark.parametrize("path", ["/", "/api/v1/stamps/", f"/api/v1/data/{REFERENCE}"])
+@pytest.mark.parametrize("path", ["/", "/api/v1/stamps/", f"/api/v1/data/{REFERENCE}", "/api/v1/x?foo=1",
+                                  "/api/v1/x?foo=1&bar=a%2Fb", "/api/v1/x?"])
 @pytest.mark.parametrize("params", PARAMS_SHAPES)
 def test_a_url_without_query_gives_the_same_request_url_as_before(base, path, params):
     """The URL requests sends is byte-identical to the one built with urljoin and params=.
@@ -336,3 +337,64 @@ def test_the_debug_url_line_of_a_normal_gateway_is_unchanged(requests_mock, caps
     assert f"URL: POST {gw}/api/v1/data/\n" in printed
     assert f"Params: {{'stamp_id': '{STAMP}', 'content_type': 'application/json'}}\n" in printed
     assert requests_mock.last_request.url == f"{gw}/api/v1/data/?stamp_id={STAMP}&content_type=application%2Fjson"
+
+
+# --- Review fixes ---------------------------------------------------------------
+
+@pytest.mark.parametrize("base, sent", [
+    # A query that ends in "/" (a base64 token can) keeps it
+    ("https://gw.example.org/p?next=/a/", "https://gw.example.org/p/api/v1/wallet?next=/a/"),
+    ("https://gw.example.org/p/?tok=YWJj/", "https://gw.example.org/p/api/v1/wallet?tok=YWJj/"),
+    ("https://gw.example.org/p//?tok=abc//", "https://gw.example.org/p/api/v1/wallet?tok=abc//"),
+    ("https://gw.example.org?tok=abc/", "https://gw.example.org/api/v1/wallet?tok=abc/"),
+])
+def test_a_query_that_ends_in_a_slash_is_sent_as_written(requests_mock, base, sent):
+    _any(requests_mock, status_code=500, text="error", headers={"Content-Type": "text/plain"})
+
+    with pytest.raises(Exception):
+        GatewayClient(base_url=base).get_wallet()
+
+    assert requests_mock.last_request.url == sent
+
+
+@pytest.mark.parametrize("base, stored", [
+    ("https://gw.example.org/", "https://gw.example.org"),
+    ("https://gw.example.org/p//", "https://gw.example.org/p"),
+    ("https://gw.example.org/p/?next=/a/", "https://gw.example.org/p?next=/a/"),
+    ("https://gw.example.org/p?next=/a/#frag/", "https://gw.example.org/p?next=/a/#frag/"),
+])
+def test_only_the_path_loses_its_trailing_slashes(base, stored):
+    assert GatewayClient(base_url=base).base_url == stored
+
+
+@pytest.mark.parametrize("base, path, params, expected", [
+    # The API path's own query first, then params, then the gateway's query
+    ("https://gw.example.org/p", "/api/v1/x?foo=1", {"a": "1"}, "https://gw.example.org/p/api/v1/x?foo=1&a=1"),
+    ("https://gw.example.org/p?g=2", "/api/v1/x?foo=1", {"a": "1"},
+     "https://gw.example.org/p/api/v1/x?foo=1&a=1&g=2"),
+    ("https://gw.example.org/p?g=2", "/api/v1/x?foo=1", None, "https://gw.example.org/p/api/v1/x?foo=1&g=2"),
+    # The path's parameter also wins over the gateway's of the same name
+    ("https://gw.example.org/p?foo=9&g=2", "/api/v1/x?foo=1", None, "https://gw.example.org/p/api/v1/x?foo=1&g=2"),
+    ("https://gw.example.org/p", "/api/v1/x?", {"a": "1"}, "https://gw.example.org/p/api/v1/x?a=1"),
+])
+def test_an_api_path_with_its_own_query(base, path, params, expected):
+    assert gateway_client.gateway_request_url(base, path, params) == expected
+
+
+@pytest.mark.parametrize("gateway_url, echoed", [
+    ("https://gw.example.org/p?token=SECRET+TOK", "SECRET TOK"),
+    ("https://gw.example.org/p?a=1&token=SECRET+TOK+MORE", "SECRET TOK MORE"),
+    ("https://gw.example.org/p?a=1&token=SECRET+TOK+MORE", "a=1&token=SECRET TOK MORE"),
+])
+def test_a_form_decoded_echo_of_a_query_value_is_redacted(requests_mock, capsys, gateway_url, echoed):
+    # The gateway reads "+" as a space and echoes the decoded value
+    requests_mock.register_uri(requests_mock_module.ANY, requests_mock_module.ANY, status_code=500, json={
+        "detail": {"code": "INTERNAL", "message": f"bad token {echoed} (from {echoed})"}})
+
+    with pytest.raises(Exception) as exc_info:
+        GatewayClient(base_url=gateway_url).get_wallet(verbose=True)
+
+    shown = capsys.readouterr().out + str(exc_info.value)
+    assert "SECRET" not in shown, shown
+    assert "TOK" not in shown, shown
+    assert "bad token" in shown, shown

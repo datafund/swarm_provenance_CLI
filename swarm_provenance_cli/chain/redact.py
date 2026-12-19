@@ -20,7 +20,7 @@ import re
 import secrets
 import threading
 from typing import Iterable, List, Optional, Tuple
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
 
 # What replaces the path, query, fragment and user:password of a URL
 PLACEHOLDER = "…"
@@ -332,7 +332,12 @@ def _gateway_secret_parts(gateway_url: Optional[str]) -> Tuple[List[str], List[s
         whole.extend([rest, before_fragment, path.rstrip("/"), query, fragment])
         if rest.endswith(("?", "#")) and not (query or fragment):
             whole.append(rest[-1])
-        candidates = path.split("/") + [pair.partition("=")[2] for pair in query.split("&")]
+        values = [pair.partition("=")[2] for pair in query.split("&")]
+        # The gateway form-decodes the query ("+" is a space) and may echo it so (#314)
+        if "+" in query:
+            whole.append(unquote_plus(query))
+            values += [unquote_plus(v) for v in values if "+" in v]
+        candidates = path.split("/") + values
         pieces.extend(c for c in candidates if len(c) >= MIN_GATEWAY_PIECE_LENGTH)
     return [p for p in whole if p], pieces
 
