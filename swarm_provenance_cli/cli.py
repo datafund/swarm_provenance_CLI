@@ -4886,11 +4886,30 @@ def chain_delegate(
         typer.echo(f"  Explorer: {result.explorer_url}")
 
 
+def _check_description(description: str) -> None:
+    """Exit 1 if the contract would refuse this transformation description (#292).
+
+    The contract refuses an empty description and one over 256 bytes in
+    UTF-8. It accepts a whitespace-only description, so the CLI does too.
+    The check runs before the chain client is created: no wallet is loaded
+    and no RPC call is made.
+    """
+    from .chain.contract import _validate_transformation
+
+    try:
+        _validate_transformation(description)
+    except exceptions.ChainValidationError as e:
+        message = f"Invalid --description: {e}."
+        _json_error("invalid_input", message)
+        typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+
+
 @_chain_command("transform")
 def chain_transform(
     original_hash: Annotated[str, typer.Argument(help="Data hash of the original data.")],
     new_hash: Annotated[str, typer.Argument(help="Data hash of the transformed data.")],
-    description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation.")] = "",
+    description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation. Required: 1 to 256 bytes in UTF-8.")] = "",
     restrict_original: Annotated[bool, typer.Option("--restrict-original", help="Set original hash status to RESTRICTED after transform.")] = False,
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
@@ -4902,6 +4921,7 @@ def chain_transform(
     The original hash must already be anchored on-chain.
     Use --restrict-original to automatically restrict the original after transform.
     """
+    _check_description(description)
     if gas is not None:
         _chain_config["gas_limit"] = gas
     try:
@@ -4988,7 +5008,7 @@ def chain_transform(
 def chain_protect(
     original_hash: Annotated[str, typer.Argument(help="Data hash of the original data to protect.")],
     new_hash: Annotated[str, typer.Argument(help="Data hash of the replacement/transformed data.")],
-    description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation.")] = "",
+    description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation. Required: 1 to 256 bytes in UTF-8.")] = "",
     anchor_new: Annotated[bool, typer.Option("--anchor-new", help="Anchor the new hash if not already registered.")] = False,
     data_type: Annotated[str, typer.Option("--type", "-t", help="Data type for anchoring new hash.")] = "swarm-provenance",
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
@@ -5004,6 +5024,7 @@ def chain_protect(
     3. Records the transformation (original -> new)
     4. Sets original status to RESTRICTED
     """
+    _check_description(description)
     if gas is not None:
         _chain_config["gas_limit"] = gas
     try:
@@ -5094,7 +5115,7 @@ def chain_protect(
 @_chain_command("merge")
 def chain_merge(
     hashes: Annotated[List[str], typer.Argument(help="Source data hashes followed by the new (merged) data hash. Minimum 3 values (2 sources + 1 new).")],
-    description: Annotated[str, typer.Option("--description", "-d", help="Description of the merge.")] = "",
+    description: Annotated[str, typer.Option("--description", "-d", help="Description of the merge. Required: 1 to 256 bytes in UTF-8.")] = "",
     data_type: Annotated[str, typer.Option("--type", "-t", help="Data type for the merged result.")] = "merged",
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
@@ -5117,6 +5138,7 @@ def chain_merge(
         typer.echo("Usage: swarm-prov-upload chain merge <source1> <source2> [<source3>...] <new_hash>", err=True)
         raise typer.Exit(code=1)
 
+    _check_description(description)
     source_hashes = hashes[:-1]
     new_hash = hashes[-1]
 

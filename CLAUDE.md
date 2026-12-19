@@ -218,11 +218,11 @@ swarm-prov-upload chain transfer <data_hash> --to <address>                  # T
 swarm-prov-upload chain delegate <address> --authorize                       # Authorize a delegate
 swarm-prov-upload chain delegate <address> --revoke                          # Revoke a delegate
 swarm-prov-upload chain transform <orig> <new> --description "..."           # Record transformation
-swarm-prov-upload chain transform <orig> <new> --restrict-original           # Transform + restrict original
+swarm-prov-upload chain transform <orig> <new> -d "..." --restrict-original   # Transform + restrict original
 swarm-prov-upload chain protect <orig> <new> --description "..."             # Composite: transform + restrict
-swarm-prov-upload chain protect <orig> <new> --anchor-new                    # Protect with auto-anchor
+swarm-prov-upload chain protect <orig> <new> -d "..." --anchor-new            # Protect with auto-anchor
 swarm-prov-upload chain merge <h1> <h2> [<h3>...] <new> --description "..."  # N-to-1 merge transformation
-swarm-prov-upload chain merge <h1> <h2> <new> --type "dataset"               # Merge with custom data type
+swarm-prov-upload chain merge <h1> <h2> <new> -d "..." --type "dataset"       # Merge with custom data type
 swarm-prov-upload chain set-storage-ref <data_hash> <swarm_ref>              # Link a Swarm reference (set-once)
 swarm-prov-upload chain lookup <swarm_ref>                                   # Look up data hash by Swarm reference
 swarm-prov-upload chain wait <tx_hash> --event DataRegistered [--count N]    # Resume a receipt wait (no wallet key; exit 3 if still pending or outcome unknown)

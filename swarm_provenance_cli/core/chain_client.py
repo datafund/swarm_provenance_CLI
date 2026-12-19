@@ -1740,7 +1740,7 @@ class ChainClient:
         Args:
             original_hash: Hash of the original data.
             new_hash: Hash of the transformed data.
-            description: Transformation description (max 256 chars).
+            description: Transformation description (1 to 256 bytes in UTF-8).
             verbose: Enable debug output.
 
         Returns:
@@ -2191,7 +2191,7 @@ class ChainClient:
         Args:
             source_hashes: List of original data hashes (2-50).
             new_hash: Hash of the merged data.
-            description: Transformation description (max 256 chars).
+            description: Transformation description (1 to 256 bytes in UTF-8).
             new_data_type: Data type for merged result (max 64 chars).
             verbose: Enable debug output.
 

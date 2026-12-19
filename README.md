@@ -375,7 +375,10 @@ swarm-prov-upload chain access <data_hash>
 
 # Record a data transformation (original must be anchored first)
 swarm-prov-upload chain transform <original_hash> <new_hash> --description "Anonymized PII"
-swarm-prov-upload chain transform <orig> <new> --restrict-original  # restrict original after transform
+swarm-prov-upload chain transform <orig> <new> -d "Anonymized PII" --restrict-original  # restrict original after transform
+
+# --description is required for transform, merge and protect: 1 to 256 bytes in UTF-8, as the contract requires.
+# After v0.15.0, the CLI refuses an empty or longer description before any RPC call (exit code 1).
 
 # Record an N-to-1 merge transformation (all sources must be anchored; needs contract v2 or later)
 swarm-prov-upload chain merge <hash1> <hash2> [<hash3>...] <new_hash> --description "Merged datasets"

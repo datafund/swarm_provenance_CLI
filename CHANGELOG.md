@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Behaviour change:** `chain transform`, `chain merge` and `chain protect` refuse an empty `--description` before they load the wallet or make any RPC call: `ERROR: Invalid --description: transformation description cannot be empty.`, exit code 1 and, with `--json`, an `invalid_input` error document. `--description` defaulted to an empty string, which the contract refuses ("Transformation cannot be empty"). Without a fixed gas limit, the command failed at gas estimation with the contract's revert message. With `--gas` or `CHAIN_GAS_LIMIT`, it sent a transaction that reverted and cost gas. `chain protect --anchor-new` sent the anchor transaction before the transform step failed. Pass a description, for example `-d "Removed PII"`. A whitespace-only description is still accepted: the contract checks only the byte length and accepts it. The issue suggested refusing it too, but the CLI refuses only what the contract refuses (#292)
+- **Behaviour change:** the 256 limit of the transformation description is counted in UTF-8 bytes, as the contract counts it ("Transformation too long"), not in characters. A description of 256 characters or fewer but more than 256 bytes, for example 129 two-byte characters such as `é`, passed the check and then reverted on-chain; the CLI now refuses it before any RPC call, with the same error format and exit code. `_validate_transformation()` in `chain/contract.py`, which `ChainClient.transform()` and `ChainClient.merge_transform()` run before any RPC call, refuses an empty description and counts bytes, so library callers get a `ChainValidationError` for both cases (#292)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

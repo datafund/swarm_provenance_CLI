@@ -300,6 +300,38 @@ class TestContractValidation:
             _validate_transformation("x" * 257)
         assert "256" in str(exc_info.value)
 
+    def test_validate_transformation_empty(self):
+        """The contract refuses an empty description: "Transformation cannot be empty" (#292)."""
+        from swarm_provenance_cli.chain.contract import _validate_transformation
+
+        with pytest.raises(ChainValidationError) as exc_info:
+            _validate_transformation("")
+        assert "cannot be empty" in str(exc_info.value)
+
+    @pytest.mark.parametrize("description", [" ", "\t", "  \n "])
+    def test_validate_transformation_whitespace_only_accepted(self, description):
+        """The contract checks only the byte length, so whitespace-only passes (#292)."""
+        from swarm_provenance_cli.chain.contract import _validate_transformation
+
+        assert _validate_transformation(description) == description
+
+    def test_validate_transformation_256_bytes_accepted(self):
+        from swarm_provenance_cli.chain.contract import _validate_transformation
+
+        assert _validate_transformation("x" * 256) == "x" * 256
+        # 128 two-byte characters are 256 UTF-8 bytes
+        assert _validate_transformation("é" * 128) == "é" * 128
+
+    def test_validate_transformation_counts_utf8_bytes(self):
+        """The contract limit is 256 bytes, not characters (#292)."""
+        from swarm_provenance_cli.chain.contract import _validate_transformation
+
+        # 129 characters, 258 UTF-8 bytes: the contract refuses it
+        with pytest.raises(ChainValidationError) as exc_info:
+            _validate_transformation("é" * 129)
+        assert "256 bytes" in str(exc_info.value)
+        assert "258" in str(exc_info.value)
+
 
 class TestContractBatchValidation:
     """Tests for batch operation validation."""
@@ -856,6 +888,22 @@ class TestChainClientTransform:
         assert result.original_hash == DUMMY_HASH
         assert result.new_hash == new_hash
         assert result.description == "Filtered PII"
+
+    def test_transform_empty_description_makes_no_rpc_call(self, mock_chain_deps):
+        """An empty description is refused before any RPC call (#292)."""
+        from swarm_provenance_cli.core.chain_client import ChainClient
+
+        client = ChainClient(chain="base-sepolia")
+        web3 = mock_chain_deps["web3_instance"]
+        web3.reset_mock()
+        with pytest.raises(ChainValidationError, match="cannot be empty"):
+            client.transform(original_hash=DUMMY_HASH, new_hash="b" * 64, description="")
+
+        assert web3.eth.get_code.call_count == 0
+        assert web3.eth.estimate_gas.call_count == 0
+        assert web3.eth.send_raw_transaction.call_count == 0
+        functions = mock_chain_deps["contract"].functions
+        assert functions.recordTransformation.return_value.build_transaction.call_count == 0
 
 
 class TestChainClientAccess:
@@ -1712,6 +1760,25 @@ class TestMergeTransformClient:
         assert result.new_data_type == "combined"
         assert result.block_number == 12345679
         assert result.gas_used == 95_000
+
+    def test_merge_transform_empty_description_makes_no_rpc_call(self, mock_chain_deps):
+        """An empty description is refused before any RPC call (#292)."""
+        from swarm_provenance_cli.core.chain_client import ChainClient
+
+        client = ChainClient(chain="base-sepolia")
+        web3 = mock_chain_deps["web3_instance"]
+        web3.reset_mock()
+        with pytest.raises(ChainValidationError, match="cannot be empty"):
+            client.merge_transform(
+                source_hashes=[DUMMY_HASH, "b" * 64], new_hash="c" * 64,
+                description="", new_data_type="combined",
+            )
+
+        assert web3.eth.get_code.call_count == 0
+        assert web3.eth.estimate_gas.call_count == 0
+        assert web3.eth.send_raw_transaction.call_count == 0
+        functions = mock_chain_deps["contract"].functions
+        assert functions.recordMergeTransformation.return_value.build_transaction.call_count == 0
 
 
 class TestDuplicateTransformPreCheck:
