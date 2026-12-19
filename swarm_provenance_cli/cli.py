@@ -1885,6 +1885,12 @@ def download(
         help="Check the content against the Swarm reference, chunk by chunk (local backend; on by default there).",
         show_default=False,
     )] = None,
+    raw: Annotated[bool, typer.Option(
+        "--raw",
+        help="Save the fetched content unchanged as <hash>.data, without reading it as a provenance record. "
+             "Checks no content hash and no signature. For content stored without a wrapper, such as by the "
+             "MCP server's upload_data.",
+    )] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output for debugging.")] = False
 ):
     """
@@ -1908,11 +1914,20 @@ def download(
     Use --require-signature to also fail when there is no signature,
     --notary-address (or NOTARY_ADDRESS) to pin the expected signer, and
     --no-verify to skip verification.
+
+    --raw saves the fetched content unchanged, without reading it as a
+    provenance record, for content stored without the wrapper (for example by
+    the MCP server's upload_data). It checks no content hash and no signature;
+    on the local backend the reference check still runs.
     """
     verify = not no_verify
     if no_verify and (require_signature or strict):
         typer.secho("ERROR: --no-verify cannot be combined with --require-signature or --strict.",
                     fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2)
+    if raw and (require_signature or strict):
+        typer.secho("ERROR: --raw cannot be combined with --require-signature or --strict: "
+                    "--raw checks no signature.", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2)
 
     # The reference names the output files and goes into the URL path: a value
@@ -1981,6 +1996,29 @@ def download(
     if not cannot and verify_reference is not False:
         reference_verified = _verify_against_reference(local_bee_url, swarm_hash, metadata_bytes, verbose)
 
+    # --raw (#317): save the fetched bytes as they are, without reading them as
+    # a provenance record. Content stored without the wrapper (the MCP
+    # server's upload_data) has no content_hash or signature to check.
+    if raw:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        data_filepath = output_dir / f"{swarm_hash}.data"
+        try:
+            file_utils.save_bytes_to_file(data_filepath, metadata_bytes)
+        except Exception as e:
+            typer.secho(f"ERROR: Failed to save the content: {e}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1)
+        typer.echo(f"Content saved unchanged (--raw) to: {data_filepath}")
+        typer.secho("Nothing was verified: --raw checks no content hash and no notary signature.",
+                    fg=typer.colors.YELLOW)
+        if reference_verified:
+            typer.echo("The content was checked against the Swarm reference, chunk by chunk.")
+        else:
+            served_by = "the gateway that served it" if use_gateway else "your Bee node"
+            typer.echo(f"Note: the content is not checked against the Swarm reference itself; {served_by} "
+                       "is trusted for that.")
+        typer.secho("\nDownload complete.", fg=typer.colors.GREEN, bold=True)
+        return
+
     # 3. Deserialize fetched data to "Provenance Metadata" JSON object.
     # String `data` is a base64 record (or a raw record holding a string, told
     # apart by its hash below); any other JSON value is a raw record (#171).
@@ -2003,6 +2041,10 @@ def download(
             typer.echo(f"    Saved invalid data to: {invalid_data_path}")
         except Exception as save_e:
             typer.echo(f"    Could not save invalid data: {save_e}")
+        # Content stored without the wrapper, such as by the MCP server's
+        # upload_data, is downloadable only with --raw (#317)
+        typer.echo("    If this content was stored without a provenance wrapper (for example by the MCP "
+                   "server's upload_data), run download --raw to save it unchanged, without verification.")
         raise typer.Exit(code=1)
     except Exception as e: # Catch other unexpected errors
         typer.secho(f"ERROR: Unexpected error parsing metadata: {e}", fg=typer.colors.RED, err=True)

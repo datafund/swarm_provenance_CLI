@@ -14115,6 +14115,125 @@ class TestDownloadRawRecord:
         assert (tmp_path / f"{DUMMY_SWARM_REF}.invalid_metadata.txt").exists()
 
 
+class TestDownloadRawFlag:
+    """download --raw saves content stored without a provenance wrapper (#317)."""
+
+    # What the MCP server's upload_data stores: the uploaded string, unchanged
+    # (here with spacing that is not canonical, to show the bytes are kept).
+    MCP_BODY = b'{ "receipt": {"agent": "build-bot", "status": "ok"} }\n'
+
+    def _download(self, mocker, tmp_path, body, *args):
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = body
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), *args])
+
+    def test_unwrapped_json_without_raw_keeps_error_and_names_raw(self, mocker, tmp_path):
+        """Without --raw the error stays as before and says how to save the content."""
+        result = self._download(mocker, tmp_path, self.MCP_BODY)
+
+        assert result.exit_code == 1
+        assert "not valid Provenance Metadata JSON" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.invalid_metadata.txt").read_bytes() == self.MCP_BODY
+        assert "download --raw" in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+    def test_raw_saves_unwrapped_json_unchanged(self, mocker, tmp_path):
+        """--raw saves the fetched bytes as they are, says nothing was verified, and exits 0."""
+        result = self._download(mocker, tmp_path, self.MCP_BODY, "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == self.MCP_BODY
+        assert "Nothing was verified" in result.output
+        assert "not checked against the Swarm reference" in result.output
+        assert "Content hash matches" not in result.output
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.invalid_metadata.txt").exists()
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.meta.json").exists()
+
+    def test_raw_saves_text_unchanged(self, mocker, tmp_path):
+        """--raw saves content that is not JSON (upload_data also stores plain text)."""
+        body = "plain receipt text, Čebelica\n".encode("utf-8")
+
+        result = self._download(mocker, tmp_path, body, "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == body
+
+    def test_text_without_raw_keeps_invalid_metadata(self, mocker, tmp_path):
+        """Content that is not JSON keeps the invalid-metadata error without --raw."""
+        result = self._download(mocker, tmp_path, b"plain receipt text")
+
+        assert result.exit_code == 1
+        assert "not valid Provenance Metadata JSON" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.invalid_metadata.txt").exists()
+
+    def test_raw_saves_signed_unwrapped_document_unchanged(self, mocker, tmp_path):
+        """An upload_data notary-signed document ({data, signatures}) is saved as is; no signature is checked."""
+        body = json.dumps({"data": {"a": 1}, "signatures": [{"type": "notary", "signer": "0x" + "1" * 40}]}).encode()
+        verify = mocker.patch("swarm_provenance_cli.cli._verify_download_signature")
+
+        result = self._download(mocker, tmp_path, body, "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == body
+        verify.assert_not_called()
+        assert "Nothing was verified" in result.output
+
+    @pytest.mark.parametrize("record", [
+        _raw_record({"a": 1}),
+        {"data": "aGVsbG8=", "content_hash": _sha256(b"hello"), "stamp_id": DUMMY_STAMP},
+    ])
+    def test_raw_saves_wrapped_record_unchanged(self, mocker, tmp_path, record):
+        """--raw on a wrapped record saves the stored document bytes, not the decoded data."""
+        body = json.dumps(record, indent=1).encode()
+
+        result = self._download(mocker, tmp_path, body, "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == body
+        assert "Content hash matches" not in result.output
+
+    @pytest.mark.parametrize("flag", ["--require-signature", "--strict"])
+    def test_raw_with_require_signature_is_usage_error(self, mocker, tmp_path, flag):
+        """--raw checks no signature, so it cannot be combined with --require-signature."""
+        mock_client = mocker.MagicMock()
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+
+        result = runner.invoke(app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), "--raw", flag])
+
+        assert result.exit_code == 2
+        assert "--raw cannot be combined with --require-signature or --strict" in result.output
+        mock_client.download_data.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_raw_on_local_backend_runs_reference_check(self, mocker, tmp_path):
+        """On the local backend --raw still checks the content against the reference and says so."""
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm", return_value=self.MCP_BODY)
+        check = mocker.patch("swarm_provenance_cli.core.swarm_verify.verify_content")
+
+        result = runner.invoke(
+            app, ["--backend", "local", "download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), "--raw"]
+        )
+
+        assert result.exit_code == 0, result.output
+        check.assert_called_once()
+        assert check.call_args.args[1:] == (DUMMY_SWARM_REF, self.MCP_BODY)
+        assert "checked against the Swarm reference, chunk by chunk" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == self.MCP_BODY
+
+    def test_raw_on_local_backend_reference_mismatch_saves_nothing(self, mocker, tmp_path):
+        """A failed reference check with --raw exits 1 and saves nothing."""
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm", return_value=self.MCP_BODY)
+        mocker.patch("swarm_provenance_cli.core.swarm_verify.verify_content", side_effect=ValueError("mismatch"))
+
+        result = runner.invoke(
+            app, ["--backend", "local", "download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), "--raw"]
+        )
+
+        assert result.exit_code == 1
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()
+
+
 @pytest.mark.skipif(not _has_eth_account(), reason="eth-account not installed")
 class TestDownloadRawRecordSignature:
     """The notary signature of a raw record is checked as for a base64 record (#171)."""

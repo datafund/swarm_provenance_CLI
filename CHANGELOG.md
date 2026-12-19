@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `download --raw` saves content stored without a provenance wrapper, such as the output of the MCP server's `upload_data`. It saves the fetched bytes unchanged as `<hash>.data`, prints `Nothing was verified: --raw checks no content hash and no notary signature.` and exits 0. On a wrapped record, `--raw` saves the stored document as it is. On the local backend, the check against the Swarm reference still runs. `--raw` with `--require-signature` or `--strict` is a usage error (exit 2). Without `--raw`, `download` behaves as before, the same as the SDK's `download()`: such content fails with `Fetched data is not valid Provenance Metadata JSON`, is saved as `<hash>.invalid_metadata.txt` and exits 1. The error now has one more line that names `--raw`. The SDK's `raw: true` upload is a wrapped record and does not need `--raw` (#317)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

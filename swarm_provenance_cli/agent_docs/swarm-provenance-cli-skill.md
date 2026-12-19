@@ -102,6 +102,7 @@ Know what the check proves:
 - Without `--notary-address`, the expected signer is the notary address that the serving gateway reports. To pin the signer, pass `--notary-address <address>` or set `NOTARY_ADDRESS`.
 - On the gateway backend, the content is not checked against the Swarm reference itself; the CLI prints a note that says so. To check it chunk by chunk against your own Bee node, run `swarm-prov-upload --backend local download <REFERENCE> --verify-reference --notary-address <address>`. On the local backend, `--notary-address` (or `NOTARY_ADDRESS`) is required for a signed document: there is no gateway to report the notary address, so without it the download exits 1.
 - `--no-verify` skips the signature check. Do not use it to verify a receipt.
+- Content stored without a provenance wrapper, such as the output of the MCP server's `upload_data`, fails with `Fetched data is not valid Provenance Metadata JSON` (exit 1). `download <REFERENCE> --raw` saves the fetched bytes unchanged as `<REFERENCE>.data` and exits 0, but checks no content hash and no signature: it prints `Nothing was verified`. Do not report such content as verified. `--raw` cannot be combined with `--require-signature`.
 
 ## Step 2: upload on the free tier
 

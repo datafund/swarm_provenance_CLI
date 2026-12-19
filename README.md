@@ -863,11 +863,16 @@ swarm-prov-upload download <swarm_hash> --notary-address 0x...   # or NOTARY_ADD
 
 # Skip verification
 swarm-prov-upload download <swarm_hash> --output-dir ./downloads --no-verify
+
+# Save content stored without a provenance wrapper (for example by the MCP server's upload_data), unverified
+swarm-prov-upload download <swarm_hash> --output-dir ./downloads --raw
 ```
 
 What `download` checks: the decoded data against the document's own `content_hash`, and the notary signature when there is one.
 
 `download` reads both record formats. In a base64 record, `data` is a string holding the original bytes in base64; this is what the CLI uploads. In a raw record, `data` is a JSON value; this is what the SDK uploads with `raw: true`. For a raw record, `content_hash` is the SHA-256 of the canonical JSON of `data`: keys sorted at every level, `,` and `:` as separators with no spaces, and every character outside ASCII written as `\uXXXX`, the same form the gateway hashes for the notary signature. The CLI saves that canonical JSON as `<hash>.data`, so its SHA-256 is `content_hash`. String `data` is read as base64 when its decoded bytes match `content_hash`, and as a raw record holding a JSON string when the string's canonical JSON matches.
+
+Content stored without a provenance wrapper is not a record: it has no `data` and `content_hash` to check. The MCP server's `upload_data` stores its input this way, as given. (The SDK's `raw: true` upload is a wrapped raw record, described above.) By default, `download` rejects such content as it always did: `ERROR: Fetched data is not valid Provenance Metadata JSON`, the bytes saved as `<hash>.invalid_metadata.txt`, exit 1, with a line that names `--raw`. The SDK's `download()` rejects it too. With `--raw`, `download` does not read the content as a record: it saves the fetched bytes unchanged as `<hash>.data`, prints `Nothing was verified: --raw checks no content hash and no notary signature.` and exits 0. This also applies to a wrapped record: `--raw` saves the stored document as it is, not its decoded data, and writes no `<hash>.meta.json`. On the local backend, the check against the Swarm reference still runs (and can fail the download); on the gateway backend, the CLI prints a note that the content is not checked against the reference. `--raw` cannot be combined with `--require-signature` or `--strict` (exit 2).
 
 Against the Swarm reference itself:
 - **Local backend (`--backend local`):** the content is checked against the reference, chunk by chunk. Every chunk fetched from your Bee node (`GET /chunks/{address}`) is checked against its address, the manifest is followed to the file entry, and the file is rebuilt from its verified chunks and compared with the download. A mismatch exits 1 and saves nothing; `--no-verify-reference` skips the check.
