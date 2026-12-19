@@ -2908,7 +2908,7 @@ class TestChainTransformCommand:
 
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
-        result = runner.invoke(app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64])
+        result = runner.invoke(app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64])
 
         assert result.exit_code == 1
         assert "not registered" in result.stdout.lower()
@@ -4615,7 +4615,7 @@ class TestChainTransformRestrictOriginal:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
+            app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -4722,7 +4722,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -4765,7 +4765,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--json"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--json"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -4790,7 +4790,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
         )
 
         assert result.exit_code == 1
@@ -4807,7 +4807,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
         )
 
         assert result.exit_code == 1
@@ -4842,7 +4842,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
         )
 
         assert result.exit_code == 1, result.output
@@ -4880,7 +4880,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--json"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--json"]
         )
 
         assert result.exit_code == 1, result.output
@@ -4910,7 +4910,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
         )
 
         assert result.exit_code == 1
@@ -4947,7 +4947,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, new_hash, "--anchor-new"]
         )
 
         assert result.exit_code == 1
@@ -5000,7 +5000,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, new_hash, "--anchor-new", "--json"]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, new_hash, "--anchor-new", "--json"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -5027,7 +5027,7 @@ class TestChainProtectCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
+            app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
         )
 
         assert result.exit_code == 1
@@ -5327,7 +5327,7 @@ class TestChainTransformAdditional:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
+            app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -5358,7 +5358,7 @@ class TestChainTransformAdditional:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
+            app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--restrict-original"]
         )
 
         assert result.exit_code == 1, result.output
@@ -5386,7 +5386,7 @@ class TestChainTransformAdditional:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
+            app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--restrict-original", "--json"]
         )
 
         assert result.exit_code == 1, result.output
@@ -6119,7 +6119,7 @@ class TestChainMergeCommand:
         """Tests chain merge fails with fewer than 3 hashes."""
         mocker.patch("swarm_provenance_cli.cli._get_chain_client")
 
-        result = runner.invoke(app, ["chain", "merge", "a" * 64, "b" * 64])
+        result = runner.invoke(app, ["chain", "merge", "-d", "test", "a" * 64, "b" * 64])
 
         assert result.exit_code == 1
         assert "at least 3 hashes" in result.stdout.lower() or "2+ source" in result.stdout
@@ -6146,7 +6146,7 @@ class TestChainMergeCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "merge", source1, source2, new_hash, "--json"]
+            app, ["chain", "merge", "-d", "test", source1, source2, new_hash, "--json"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -6166,7 +6166,7 @@ class TestChainMergeCommand:
 
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
-        result = runner.invoke(app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64])
+        result = runner.invoke(app, ["chain", "merge", "-d", "test", "a" * 64, "b" * 64, "c" * 64])
 
         assert result.exit_code == 1
         assert "not registered" in result.stdout.lower()
@@ -6183,7 +6183,7 @@ class TestChainMergeCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         hashes = ["a" * 64] * 51 + ["b" * 64]
-        result = runner.invoke(app, ["chain", "merge"] + hashes)
+        result = runner.invoke(app, ["chain", "merge", "-d", "test"] + hashes)
 
         assert result.exit_code == 1
         assert "Validation failed" in result.stdout
@@ -6210,7 +6210,7 @@ class TestChainMergeCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "merge", source1, source2, new_hash,
+            app, ["chain", "merge", "-d", "test", source1, source2, new_hash,
                   "--type", "dataset", "--description", "Combined"]
         )
 
@@ -6241,7 +6241,7 @@ class TestChainMergeCommand:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = runner.invoke(
-            app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64, "--gas", "400000"]
+            app, ["chain", "merge", "-d", "test", "a" * 64, "b" * 64, "c" * 64, "--gas", "400000"]
         )
 
         assert result.exit_code == 0, f"CLI Failed: {result.stdout}"
@@ -7916,7 +7916,7 @@ class TestChainCompositeStepFailures:
         inner._contract.build_record_transformation_tx.side_effect = TypeError("unexpected argument")
         client.transform.side_effect = lambda *a, **k: ChainClient.transform(inner, *a, **k)
 
-        result = runner.invoke(app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64])
+        result = runner.invoke(app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64])
 
         assert result.exit_code == 1, result.output
         assert "ERROR: Transaction failed: Could not build the transaction: unexpected argument" in result.output
@@ -7935,7 +7935,7 @@ class TestChainCompositeStepFailures:
         inner._send_transaction = lambda *a, **k: ChainClient._send_transaction(inner, *a, **k)
         client.transform.side_effect = lambda *a, **k: ChainClient.transform(inner, *a, **k)
 
-        result = runner.invoke(app, ["chain", "transform", DUMMY_SWARM_REF, "c" * 64])
+        result = runner.invoke(app, ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64])
 
         assert result.exit_code == 1, result.output
         assert "ERROR: Transaction failed: nonce too low" in result.output
@@ -8115,7 +8115,7 @@ class TestChainCompositeStepFailures:
             "insufficient_funds": self._insufficient_funds(),
         }[kind]
 
-        args = ["chain", "transform", DUMMY_SWARM_REF, "c" * 64]
+        args = ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
         result = runner.invoke(app, args + (["--json"] if output_json else []))
 
         assert result.exit_code == 1, result.output
@@ -8494,7 +8494,7 @@ class TestMergeErrorLinesOnStderr:
     def test_usage_line(self):
         from typer.testing import CliRunner as _Runner
 
-        result = _Runner(mix_stderr=False).invoke(app, ["chain", "merge", "a" * 64, "b" * 64])
+        result = _Runner(mix_stderr=False).invoke(app, ["chain", "merge", "-d", "test", "a" * 64, "b" * 64])
         assert result.exit_code == 1
         assert result.stdout == ""
         assert "Usage: swarm-prov-upload chain merge" in result.stderr
@@ -8509,7 +8509,7 @@ class TestMergeErrorLinesOnStderr:
         mocker.patch("swarm_provenance_cli.cli._get_chain_client", return_value=mock_client)
 
         result = _Runner(mix_stderr=False).invoke(
-            app, ["chain", "merge", "a" * 64, "b" * 64, "c" * 64, "--json"]
+            app, ["chain", "merge", "-d", "test", "a" * 64, "b" * 64, "c" * 64, "--json"]
         )
         assert result.exit_code == 1
         # stdout has only the JSON error (#241); the text lines stay on stderr
@@ -8673,7 +8673,7 @@ class TestReadOnlyChainCommandsWithoutWalletKey:
         ["chain", "transfer", HASH, "--to", "0x" + "1" * 40],
         ["chain", "delegate", "0x" + "1" * 40, "--authorize"],
         ["chain", "transform", HASH, "c" * 64, "--description", "d"],
-        ["chain", "protect", HASH, "c" * 64],
+        ["chain", "protect", "-d", "test", HASH, "c" * 64],
         ["chain", "merge", HASH, "b" * 64, "c" * 64, "--description", "d"],
     ], ids=["balance", "anchor", "set-storage-ref", "access", "status-set", "transfer",
             "delegate", "transform", "protect", "merge"])
@@ -9181,7 +9181,7 @@ _READ_COMMANDS = {
     "status": ["chain", "status", DUMMY_SWARM_REF],
 }
 
-_PROTECT = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64]
+_PROTECT = ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64]
 
 
 class TestChainReadErrorsRealClient:
@@ -9409,7 +9409,7 @@ class TestProtectAnchorStepErrorsRealClient:
         assert "eth_sendRawTransaction" not in failing_rpc_server.methods
         assert "eth_call" in failing_rpc_server.methods
 
-    _COMMAND = ["chain", "protect", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
+    _COMMAND = ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "c" * 64, "--anchor-new"]
 
     @pytest.mark.parametrize("mode", _PARTIAL_FAILURES)
     def test_text_and_verbose(self, rpc, mode):
@@ -10170,11 +10170,11 @@ JSON_CHAIN_COMMANDS = [
     ("status-set", ["chain", "status", DUMMY_SWARM_REF, "--set", "restricted"], "set_status"),
     ("transfer", ["chain", "transfer", DUMMY_SWARM_REF, "--to", DUMMY_ADDRESS], "transfer_ownership"),
     ("delegate", ["chain", "delegate", DUMMY_ADDRESS, "--authorize"], "set_delegate"),
-    ("transform", ["chain", "transform", DUMMY_SWARM_REF, "b" * 64], "transform"),
-    ("transform-restrict", ["chain", "transform", DUMMY_SWARM_REF, "b" * 64, "--restrict-original"],
+    ("transform", ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "b" * 64], "transform"),
+    ("transform-restrict", ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "b" * 64, "--restrict-original"],
      "transform"),
-    ("protect", ["chain", "protect", DUMMY_SWARM_REF, "b" * 64], "get"),
-    ("merge", ["chain", "merge", DUMMY_SWARM_REF, "b" * 64, "c" * 64], "merge_transform"),
+    ("protect", ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "b" * 64], "get"),
+    ("merge", ["chain", "merge", "-d", "test", DUMMY_SWARM_REF, "b" * 64, "c" * 64], "merge_transform"),
 ]
 JSON_CHAIN_IDS = [c[0] for c in JSON_CHAIN_COMMANDS]
 
@@ -10480,7 +10480,7 @@ class TestJsonErrorDocuments:
         client = _successful_chain_client(mocker)
         client.get.return_value.status = DataStatusEnum.RESTRICTED
 
-        result = _json_runner().invoke(app, ["chain", "protect", DUMMY_SWARM_REF, "b" * 64, "--json"])
+        result = _json_runner().invoke(app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "b" * 64, "--json"])
 
         assert result.exit_code == 1
         assert _error_code(_one_json_document(result)) == "not_active"
@@ -10500,7 +10500,7 @@ class TestJsonErrorDocuments:
         ["chain", "status", DUMMY_SWARM_REF, "--set", "bogus"],
         ["chain", "delegate", DUMMY_ADDRESS],
         ["chain", "delegate", DUMMY_ADDRESS, "--authorize", "--revoke"],
-        ["chain", "merge", DUMMY_SWARM_REF, "b" * 64],
+        ["chain", "merge", "-d", "test", DUMMY_SWARM_REF, "b" * 64],
     ], ids=["status-bad-value", "delegate-no-flag", "delegate-both-flags", "merge-two-hashes"])
     def test_invalid_input(self, mocker, args):
         _successful_chain_client(mocker)
@@ -11188,7 +11188,7 @@ def _code_scenarios():
         from swarm_provenance_cli.models import DataStatusEnum
         client = _successful_chain_client(mocker)
         client.get.return_value.status = DataStatusEnum.RESTRICTED
-        return _json_runner().invoke(app, ["chain", "protect", DUMMY_SWARM_REF, "b" * 64, "--json"])
+        return _json_runner().invoke(app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "b" * 64, "--json"])
 
     return [
         ("connection_failed", chain("anchor", lambda: _chain_error("connection"))),
@@ -11245,7 +11245,7 @@ class TestEveryErrorDocumentHasAMessage:
         client = _successful_chain_client(mocker)
         method = "transform" if step == "transform" else "set_status"
         getattr(client, method).side_effect = _chain_error("timeout")
-        result = _json_runner().invoke(app, ["chain", "protect", DUMMY_SWARM_REF, "b" * 64, "--json"])
+        result = _json_runner().invoke(app, ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "b" * 64, "--json"])
         document = _one_json_document(result)
         assert document["failed_step"] == step
         assert document["unconfirmed"]["message"]
@@ -11606,7 +11606,7 @@ _KEY_CHAIN_ARGS = [
     ["chain", "transfer", "a" * 64, "--to", "0x" + "1" * 40],
     ["chain", "delegate", "0x" + "1" * 40, "--authorize"],
     ["chain", "transform", "a" * 64, "c" * 64, "--description", "d"],
-    ["chain", "protect", "a" * 64, "c" * 64],
+    ["chain", "protect", "-d", "test", "a" * 64, "c" * 64],
     ["chain", "merge", "a" * 64, "b" * 64, "c" * 64, "--description", "d"],
 ]
 _KEY_CHAIN_IDS = ["balance", "anchor", "set-storage-ref", "access", "status-set", "transfer",
@@ -12250,8 +12250,8 @@ class TestJsonGasLimitSettingAfterMerge:
 
     @pytest.mark.parametrize("args", [
         ["chain", "anchor", DUMMY_SWARM_REF],
-        ["chain", "transform", DUMMY_SWARM_REF, "b" * 64],
-        ["chain", "protect", DUMMY_SWARM_REF, "b" * 64],
+        ["chain", "transform", "-d", "test", DUMMY_SWARM_REF, "b" * 64],
+        ["chain", "protect", "-d", "test", DUMMY_SWARM_REF, "b" * 64],
     ], ids=["anchor", "transform", "protect"])
     def test_one_document(self, monkeypatch, mocker, args):
         monkeypatch.setitem(_chain_config, "gas_limit_error", self.ERROR)
@@ -14483,3 +14483,103 @@ class TestKnownNotaryMismatch:
                 "gateway you are reading from, the production gateway notary (") in result.output
         assert f"Pass --notary-address {staging} to download to accept it.)." in result.output
         assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output
+
+
+class TestChainDescriptionRefusedBeforeRpc:
+    """chain transform, protect and merge refuse an empty --description before any RPC call (#292).
+
+    The contract refuses an empty transformation description
+    ("Transformation cannot be empty") and one over 256 UTF-8 bytes
+    ("Transformation too long"). It accepts a whitespace-only description.
+    """
+
+    ORIGINAL = "a" * 64
+    NEW = "c" * 64
+    COMMANDS = {
+        "transform": ["chain", "transform", "a" * 64, "c" * 64],
+        "protect": ["chain", "protect", "a" * 64, "c" * 64],
+        "merge": ["chain", "merge", "a" * 64, "b" * 64, "c" * 64],
+    }
+
+    @pytest.fixture
+    def chain_mocks(self, mocker):
+        """Mock the ChainClient class and spy on _get_chain_client."""
+        from swarm_provenance_cli import cli as cli_module
+
+        client_class = mocker.patch("swarm_provenance_cli.core.chain_client.ChainClient")
+        get_client = mocker.spy(cli_module, "_get_chain_client")
+        return client_class, get_client
+
+    def _invoke(self, args):
+        return CliRunner(mix_stderr=False).invoke(app, args)
+
+    @pytest.mark.parametrize("command", ["transform", "protect", "merge"])
+    @pytest.mark.parametrize("description_args", [[], ["--description", ""], ["-d", ""]],
+                             ids=["omitted", "long-empty", "short-empty"])
+    @pytest.mark.parametrize("gas_args", [[], ["--gas", "100000"]], ids=["estimate", "fixed-gas"])
+    def test_empty_description_refused(self, chain_mocks, command, description_args, gas_args):
+        client_class, get_client = chain_mocks
+        result = self._invoke(self.COMMANDS[command] + description_args + gas_args)
+
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "ERROR: Invalid --description: transformation description cannot be empty" in result.stderr
+        assert get_client.call_count == 0
+        assert client_class.call_count == 0
+        assert client_class.mock_calls == []
+
+    @pytest.mark.parametrize("command", ["transform", "protect", "merge"])
+    def test_empty_description_refused_json(self, chain_mocks, command):
+        client_class, get_client = chain_mocks
+        result = self._invoke(self.COMMANDS[command] + ["--description", "", "--json"])
+
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == {
+            "error": "invalid_input",
+            "message": "Invalid --description: transformation description cannot be empty.",
+        }
+        assert "ERROR: Invalid --description" in result.stderr
+        assert get_client.call_count == 0
+        assert client_class.call_count == 0
+
+    @pytest.mark.parametrize("command", ["transform", "protect", "merge"])
+    def test_description_over_256_bytes_refused(self, chain_mocks, command):
+        """129 two-byte characters are 258 UTF-8 bytes: the contract refuses them."""
+        client_class, get_client = chain_mocks
+        result = self._invoke(self.COMMANDS[command] + ["--description", "é" * 129])
+
+        assert result.exit_code == 1
+        assert "maximum length of 256 bytes in UTF-8 (got 258)" in result.stderr
+        assert get_client.call_count == 0
+        assert client_class.call_count == 0
+
+    def test_whitespace_only_description_reaches_transform(self, chain_mocks):
+        """The contract accepts a whitespace-only description, so the CLI does too."""
+        client_class, get_client = chain_mocks
+        result = self._invoke(self.COMMANDS["transform"] + ["--description", " "])
+
+        assert result.exit_code == 0, result.stderr
+        assert get_client.call_count == 1
+        client_class.return_value.transform.assert_called_once_with(
+            self.ORIGINAL, self.NEW, description=" ", verbose=False)
+
+    def test_whitespace_only_description_reaches_merge(self, chain_mocks):
+        client_class, get_client = chain_mocks
+        result = self._invoke(self.COMMANDS["merge"] + ["--description", " "])
+
+        assert result.exit_code == 0, result.stderr
+        assert get_client.call_count == 1
+        assert client_class.return_value.merge_transform.call_args.kwargs["description"] == " "
+
+    def test_256_byte_description_reaches_protect(self, chain_mocks):
+        """protect: a valid description gets past the check to the verify step."""
+        from swarm_provenance_cli.models import DataStatusEnum
+
+        client_class, get_client = chain_mocks
+        client_class.return_value.get.return_value.status = DataStatusEnum.ACTIVE
+        result = self._invoke(self.COMMANDS["protect"] + ["--description", "é" * 128])
+
+        assert result.exit_code == 0, result.stderr
+        assert get_client.call_count == 1
+        client_class.return_value.transform.assert_called_once_with(
+            self.ORIGINAL, self.NEW, description="é" * 128, verbose=False)

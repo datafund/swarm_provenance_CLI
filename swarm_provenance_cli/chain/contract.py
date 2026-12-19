@@ -20,8 +20,9 @@ from .redact import redact_urls
 logger = logging.getLogger(__name__)
 
 # --- Constants ---
-# Client-side validation limits (not enforced on-chain — Solidity strings are
-# dynamically sized, so these are reasonable guard rails to prevent wasted gas).
+# The contract's limits, in bytes (DataProvenance.sol). The contract refuses
+# an empty data type or transformation description, and one longer than its
+# limit. Checking first avoids a revert that costs gas.
 MAX_DATA_TYPE_LENGTH = 64
 MAX_TRANSFORMATION_LENGTH = 256
 
@@ -127,7 +128,12 @@ def _validate_data_type(data_type: str) -> str:
 
 def _validate_transformation(description: str) -> str:
     """
-    Validate transformation description string length.
+    Validate a transformation description as the contract does (#292).
+
+    The contract refuses an empty description ("Transformation cannot be
+    empty") and one over 256 bytes ("Transformation too long"). It counts
+    the UTF-8 bytes, not the characters, and does not trim whitespace, so
+    a whitespace-only description is accepted.
 
     Args:
         description: Transformation description string.
@@ -136,12 +142,16 @@ def _validate_transformation(description: str) -> str:
         The validated description string.
 
     Raises:
-        ChainValidationError: If string exceeds MAX_TRANSFORMATION_LENGTH.
+        ChainValidationError: If the string is empty or is longer than
+            MAX_TRANSFORMATION_LENGTH bytes in UTF-8.
     """
-    if len(description) > MAX_TRANSFORMATION_LENGTH:
+    size = len(description.encode("utf-8"))
+    if size == 0:
+        raise ChainValidationError("transformation description cannot be empty")
+    if size > MAX_TRANSFORMATION_LENGTH:
         raise ChainValidationError(
             f"transformation description exceeds maximum length of "
-            f"{MAX_TRANSFORMATION_LENGTH} characters (got {len(description)})"
+            f"{MAX_TRANSFORMATION_LENGTH} bytes in UTF-8 (got {size})"
         )
     return description
 
@@ -402,7 +412,7 @@ class DataProvenanceContract:
         Args:
             original_hash: Hash of the original data.
             new_hash: Hash of the transformed data.
-            description: Description of the transformation (max 256 chars).
+            description: Description of the transformation (1 to 256 bytes in UTF-8).
             sender: Address of the transaction sender.
             gas: Explicit gas limit. When set, web3 does not estimate gas.
             validate_only: Only check the arguments (no RPC call) and
@@ -931,7 +941,7 @@ class DataProvenanceContract:
         Args:
             source_hashes: List of original data hashes (2-50 items).
             new_hash: Hash of the merged data.
-            description: Transformation description (max 256 chars).
+            description: Transformation description (1 to 256 bytes in UTF-8).
             new_data_type: Data type for the merged result (max 64 chars).
             sender: Address of the transaction sender.
             gas: Explicit gas limit. When set, web3 does not estimate gas.

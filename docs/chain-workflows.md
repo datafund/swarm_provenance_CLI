@@ -140,6 +140,8 @@ swarm-prov-upload chain lookup abc123...
 
 Track how data evolves through transformations. Each transformation links an original hash to a derived hash with a description.
 
+The description is required for `chain transform`, `chain merge` and `chain protect`. The contract accepts 1 to 256 bytes in UTF-8: it refuses an empty description ("Transformation cannot be empty") and a longer one ("Transformation too long"). It accepts a whitespace-only description. After v0.15.0, the CLI refuses an empty or longer `--description` before it loads the wallet or makes any RPC call, and exits with code 1 (with `--json`, an `invalid_input` error document). In v0.15.0 and earlier, `--description` defaulted to an empty string: the command failed at gas estimation or, with `--gas` or `CHAIN_GAS_LIMIT`, sent a transaction that reverted and cost gas ([#292](https://github.com/datafund/swarm_provenance_CLI/issues/292)).
+
 On contract v2 and later, the CLI reads the links from the contract state. Use contract v3 or v4 with this CLI; the base-sepolia preset is v4. On contract v1 and v2, the commands that read a record do not work: `chain get`, `chain get --follow`, `chain verify`, `chain lookup`, `chain status` without `--set`, `chain protect` and `chain anchor` ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). See [Contract versions](chain-setup.md#contract-versions).
 
 ```
@@ -499,7 +501,7 @@ swarm-prov-upload chain protect aaa... bbb... --anchor-new --description "Redact
 swarm-prov-upload chain protect aaa... bbb... --anchor-new --type dataset -d "Anonymized"
 
 # JSON output includes all sub-operation results
-swarm-prov-upload chain protect aaa... bbb... --json
+swarm-prov-upload chain protect aaa... bbb... --description "Removed PII" --json
 ```
 
 **Equivalent manual steps:**
