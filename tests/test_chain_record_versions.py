@@ -40,6 +40,7 @@ V1_TRANSFORMED = "0000019d066f355c" + "22" * 24
 V2_PLAIN = "9c09a9c4b2572a0253b7cd24046063840f5ead0cec940039f6c949b6232b116d"
 V2_LINKED = "0000019d0792f88b" + "aa" * 24
 V2_UNREGISTERED = "ab" * 32
+V1_UNREGISTERED = "ab" * 32
 
 
 def _selector(signature: str) -> str:
@@ -155,7 +156,10 @@ class TestRecordedDataNeedsVersionLayout:
 
     @pytest.mark.parametrize(
         "version, data_hash",
-        [(V1, V1_PLAIN), (V1, V1_TRANSFORMED), (V2, V2_PLAIN), (V2, V2_LINKED), (V2, V2_UNREGISTERED)],
+        [
+            (V1, V1_PLAIN), (V1, V1_TRANSFORMED), (V1, V1_UNREGISTERED),
+            (V2, V2_PLAIN), (V2, V2_LINKED), (V2, V2_UNREGISTERED),
+        ],
     )
     def test_v4_type_fails(self, version, data_hash):
         raw = bytes.fromhex(version["getDataRecord"][data_hash])
@@ -199,6 +203,19 @@ class TestContractV2Records:
 
         assert provider.calls == [SEL_GET_DATA_RECORD, SEL_LINKS, SEL_STORAGE_REF, SEL_GET_DATA_RECORD]
 
+    def test_after_probes_one_call_per_record(self):
+        """Once probed as v2, a read skips the v4 attempt: one eth_call."""
+        provider = _v2_provider()
+        contract = _contract(provider, V2["address"])
+        contract.get_data_record(V2_PLAIN)
+        provider.calls.clear()
+
+        record = contract.get_data_record(V2_LINKED)
+
+        assert provider.calls == [SEL_GET_DATA_RECORD]
+        assert record[3] == "merge-source-a"
+        assert record[4] == ZERO32
+
     def test_probes_are_cached(self):
         provider = _v2_provider()
         contract = _contract(provider, V2["address"])
@@ -230,6 +247,16 @@ class TestContractV1Records:
 
         assert record[3] == "access-test"
         assert [a.lower() for a in record[6]] == ["0xa3dd85da4ab8f72d6c2682611b35450632291986"]
+
+    def test_unregistered(self):
+        contract = _contract(_v1_provider(), V1["address"])
+
+        record = contract.get_data_record(V1_UNREGISTERED)
+
+        assert record[1] == "0x" + "0" * 40
+        assert record[3] == ""
+        assert list(record[5]) == []
+        assert list(record[6]) == []
 
     def test_v1_does_not_probe_storage_ref(self):
         """v1 has no transformation links, so it has no storageRef either."""
@@ -324,6 +351,12 @@ class TestChainClientGetOnOldContracts:
 
         with pytest.raises(DataNotRegisteredError):
             client.get(V2_UNREGISTERED)
+
+    def test_v1_unregistered(self, v1_contract, mock_chain_deps):
+        client = self._client(v1_contract)
+
+        with pytest.raises(DataNotRegisteredError):
+            client.get(V1_UNREGISTERED)
 
     def test_v1_record(self, v1_contract, mock_chain_deps):
         client = self._client(v1_contract)

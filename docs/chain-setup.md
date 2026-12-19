@@ -516,7 +516,8 @@ The five lineage functions are `recordTransformation`, `recordMergeTransformatio
 
 The base-sepolia preset is v4. The CLI reads records on all four versions: the bundled ABI is v4, and when a record does not decode with it, the CLI checks the contract version and reads the record with the v1 or v2 layout ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). v1 and v2 records have no storage reference, and v1 records keep only the transformation descriptions, without the derived hashes. Some commands still need a later version:
 
-- `chain lookup`, `chain set-storage-ref` and `chain anchor --storage-ref` need contract v3 or later. `chain lookup` on v1 and v2 fails because the contract has no `getDataHashByStorageRef`.
+- `chain lookup` and `chain anchor --storage-ref` need contract v3 or later. `chain lookup` on v1 and v2 fails because the contract has no `getDataHashByStorageRef`.
+- `chain set-storage-ref` needs contract v4: v3 has storage references but no `setStorageRef`.
 - `chain get --follow` on v1 reads the links from the contract's events. It needs `CHAIN_DEPLOY_BLOCK` and an RPC that serves event logs from that block on. The preset RPCs reject `eth_getLogs` below block 52,500,000, so the walk fails on v1 with them.
 
 ### Base (mainnet)

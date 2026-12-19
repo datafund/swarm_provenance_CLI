@@ -745,7 +745,8 @@ class DataProvenanceContract:
         - Both (v3 and later): the error is real and is raised.
 
         A probe error other than "function missing" (for example a
-        connection failure) is raised and not cached.
+        connection failure) is raised and not cached. Once the probes have
+        found v2, later reads use the v2 layout directly (one call).
 
         Args:
             data_hash: 64-char hex hash.
@@ -759,11 +760,20 @@ class DataProvenanceContract:
             storageRef is bytes32(0) on v1 and v2.
         """
         hash_bytes = _normalize_hash(data_hash)
+        if self._supports_v2 is True and self._supports_storage_ref is False:
+            # Already probed as v2: skip the v4 read, which cannot decode,
+            # so a lineage walk makes one call per record. Only probe results
+            # set these, so a contract that was never probed is read as v4.
+            return self._get_data_record_v2(hash_bytes)
         try:
             return self._contract.functions.getDataRecord(hash_bytes).call()
         except (OverflowError, Exception) as e:
+            # The v4 read cannot succeed on v1 or v2 data: their 7-field head
+            # puts the dataType offset at 0xe0, inside the 0x100-byte head of
+            # the 8-field v4 record, and eth-abi rejects that pointer
+            # (InvalidPointer, wrapped in BadFunctionCallOutput by web3).
             # The probes raise a transport failure themselves. Their results
-            # are cached, so they run at most once per contract object
+            # are cached, so they run at most once per contract object.
             if not self.supports_transformation_links():
                 logger.debug("getDataRecord failed with the v4 layout on contract v1, using the v1 layout: %s", redact_urls(str(e)))
                 return self._get_data_record_v1(hash_bytes)
@@ -797,6 +807,9 @@ class DataProvenanceContract:
                 raise
             logger.debug("getDataRecord failed with the v1 layout, reading dataRecords: %s", redact_urls(str(e)))
             basic = self._fragment_contract(_DATA_RECORDS_V1_ABI).functions.dataRecords(hash_bytes).call()
+            # The fragment declares 5 outputs, so a real decode never gives
+            # 6. The branch stays for TestV1Fallback's 6-field mock in
+            # tests/test_chain_client.py.
             if len(basic) == 6:
                 data_hash, owner, timestamp, data_type, storage_ref, status = basic
             else:
