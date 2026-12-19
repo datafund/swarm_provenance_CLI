@@ -14253,9 +14253,24 @@ class TestDownloadRawFlag:
         assert "download --raw" in result.output
         assert list(tmp_path.iterdir()) == []
 
-    @pytest.mark.parametrize("body", [b"9" * 5000, b"[" * 100000])
-    def test_unparsable_json_without_raw_keeps_error_and_names_raw(self, mocker, tmp_path, body):
+    @pytest.mark.parametrize("error", [
+        RecursionError("maximum recursion depth exceeded"),
+        ValueError("Exceeds the limit (4300 digits) for integer string conversion"),
+    ])
+    def test_unparsable_json_without_raw_keeps_error_and_names_raw(self, mocker, tmp_path, error):
         """UTF-8 text the JSON parser cannot handle keeps its error and exit code 1, saves nothing, and names --raw."""
+        # Which inputs the parser cannot handle depends on the Python version
+        # (deep nesting, very long integers), so the parser's error is simulated
+        body = b"[1]"
+        real_loads = json.loads
+
+        def loads(text, *args, **kwargs):
+            if text == body.decode():
+                raise error
+            return real_loads(text, *args, **kwargs)
+
+        mocker.patch("swarm_provenance_cli.cli.json.loads", side_effect=loads)
+
         result = self._download(mocker, tmp_path, body)
 
         assert result.exit_code == 1
