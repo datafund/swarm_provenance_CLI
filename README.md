@@ -845,7 +845,12 @@ swarm-prov-upload notary status
 
 # Verify a signed document file
 swarm-prov-upload notary verify --file signed_document.json
+
+# Verify against a notary address you trust instead of the gateway's
+swarm-prov-upload notary verify --file signed_document.json --address 0x...   # or NOTARY_ADDRESS=0x...
 ```
+
+`notary verify --address` (or `NOTARY_ADDRESS`) and `download --notary-address` remove spaces around the address. A value that is not `0x` followed by 40 hexadecimal digits fails with exit code 1 and `ERROR: --address / NOTARY_ADDRESS is not an address: ` (`--notary-address / NOTARY_ADDRESS` for `download`), followed by the stripped value as Python prints it (`repr`). `notary verify` checks the address before it reads the file and before it asks the gateway. Two kinds of checks run earlier: the checks of the top-level options, such as an invalid `--backend` or `--chain` (exit code 1), and Click's checks of the command line, such as an unknown option or a `--file` that is not given, does not exist, is a directory or is not readable (exit code 2). `download` checks the address when it verifies the signature: after it checks the Swarm reference argument, fetches the document, checks the content against the reference (local backend) and parses the document. With `--no-verify`, `download` does not check the address. An empty value counts as not set.
 
 #### Verification on download
 

@@ -14483,3 +14483,121 @@ class TestKnownNotaryMismatch:
                 "gateway you are reading from, the production gateway notary (") in result.output
         assert f"Pass --notary-address {staging} to download to accept it.)." in result.output
         assert f"download {DUMMY_SWARM_REF} --require-signature" in result.output
+
+
+class TestNotaryVerifyAddressCheck:
+    """notary verify strips --address / NOTARY_ADDRESS and refuses a value
+    that is not an address, as download does for --notary-address (#334)."""
+
+    KEY = "0x" + "52" * 32
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, monkeypatch):
+        monkeypatch.delenv("NOTARY_ADDRESS", raising=False)
+
+    def _addr(self):
+        # Only the tests that sign need eth_account (not in the testing extra)
+        pytest.importorskip("eth_account")
+        from eth_account import Account
+        return Account.from_key(self.KEY).address
+
+    def _verify(self, mocker, tmp_path, *args, gateway_notary=None):
+        pytest.importorskip("eth_account")
+        from eth_account import Account
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        record = _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, Account.from_key(self.KEY))])
+        test_file = tmp_path / "signed.json"
+        test_file.write_text(json.dumps(record))
+        mock_client = mocker.MagicMock()
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address=gateway_notary, message=None)
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+        return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args]), gateway
+
+    def _refuse(self, mocker, tmp_path, *args):
+        """notary verify on a file with a dummy signature: no eth_account
+        needed, because a refused address stops before the file is read."""
+        test_file = tmp_path / "dummy.json"
+        test_file.write_text(json.dumps({"data": {"a": 1}, "signatures": [{
+            "type": "notary", "signer": "0x" + "12" * 20, "timestamp": "2026-12-01T10:00:00+00:00",
+            "data_hash": "abc", "signature": "0x" + "ab" * 65}]}))
+        gateway = mocker.patch("swarm_provenance_cli.cli.GatewayClient")
+        return runner.invoke(app, ["notary", "verify", "--file", str(test_file), *args]), gateway
+
+    def test_padded_address_verifies(self, mocker, tmp_path):
+        result, gateway = self._verify(mocker, tmp_path, "--address", f"  {self._addr()}\t ")
+
+        assert result.exit_code == 0, result.output
+        assert "✓ VERIFIED" in result.output
+        gateway.assert_not_called()
+
+    def test_invalid_address_is_refused(self, mocker, tmp_path):
+        result, gateway = self._refuse(mocker, tmp_path, "--address", " notary.eth ")
+
+        assert result.exit_code == 1
+        assert "ERROR: --address / NOTARY_ADDRESS is not an address: 'notary.eth'\n" in result.output
+        assert result.output.count("ERROR:") == 1
+        assert "Signature Verification" not in result.output
+        gateway.assert_not_called()
+
+    def test_invalid_address_is_refused_before_the_file_is_read(self, tmp_path):
+        bad = tmp_path / "bad.json"
+        bad.write_text("not json")
+
+        result = runner.invoke(app, ["notary", "verify", "--file", str(bad), "--address", "0x1234"])
+
+        assert result.exit_code == 1
+        assert "ERROR: --address / NOTARY_ADDRESS is not an address: '0x1234'\n" in result.output
+        assert "not valid JSON" not in result.output
+
+    def test_whitespace_only_address_is_refused(self, mocker, tmp_path):
+        result, gateway = self._refuse(mocker, tmp_path, "--address", "   ")
+
+        assert result.exit_code == 1
+        assert "ERROR: --address / NOTARY_ADDRESS is not an address: ''\n" in result.output
+        gateway.assert_not_called()
+
+    def test_empty_address_uses_the_gateway(self, mocker, tmp_path):
+        result, gateway = self._verify(mocker, tmp_path, "--address", "", gateway_notary=self._addr())
+
+        assert result.exit_code == 0, result.output
+        assert "✓ VERIFIED" in result.output
+        assert "is not an address" not in result.output
+        gateway.assert_called_once()
+
+    def test_padded_environment_variable_verifies(self, mocker, monkeypatch, tmp_path):
+        monkeypatch.setenv("NOTARY_ADDRESS", f" {self._addr()} ")
+
+        result, gateway = self._verify(mocker, tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "✓ VERIFIED" in result.output
+        gateway.assert_not_called()
+
+    def test_invalid_environment_variable_is_refused(self, mocker, monkeypatch, tmp_path):
+        monkeypatch.setenv("NOTARY_ADDRESS", "notary.eth")
+
+        result, gateway = self._refuse(mocker, tmp_path)
+
+        assert result.exit_code == 1
+        assert "ERROR: --address / NOTARY_ADDRESS is not an address: 'notary.eth'\n" in result.output
+        gateway.assert_not_called()
+
+    def test_download_error_is_unchanged(self, mocker, tmp_path):
+        from swarm_provenance_cli.models import NotaryInfoResponse
+        mock_client = mocker.MagicMock()
+        mock_client.download_data.return_value = json.dumps(_raw_record(RAW_NESTED)).encode("utf-8")
+        mock_client.get_notary_info.return_value = NotaryInfoResponse(
+            enabled=True, available=True, address="0x" + "ab" * 20, message=None)
+        mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
+
+        try:
+            split = CliRunner(mix_stderr=False)
+        except TypeError:  # Click 8.2+ always keeps them apart
+            split = CliRunner()
+        result = split.invoke(
+            app, ["download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path), "--notary-address", " notary.eth "])
+
+        assert result.exit_code == 1
+        assert "ERROR: --notary-address / NOTARY_ADDRESS is not an address: 'notary.eth'\n" in result.stderr
+        assert not (tmp_path / f"{DUMMY_SWARM_REF}.data").exists()

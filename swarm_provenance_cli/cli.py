@@ -1716,6 +1716,26 @@ def _report_owner_access_error(e: Exception, proof) -> None:
 _ETH_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 
 
+def _pinned_notary_address(value: Optional[str], label: str) -> Optional[str]:
+    """
+    Strip a pinned notary address; exit 1 unless it is a 0x address.
+
+    Shared by download (--notary-address) and notary verify (--address), so
+    both check the option and NOTARY_ADDRESS the same way (#334). An empty
+    value means no pin and is returned as None.
+
+    Raises:
+        typer.Exit: With code 1, after "ERROR: <label> is not an address: ...".
+    """
+    if not value:
+        return None
+    value = value.strip()
+    if not _ETH_ADDRESS_RE.fullmatch(value):
+        typer.secho(f"ERROR: {label} is not an address: {value!r}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1)
+    return value
+
+
 def _verify_against_reference(bee_url: str, reference: str, content: bytes, verbose: bool = False) -> bool:
     """
     Check downloaded bytes against the reference from the Bee node's raw chunks.
@@ -1783,10 +1803,7 @@ def _verify_download_signature(raw_document: dict, gateway_url: Optional[str],
 
     # A pin is checked even for an unsigned document: a typo must not wait
     # for the first signed one to show up.
-    if notary_address:
-        notary_address = notary_address.strip()
-        if not _ETH_ADDRESS_RE.fullmatch(notary_address):
-            fail(f"--notary-address / NOTARY_ADDRESS is not an address: {notary_address!r}")
+    notary_address = _pinned_notary_address(notary_address, "--notary-address / NOTARY_ADDRESS")
 
     malformed = malformed_signatures_reason(raw_document)
     if malformed:
@@ -3283,6 +3300,9 @@ def notary_verify(
     Verify a notary signature on a local JSON file. (Gateway only for address lookup)
     """
     from .core.notary_utils import verify_notary_signature, extract_notary_signature
+
+    # Checked first, as download checks --notary-address (#334)
+    address = _pinned_notary_address(address, "--address / NOTARY_ADDRESS")
 
     # Read and parse the file
     try:
