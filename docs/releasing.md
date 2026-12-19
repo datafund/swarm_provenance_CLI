@@ -219,15 +219,25 @@ You need a test wallet that holds test USDC on Base Sepolia. Test USDC is availa
    X402_PRIVATE_KEY="$(cat <key file>)" $cli --gateway-url https://provenance-gateway.dev.datafund.io x402 balance
    ```
 
-2. Run the live check script from the checkout. It makes one x402 v2 and one x402 v1 request on staging, and pays at most 0.10 USDC each. It refuses the production gateway.
+2. Run the live check script from the checkout. It buys a small stamp with x402 v2 (`POST /api/v1/stamps/`), waits until the stamp is usable, and uploads 32 bytes on it with x402 v1. It pays at most 0.10 USDC for each of the two payments. It pays only the staging gateway: it refuses every other URL, including the production gateway.
+
+   A stamp usually becomes usable in about a minute. The script checks every 10 seconds and starts no check after 10 minutes. The last check can still take up to its own request timeout: 10 seconds to connect, and 10 seconds for each wait for data from the gateway. With a gateway that answers normally, the wait ends within about 10 minutes and 20 seconds.
 
    ```bash
    "$venvs/py313/bin/python" "$repo/scripts/x402_live_check.py" <key file>
    ```
 
-   **Limitation (#283):** the script's v2 step (a pool acquire) does not pay on staging. Staging is on a test network, so it hands out pool stamps for free. The script still reports `paid` with `transactions: none` for that step. Until #283 is fixed, treat only the v1 step as a tested payment.
+   Both lines must say `paid` with a transaction hash, and the exit code must be 0. The script reports `paid` only when a payment was sent and the gateway reported its settlement transaction. A step that succeeded without a payment says `failed (no payment requested)`, and a payment without a settlement transaction says `failed (payment sent; no settlement transaction reported)`. Both are failures.
 
-3. Make one paid x402 v2 request with the CLI itself:
+   Notes:
+
+   - The price of a small stamp on staging was not measured when the script was changed (#283). If the gateway asks for more than 0.10 USDC, the script refuses to sign and the v2 step fails. Check the price first with `GET /api/v1/pricing` on the staging gateway; reading it is free.
+   - The script shows an error by its exception type only, because error messages can name the payer. It does not show the HTTP status or the gateway's error code.
+   - On a test network a paid stamp purchase still counts against the caller's daily spend budget on the gateway. If the budget is used up, the gateway answers HTTP 429 (`DAILY_SPEND_BUDGET_EXHAUSTED`) and nothing is paid. The script shows this as an exception type, `failed (ConnectionError)`, not as HTTP 429. Run the check again after the budget resets.
+   - If the v2 step says `failed (StampPurchasePendingError)`, the gateway collected the payment but Bee had not confirmed the stamp yet (HTTP 202). The v1 step is then skipped. To check the v1 payment, run the script again with `--stamp-id` and a usable stamp. That run buys, and pays for, another v2 stamp as well: `--stamp-id` only replaces the stamp for the v1 upload.
+   - The script does not use the stamp pool (`POST /api/v1/pool/acquire`). Payment there is optional, and on a test network the gateway hands out pool stamps for free and never asks for a payment.
+
+3. Make one paid x402 v2 request with the CLI itself. This checks the payment path of the `upload` command, which the script does not use:
 
    ```bash
    echo "paid v2 check $(date -u +%FT%TZ)" > paid.txt

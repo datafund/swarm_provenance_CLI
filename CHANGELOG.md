@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `scripts/x402_live_check.py` reports a step as `paid` only when a payment was sent, the gateway accepted it, and the gateway reported a settlement transaction for it. A step that succeeds without a payment now says `failed (no payment requested)`, and a payment without a settlement transaction says `failed (payment sent; no settlement transaction reported)`; both make the exit code 1. Before, a step that sent no payment was reported as `paid; transactions: none`. The x402 v2 step now buys a small stamp (`POST /api/v1/stamps/`) instead of taking one from the stamp pool: payment on the pool is optional, and on a test network the gateway hands out pool stamps for free and never asks for a payment, so the v2 step never paid on staging. Without `--stamp-id`, the v1 upload waits until the bought stamp is usable; no stamp check starts after 10 minutes. `docs/releasing.md` drops the workaround note and adds notes on the stamp price, the gateway's daily spend budget, errors shown by type, and a re-run after a pending purchase (#283)
+- **Behaviour change:** `scripts/x402_live_check.py` pays only the staging gateway, `https://provenance-gateway.dev.datafund.io`, with or without a trailing slash. Before, it refused only the production gateway and plain http, and paid any other https URL. Now every other host or port, look-alike hosts, and a URL with a path, query or user name are refused with exit code 2 before any client is made (#283)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added
