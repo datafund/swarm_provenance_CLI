@@ -252,11 +252,13 @@ When you combine multiple data sources into one, record it as a merge transforma
 swarm-prov-upload chain anchor <hash_a>
 swarm-prov-upload chain anchor <hash_b>
 
-# Record the merge (2-50 sources supported)
+# Record the merge (2-50 sources supported). This registers <merged_hash>
+# with the default data type "merged": do not anchor <merged_hash> yourself.
 swarm-prov-upload chain merge <hash_a> <hash_b> <merged_hash> --description "Combined datasets"
 
-# With a custom data type for the merged result
-swarm-prov-upload chain merge <hash_a> <hash_b> <merged_hash> --type "combined-dataset" -d "Merged A+B"
+# Or, instead of the command above, set the data type of the merged record.
+# A new hash can be registered only once, so run one of the two, not both:
+# swarm-prov-upload chain merge <hash_a> <hash_b> <merged_hash> --type "combined-dataset" -d "Merged A+B"
 ```
 
 ### Walk the provenance chain
@@ -316,7 +318,7 @@ An error document has an `error` code and a `message`, and some codes add fields
 | `missing_dependencies` | The blockchain extras are not installed | `install` |
 | `connection_failed` | No RPC can be reached | `rpc_url` (redacted) |
 | `not_registered` | The data hash (or Swarm reference) has no on-chain record | `data_hash` or `storage_ref` |
-| `already_registered` | `chain anchor`: the hash is already anchored | `data_hash`, `owner`, `timestamp`, `data_type` |
+| `already_registered` | `chain anchor`: the hash is already anchored. `chain protect`: the new hash is already registered, so nothing was sent (in the step `error` object, with `failed_step: "verify"`) | `chain anchor`: `data_hash`, `owner`, `timestamp`, `data_type`. `chain protect`: `data_hash` only |
 | `transaction_failed` | The transaction reverted or could not be sent | `tx_hash` |
 | `insufficient_funds` | The wallet cannot pay the gas | `wallet_address`, `balance_eth`, `estimated_cost_eth`, `chain` |
 | `receipt_timeout`, `outcome_unknown` | The transaction may still be mined (exit 3) | `tx_hash`, `wait_command` |
