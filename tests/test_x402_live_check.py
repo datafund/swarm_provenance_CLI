@@ -14,6 +14,21 @@ ADDRESS = "0x" + "cc" * 20  # stands for the wallet address; must never be print
 BATCH = "ab" * 32
 
 
+class FakeClock:
+    """Stands in for the script's `time` module: sleep() moves monotonic() on, at once."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.slept = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
 class Made(list):
     """The settings of each GatewayClient made, in order; .clients holds the clients."""
 
@@ -42,9 +57,11 @@ def fake_gateway(live_check, monkeypatch):
     """GatewayClient stand-in: records the settings, pays nothing.
 
     Each step pays once with a settlement transaction; the bought stamp is
-    usable at once, and the wait between stamp checks is 0 s.
+    usable at once. The script's clock is a FakeClock, made.clock, so a wait
+    takes no time.
     """
     made = Made()
+    made.clock = FakeClock()
 
     def make(**kwargs):
         client = MagicMock()
@@ -68,7 +85,11 @@ def fake_gateway(live_check, monkeypatch):
         return client
 
     monkeypatch.setattr(live_check, "GatewayClient", make)
-    monkeypatch.setattr(live_check, "STAMP_CHECK_INTERVAL", 0)
+    # raising=False: the script before #283 has no clock or wait settings, and
+    # this file must still run against it (the fail-before check).
+    monkeypatch.setattr(live_check, "time", made.clock, raising=False)
+    monkeypatch.setattr(live_check, "STAMP_CHECK_INTERVAL", 10, raising=False)
+    monkeypatch.setattr(live_check, "STAMP_WAIT_SECONDS", 600, raising=False)
     return made
 
 
@@ -90,6 +111,35 @@ def _refused(live_check, argv, capsys):
 def test_refuses_production_and_non_https(live_check, fake_gateway, key_file, url, capsys):
     assert "Refused" in _refused(live_check, [key_file, "--gateway-url", url], capsys)
     assert fake_gateway == []
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.com",
+    "https://provenance-gateway.datafund.io.evil.com",
+    "https://provenance-gateway.dev.datafund.io.evil.com",  # staging host as a prefix
+    "https://evil-provenance-gateway.dev.datafund.io",  # staging host as a suffix
+    "https://x.provenance-gateway.dev.datafund.io",
+    "https://provenance-gateway.dev.datafund.io:8443",
+    "https://provenance-gateway.dev.datafund.io:notaport",
+    "https://user@provenance-gateway.dev.datafund.io",
+    "https://provenance-gateway.dev.datafund.io/api",
+    "https://provenance-gateway.dev.datafund.io/?x=1",
+    "https://[::1",
+])
+def test_refuses_any_gateway_but_staging(live_check, fake_gateway, key_file, url, capsys):
+    """Only the staging host is paid: unrelated and look-alike hosts are refused (#283)."""
+    assert "Refused" in _refused(live_check, [key_file, "--gateway-url", url], capsys)
+    assert fake_gateway == []
+
+
+@pytest.mark.parametrize("url", [
+    "https://provenance-gateway.dev.datafund.io",
+    "https://provenance-gateway.dev.datafund.io/",
+    "https://PROVENANCE-GATEWAY.DEV.datafund.io/",
+])
+def test_accepts_the_staging_gateway(live_check, fake_gateway, key_file, url):
+    assert live_check.main([key_file, "--gateway-url", url]) == 0
+    assert [s["base_url"] for s in fake_gateway] == ["https://provenance-gateway.dev.datafund.io"] * 2
 
 
 @pytest.mark.parametrize("max_pay", ["0.11", "1", "0", "-0.05", "nan", "abc"])
@@ -160,6 +210,39 @@ def test_success_without_payment_is_not_paid(live_check, fake_gateway, key_file,
     assert out[1] == f"v1 (upload): paid; transactions: {TX_V1}"
 
 
+@pytest.mark.parametrize("label", ["v2 (stamp purchase)", "v2 (pool acquire)", "v1 (upload)"])
+def test_report_success_without_payment_is_never_paid(live_check, label, capsys):
+    """The rule is in _report, whatever route the step used (#283)."""
+    assert live_check._report(label, True, []) is False
+    assert capsys.readouterr().out == f"{label}: failed (no payment requested)\n"
+
+
+def test_report_paid_needs_a_transaction_for_every_payment(live_check, capsys):
+    assert live_check._report("step", True, [{"transaction": TX_V1}]) is True
+    assert live_check._report("step", True, [{"transaction": TX_V1}, {"transaction": ""}]) is False
+    assert live_check._report("step", True, [{}]) is False
+    assert live_check._report("step", False, [{"transaction": TX_V1}]) is False
+    assert capsys.readouterr().out.splitlines() == [
+        f"step: paid; transactions: {TX_V1}",
+        f"step: failed (payment sent; no settlement transaction reported); transactions: {TX_V1}, none reported",
+        "step: failed (payment sent; no settlement transaction reported); transactions: none reported",
+        f"step: failed; transactions: {TX_V1}",
+    ]
+
+
+def test_unpaid_v1_upload_is_not_paid(live_check, fake_gateway, key_file, monkeypatch, capsys):
+    def unpaid_upload(client, hook, protocol):
+        if protocol == "v1":
+            client.upload_data.side_effect = lambda data, stamp_id, content_type=None: "ef" * 32
+
+    _with(live_check, monkeypatch, unpaid_upload)
+    assert live_check.main([key_file]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        f"v2 (stamp purchase): paid; transactions: {TX_V2}",
+        "v1 (upload): failed (no payment requested)",
+    ]
+
+
 def test_payment_without_settlement_transaction_is_not_paid(live_check, fake_gateway, key_file,
                                                             monkeypatch, capsys):
     """A payment sent without a settlement transaction is not reported as paid (#283)."""
@@ -217,7 +300,9 @@ def test_v1_fails_when_the_bought_stamp_never_becomes_usable(live_check, fake_ga
     out = capsys.readouterr().out.splitlines()
     assert out[1] == "v1 (upload): failed (stamp not usable)"
     assert all(not c.upload_data.called for c in fake_gateway.clients)
-    assert sum(c.get_stamp.call_count for c in fake_gateway.clients) == live_check.STAMP_CHECKS
+    # Checks at 0, 10, ..., 590 s: none starts at or after the 600 s deadline.
+    assert sum(c.get_stamp.call_count for c in fake_gateway.clients) == 60
+    assert fake_gateway.clock.slept == [10] * 59
 
 
 def test_stamp_check_error_is_shown_by_type_only(live_check, fake_gateway, key_file, monkeypatch, capsys):
