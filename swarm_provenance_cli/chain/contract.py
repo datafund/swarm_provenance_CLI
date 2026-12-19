@@ -65,13 +65,6 @@ def _is_empty_result(error: Exception) -> bool:
     return any(cls.__name__ == "BadFunctionCallOutput" for cls in type(error).__mro__)
 
 
-def _is_decode_error(error: Exception) -> bool:
-    """True if the call answered but the answer did not decode with the ABI:
-    an OverflowError, or web3 BadFunctionCallOutput (which wraps eth_abi
-    decoding errors). Matched by class name, so web3 is not imported here."""
-    return isinstance(error, OverflowError) or _is_empty_result(error)
-
-
 # --- Validation helpers ---
 
 def _normalize_hash(data_hash: str) -> bytes:
@@ -224,8 +217,6 @@ _GET_DATA_RECORD_V2_ABI = _record_fragment("getDataRecord", [{
     "type": "tuple",
     "components": _RECORD_HEAD + [_TRANSFORMATION_LINKS, _ACCESSORS, _STATUS],
 }])
-# The public dataRecords getter on v1 and v2 leaves out the arrays: 5 outputs
-_DATA_RECORDS_V1_ABI = _record_fragment("dataRecords", _RECORD_HEAD + [_STATUS])
 
 _ZERO_BYTES32 = b"\x00" * 32
 
@@ -796,26 +787,12 @@ class DataProvenanceContract:
         """Read a contract v1 record (no storageRef, string[] transformations).
 
         Returns the v4 8-field tuple, with the transformation descriptions
-        as strings. If getDataRecord does not decode with the v1 layout,
-        the scalar fields are read from ``dataRecords()`` (5 outputs on
-        v1), with empty lists for the arrays.
+        as strings. A decode error is raised: there is no scalar-only
+        ``dataRecords()`` fallback, because its 5-output layout also
+        decodes v3/v4 data (with the wrong status) when the storageRef
+        word is below 256 (#346 review).
         """
-        try:
-            record = self._fragment_contract(_GET_DATA_RECORD_V1_ABI).functions.getDataRecord(hash_bytes).call()
-        except (OverflowError, Exception) as e:
-            if not _is_decode_error(e):
-                raise
-            logger.debug("getDataRecord failed with the v1 layout, reading dataRecords: %s", redact_urls(str(e)))
-            basic = self._fragment_contract(_DATA_RECORDS_V1_ABI).functions.dataRecords(hash_bytes).call()
-            # The fragment declares 5 outputs, so a real decode never gives
-            # 6. The branch stays for TestV1Fallback's 6-field mock in
-            # tests/test_chain_client.py.
-            if len(basic) == 6:
-                data_hash, owner, timestamp, data_type, storage_ref, status = basic
-            else:
-                data_hash, owner, timestamp, data_type, status = basic
-                storage_ref = _ZERO_BYTES32
-            return (data_hash, owner, timestamp, data_type, storage_ref, [], [], status)
+        record = self._fragment_contract(_GET_DATA_RECORD_V1_ABI).functions.getDataRecord(hash_bytes).call()
         data_hash, owner, timestamp, data_type, transformations, accessors, status = record
         return (data_hash, owner, timestamp, data_type, _ZERO_BYTES32, transformations, accessors, status)
 

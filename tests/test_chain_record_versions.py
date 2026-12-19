@@ -134,6 +134,14 @@ def _v4_record(data_hash):
     return eth_abi.encode([V4_RECORD_TYPE], [record]).hex()
 
 
+def _v4_data_records(data_hash):
+    """v4 dataRecords return data: the scalar fields, storageRef zero, RESTRICTED."""
+    return eth_abi.encode(
+        ["bytes32", "address", "uint256", "string", "bytes32", "uint8"],
+        [bytes.fromhex(data_hash), OWNER, 1790000000, "swarm-provenance", ZERO32, 1],
+    ).hex()
+
+
 def _v4_provider(**kwargs):
     return FakeContractProvider(
         {
@@ -165,6 +173,70 @@ class TestRecordedDataNeedsVersionLayout:
         raw = bytes.fromhex(version["getDataRecord"][data_hash])
         with pytest.raises(Exception):
             eth_abi.decode([V4_RECORD_TYPE], raw)
+
+
+V1_RECORD_TYPE = "(bytes32,address,uint256,string,string[],address[],uint8)"
+V2_RECORD_TYPE = "(bytes32,address,uint256,string,(bytes32,string)[],address[],uint8)"
+
+
+def _v4_encoded(storage_ref, links, accessors):
+    record = (
+        bytes.fromhex("aa" * 32), OWNER, 1790000000, "swarm-provenance",
+        storage_ref, links, accessors, 1,
+    )
+    return eth_abi.encode([V4_RECORD_TYPE], [record])
+
+
+class TestV4DataNeedsV4Layout:
+    """v3/v4 record data does not decode with the v1 or v2 layout.
+
+    The v2 shortcut and the v1 and v2 reads rely on this: a v3 or v4
+    record read with an older layout raises instead of giving a wrong
+    record. storageRef is zero or a Swarm reference (32 random bytes).
+    """
+
+    @pytest.mark.parametrize("old_type", [V1_RECORD_TYPE, V2_RECORD_TYPE], ids=["v1", "v2"])
+    @pytest.mark.parametrize("storage_ref", [
+        ZERO32,
+        bytes.fromhex("bb" * 32),
+        bytes.fromhex("1f3a9c0d5e7b2486a1c4f0e9d8b7a6953c2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a"),
+    ], ids=["zero-ref", "bb-ref", "swarm-ref"])
+    @pytest.mark.parametrize("links, accessors", [
+        ([], []),
+        ([(bytes.fromhex("cc" * 32), "anonymised")], []),
+        ([], ["0x" + "12" * 20]),
+        ([(bytes.fromhex("cc" * 32), "a"), (bytes.fromhex("dd" * 32), "b")], ["0x" + "12" * 20, "0x" + "34" * 20]),
+    ], ids=["empty", "link", "accessor", "both"])
+    def test_old_layout_fails(self, old_type, storage_ref, links, accessors):
+        with pytest.raises(Exception):
+            eth_abi.decode([old_type], _v4_encoded(storage_ref, links, accessors))
+
+
+class TestMisprobedV4FailsClosed:
+    """A v3/v4 contract taken for v1 raises instead of giving a wrong record.
+
+    The live contracts are not misprobed. If one were (its
+    getTransformationLinks reverting), the v1 read must not decode v4
+    data into a record with the wrong status (#346 review).
+    """
+
+    def test_v4_data_read_as_v1_raises(self):
+        answers = iter(["00" * 40, _v4_encoded(ZERO32, [], []).hex()])
+        provider = FakeContractProvider({
+            # The first (v4) read fails to decode; the v1 read gets v4 data
+            SEL_GET_DATA_RECORD: lambda _: next(answers),
+            # v4 dataRecords: storageRef 0, status RESTRICTED
+            SEL_DATA_RECORDS: _v4_data_records,
+            SEL_STORAGE_REF: _zero_hash,
+        })
+        contract = _contract(provider, V4_ADDRESS)
+        contract._supports_v2 = False  # misprobed as v1
+
+        with pytest.raises(Exception) as excinfo:
+            contract.get_data_record("aa" * 32)
+
+        assert type(excinfo.value).__name__ == "BadFunctionCallOutput"
+        assert SEL_DATA_RECORDS not in provider.calls
 
 
 class TestContractV2Records:
