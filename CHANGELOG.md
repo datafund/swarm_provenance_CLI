@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `chain get`, `chain get --follow`, `chain verify`, `chain status` without `--set`, `chain protect` and the already-registered check of `chain anchor` read records on DataProvenance contract v1 and v2 again ([#281](https://github.com/datafund/swarm_provenance_CLI/issues/281)). These versions have no `storageRef` in the record, so the bundled v4 ABI could not decode it. When the v4 decode fails, the CLI now checks the contract version (`getTransformationLinks`, and the new `supports_storage_ref()` probe of `getDataHashByStorageRef`) and reads the record with the v1 or v2 layout. On v3 and v4 the read is unchanged, and a decode error there is still raised. `chain lookup` still needs contract v3 or later, and `chain get --follow` on v1 still needs an RPC that serves old event logs.
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

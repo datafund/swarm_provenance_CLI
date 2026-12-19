@@ -65,6 +65,13 @@ def _is_empty_result(error: Exception) -> bool:
     return any(cls.__name__ == "BadFunctionCallOutput" for cls in type(error).__mro__)
 
 
+def _is_decode_error(error: Exception) -> bool:
+    """True if the call answered but the answer did not decode with the ABI:
+    an OverflowError, or web3 BadFunctionCallOutput (which wraps eth_abi
+    decoding errors). Matched by class name, so web3 is not imported here."""
+    return isinstance(error, OverflowError) or _is_empty_result(error)
+
+
 # --- Validation helpers ---
 
 def _normalize_hash(data_hash: str) -> bytes:
@@ -172,6 +179,55 @@ def abi_event_names() -> List[str]:
         entry["name"] for entry in _load_abi()
         if entry.get("type") == "event" and entry.get("name")
     )
+
+
+def _record_fragment(name: str, outputs: list) -> list:
+    """A one-function ABI for a view that takes a bytes32 data hash."""
+    return [{
+        "type": "function",
+        "name": name,
+        "stateMutability": "view",
+        "inputs": [{"name": "_dataHash", "type": "bytes32"}],
+        "outputs": outputs,
+    }]
+
+
+_RECORD_HEAD = [
+    {"name": "dataHash", "type": "bytes32"},
+    {"name": "owner", "type": "address"},
+    {"name": "timestamp", "type": "uint256"},
+    {"name": "dataType", "type": "string"},
+]
+_TRANSFORMATION_LINKS = {
+    "name": "transformationLinks",
+    "type": "tuple[]",
+    "components": [
+        {"name": "newDataHash", "type": "bytes32"},
+        {"name": "description", "type": "string"},
+    ],
+}
+_ACCESSORS = {"name": "accessors", "type": "address[]"}
+_STATUS = {"name": "status", "type": "uint8"}
+
+# getDataRecord on contract v1 and v2, which have no storageRef (#281).
+# v1 stores transformations as string[]; v2 as TransformationLink[].
+# The bundled ABI is v4: storageRef follows dataType.
+_GET_DATA_RECORD_V1_ABI = _record_fragment("getDataRecord", [{
+    "name": "",
+    "type": "tuple",
+    "components": _RECORD_HEAD + [
+        {"name": "transformations", "type": "string[]"}, _ACCESSORS, _STATUS,
+    ],
+}])
+_GET_DATA_RECORD_V2_ABI = _record_fragment("getDataRecord", [{
+    "name": "",
+    "type": "tuple",
+    "components": _RECORD_HEAD + [_TRANSFORMATION_LINKS, _ACCESSORS, _STATUS],
+}])
+# The public dataRecords getter on v1 and v2 leaves out the arrays: 5 outputs
+_DATA_RECORDS_V1_ABI = _record_fragment("dataRecords", _RECORD_HEAD + [_STATUS])
+
+_ZERO_BYTES32 = b"\x00" * 32
 
 
 class DataProvenanceContract:
@@ -675,15 +731,21 @@ class DataProvenanceContract:
         """
         Get the full on-chain record for a data hash.
 
-        The bundled ABI uses the v4 schema which includes ``storageRef``
-        and ``TransformationLink[]``.  The record decodes on contract v3
-        and v4.  On contract v1 and v2 the decode fails (#281):
-        - On a contract with transformation links (v2), the error is
-          raised.
-        - On a contract without them (v1), the code tries a fallback to
-          ``dataRecords()`` (scalar fields only).  It currently fails too,
-          because the bundled ABI declares 6 outputs for ``dataRecords``
-          and v1 returns 5.
+        The bundled ABI uses the v4 record layout, which has ``storageRef``
+        after ``dataType`` and ``TransformationLink[]``. It decodes on
+        contract v3 and v4, and the read is a single call. Contract v1 and
+        v2 have no ``storageRef``, so their records do not decode with it
+        (#281). When the read fails, the version probes decide what the
+        error means:
+
+        - No ``getTransformationLinks`` (v1): the record is read again with
+          the v1 layout (``string[]`` transformations).
+        - ``getTransformationLinks`` but no ``getDataHashByStorageRef``
+          (v2): the record is read again with the v2 layout.
+        - Both (v3 and later): the error is real and is raised.
+
+        A probe error other than "function missing" (for example a
+        connection failure) is raised and not cached.
 
         Args:
             data_hash: 64-char hex hash.
@@ -692,48 +754,57 @@ class DataProvenanceContract:
             Tuple of (dataHash, owner, timestamp, dataType, storageRef,
                        transformationLinks, accessors, status).
 
-            On v4 contracts, storageRef is ``bytes32`` and
-            transformationLinks is ``TransformationLink[]``
-            (list of tuples ``(bytes32, string)``).
-            The v1 fallback is meant to return bytes32(0) for storageRef
-            and empty lists for arrays; it currently fails (#281).
+            transformationLinks is a list of ``(bytes32, string)`` tuples
+            on v2 and later, and a list of description strings on v1.
+            storageRef is bytes32(0) on v1 and v2.
         """
         hash_bytes = _normalize_hash(data_hash)
         try:
             return self._contract.functions.getDataRecord(hash_bytes).call()
         except (OverflowError, Exception) as e:
-            # Contract v1 and v2 records do not match the v4 ABI layout (#281).
-            # On v1, try to rebuild the record from the scalar mapping.
-            if self.supports_transformation_links():
-                raise  # v2 and later: re-raise (on v2 this is the #281 decode error)
-            logger.debug("getDataRecord decode failed on contract v1, using fallback: %s", redact_urls(str(e)))
-            return self._get_data_record_v1_fallback(hash_bytes)
+            # The probes raise a transport failure themselves. Their results
+            # are cached, so they run at most once per contract object
+            if not self.supports_transformation_links():
+                logger.debug("getDataRecord failed with the v4 layout on contract v1, using the v1 layout: %s", redact_urls(str(e)))
+                return self._get_data_record_v1(hash_bytes)
+            if self.supports_storage_ref():
+                raise  # v3 and later: the layout matches, so the error is real
+            logger.debug("getDataRecord failed with the v4 layout on contract v2, using the v2 layout: %s", redact_urls(str(e)))
+            return self._get_data_record_v2(hash_bytes)
 
-    def _get_data_record_v1_fallback(self, hash_bytes: bytes) -> Tuple:
-        """Try to reconstruct the getDataRecord result for contract v1.
+    def _fragment_contract(self, abi: list):
+        """A contract object at this address with a one-function ABI."""
+        return self._web3.eth.contract(address=self._address, abi=abi)
 
-        The v4 ABI expects 8 fields. Unlike v4, contract v1 has no
-        ``storageRef`` and stores transformations as ``string[]``.
-        This reads ``dataRecords()`` (scalar fields only — no arrays) and
-        is meant to return accessors and transformations as empty lists,
-        and storageRef as zero bytes.
+    def _get_data_record_v2(self, hash_bytes: bytes) -> Tuple:
+        """Read a contract v2 record (no storageRef) as the v4 8-field tuple."""
+        record = self._fragment_contract(_GET_DATA_RECORD_V2_ABI).functions.getDataRecord(hash_bytes).call()
+        data_hash, owner, timestamp, data_type, links, accessors, status = record
+        return (data_hash, owner, timestamp, data_type, _ZERO_BYTES32, links, accessors, status)
 
-        It currently fails on v1 (#281): the bundled ABI declares 6 outputs
-        for ``dataRecords``, v1 returns 5, and the call raises a decode
-        error before the length check below runs.
+    def _get_data_record_v1(self, hash_bytes: bytes) -> Tuple:
+        """Read a contract v1 record (no storageRef, string[] transformations).
+
+        Returns the v4 8-field tuple, with the transformation descriptions
+        as strings. If getDataRecord does not decode with the v1 layout,
+        the scalar fields are read from ``dataRecords()`` (5 outputs on
+        v1), with empty lists for the arrays.
         """
-        # dataRecords on v4 returns: (dataHash, owner, timestamp, dataType, storageRef, status)
-        # On v1 it returns: (dataHash, owner, timestamp, dataType, status),
-        # which the bundled ABI cannot decode (#281)
-        basic = self._contract.functions.dataRecords(hash_bytes).call()
-        if len(basic) == 6:
-            data_hash, owner, timestamp, data_type, storage_ref, status = basic
-        else:
-            data_hash, owner, timestamp, data_type, status = basic
-            storage_ref = b"\x00" * 32
-
-        # Return the same 8-element tuple shape as v4 getDataRecord
-        return (data_hash, owner, timestamp, data_type, storage_ref, [], [], status)
+        try:
+            record = self._fragment_contract(_GET_DATA_RECORD_V1_ABI).functions.getDataRecord(hash_bytes).call()
+        except (OverflowError, Exception) as e:
+            if not _is_decode_error(e):
+                raise
+            logger.debug("getDataRecord failed with the v1 layout, reading dataRecords: %s", redact_urls(str(e)))
+            basic = self._fragment_contract(_DATA_RECORDS_V1_ABI).functions.dataRecords(hash_bytes).call()
+            if len(basic) == 6:
+                data_hash, owner, timestamp, data_type, storage_ref, status = basic
+            else:
+                data_hash, owner, timestamp, data_type, status = basic
+                storage_ref = _ZERO_BYTES32
+            return (data_hash, owner, timestamp, data_type, storage_ref, [], [], status)
+        data_hash, owner, timestamp, data_type, transformations, accessors, status = record
+        return (data_hash, owner, timestamp, data_type, _ZERO_BYTES32, transformations, accessors, status)
 
     def get_user_data_records(self, user: str) -> List[bytes]:
         """
@@ -819,37 +890,33 @@ class DataProvenanceContract:
             self._web3.to_checksum_address(delegate),
         ).call()
 
-    # --- Lineage view methods (contract v2 and later; v1 lacks them) ---
+    # --- Contract version probes ---
 
     _supports_v2: Optional[bool] = None
+    _supports_storage_ref: Optional[bool] = None
 
-    def supports_transformation_links(self) -> bool:
-        """Check if the deployed contract has getTransformationLinks (contract v2 and later).
+    def _probe_function(self, call, name: str) -> bool:
+        """Run a trial call; False only when the contract lacks the function.
 
-        Performs a trial call on first invocation and caches the result.
-        Returns False, and caches it, only when the contract answers that
-        the function does not exist: a revert (web3 ContractLogicError), or
-        an empty result (BadFunctionCallOutput) while the address has code
-        on the RPC. Any other error, such as a connection failure, a timeout
-        or a JSON-RPC error answer, says nothing about the contract: it is
-        raised and not cached, so the next call probes again (#230).
+        False means the contract answered that the function does not
+        exist: a revert (web3 ContractLogicError), or an empty result
+        (BadFunctionCallOutput) while the address has code on the RPC.
+        Any other error, such as a connection failure, a timeout or a
+        JSON-RPC error answer, says nothing about the contract and is
+        raised (#230).
 
         Raises:
             ContractCodeNotFoundError: If the result was empty and the
-                address has no code on the RPC in use (for example an RPC
-                that is not synced). ChainClient tries the fallbacks.
+                address has no code on the RPC in use.
             Exception: Any error of the call other than a revert or an
                 empty result, or of the code read (eth_getCode).
         """
-        if self._supports_v2 is not None:
-            return self._supports_v2
         try:
-            test_hash = b"\x00" * 32
-            self._contract.functions.getTransformationLinks(test_hash).call()
+            call()
         except Exception as e:
             if _is_empty_result(e):
                 # web3 also answers this way when the address has no code:
-                # only a contract that has code but lacks the function is v1
+                # only a contract that has code but lacks the function counts
                 if not self._web3.eth.get_code(self._address):
                     raise ContractCodeNotFoundError(
                         f"No contract code at {self._address} on this RPC: it may "
@@ -858,11 +925,54 @@ class DataProvenanceContract:
                     ) from e
             elif not _is_revert(e):
                 raise
-            logger.debug("getTransformationLinks not available, using v1 reads: %s", redact_urls(str(e)))
-            self._supports_v2 = False
+            logger.debug("%s not available: %s", name, redact_urls(str(e)))
             return False
-        self._supports_v2 = True
         return True
+
+    def supports_transformation_links(self) -> bool:
+        """Check if the deployed contract has getTransformationLinks (contract v2 and later).
+
+        Performs a trial call on first invocation and caches the result.
+        Returns False, and caches it, only when the contract answers that
+        the function does not exist (see ``_probe_function``). Any other
+        error is raised and not cached, so the next call probes again (#230).
+
+        Raises:
+            ContractCodeNotFoundError: If the result was empty and the
+                address has no code on the RPC in use (for example an RPC
+                that is not synced). ChainClient tries the fallbacks.
+            Exception: Any error of the call other than a revert or an
+                empty result, or of the code read (eth_getCode).
+        """
+        if self._supports_v2 is None:
+            self._supports_v2 = self._probe_function(
+                self._contract.functions.getTransformationLinks(_ZERO_BYTES32).call,
+                "getTransformationLinks",
+            )
+        return self._supports_v2
+
+    def supports_storage_ref(self) -> bool:
+        """Check if the deployed contract has storage references (contract v3 and later).
+
+        Probes getDataHashByStorageRef, which v1 and v2 lack, and caches
+        the result the same way as ``supports_transformation_links()``.
+        get_data_record() uses it to tell a v2 record from a real read
+        error on v3 and v4 (#281).
+
+        Raises:
+            ContractCodeNotFoundError: If the result was empty and the
+                address has no code on the RPC in use.
+            Exception: Any error of the call other than a revert or an
+                empty result, or of the code read (eth_getCode).
+        """
+        if self._supports_storage_ref is None:
+            self._supports_storage_ref = self._probe_function(
+                self._contract.functions.getDataHashByStorageRef(_ZERO_BYTES32).call,
+                "getDataHashByStorageRef",
+            )
+        return self._supports_storage_ref
+
+    # --- Lineage view methods (contract v2 and later; v1 lacks them) ---
 
     def get_transformation_links(self, data_hash: str) -> List[Tuple[bytes, str]]:
         """
