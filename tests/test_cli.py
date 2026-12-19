@@ -14253,6 +14253,31 @@ class TestDownloadRawFlag:
         assert "download --raw" in result.output
         assert list(tmp_path.iterdir()) == []
 
+    @pytest.mark.parametrize("body", [b"9" * 5000, b"[" * 100000])
+    def test_unparsable_json_without_raw_keeps_error_and_names_raw(self, mocker, tmp_path, body):
+        """UTF-8 text the JSON parser cannot handle keeps its error and exit code 1, saves nothing, and names --raw."""
+        result = self._download(mocker, tmp_path, body)
+
+        assert result.exit_code == 1
+        assert "Unexpected error parsing metadata" in result.output
+        assert "download --raw" in result.output
+        assert list(tmp_path.iterdir()) == []
+
+    def test_raw_on_local_backend_encrypted_reference_says_nothing_verified(self, mocker, tmp_path):
+        """An encrypted reference skips the reference check, so --raw says nothing was verified."""
+        encrypted_ref = DUMMY_SWARM_REF + "c" * 64
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm", return_value=self.MCP_BODY)
+        check = mocker.patch("swarm_provenance_cli.core.swarm_verify.verify_content")
+
+        result = runner.invoke(
+            app, ["--backend", "local", "download", encrypted_ref, "--output-dir", str(tmp_path), "--raw"]
+        )
+
+        assert result.exit_code == 0, result.output
+        check.assert_not_called()
+        assert "Nothing was verified" in result.output
+        assert (tmp_path / f"{encrypted_ref}.data").read_bytes() == self.MCP_BODY
+
     def test_raw_saves_binary_unchanged(self, mocker, tmp_path):
         """--raw saves content that is not UTF-8 byte for byte."""
         result = self._download(mocker, tmp_path, self.BINARY_BODY, "--raw")

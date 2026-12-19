@@ -2052,11 +2052,11 @@ def download(
         raise typer.Exit(code=1)
     except Exception as e: # Catch other unexpected errors
         typer.secho(f"ERROR: Unexpected error parsing metadata: {e}", fg=typer.colors.RED, err=True)
-        if isinstance(e, UnicodeDecodeError):
-            # Not UTF-8 text, so not a record: binary content stored without
-            # the wrapper is downloadable only with --raw (#317)
-            typer.echo("    If this content was stored without a provenance wrapper (for example by the MCP "
-                       "server's upload_data), run download --raw to save it unchanged, without verification.")
+        # Content that is not UTF-8, or that the JSON parser cannot handle
+        # (very long integers, deep nesting), may have been stored without the
+        # wrapper: it is downloadable only with --raw (#317)
+        typer.echo("    If this content was stored without a provenance wrapper (for example by the MCP "
+                   "server's upload_data), run download --raw to save it unchanged, without verification.")
         raise typer.Exit(code=1)
 
 
