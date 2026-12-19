@@ -850,7 +850,7 @@ swarm-prov-upload notary verify --file signed_document.json
 swarm-prov-upload notary verify --file signed_document.json --address 0x...   # or NOTARY_ADDRESS=0x...
 ```
 
-`notary verify --address` (or `NOTARY_ADDRESS`) and `download --notary-address` remove spaces around the address. A value that is not `0x` followed by 40 hexadecimal digits fails with exit code 1 before anything else is checked: `ERROR: --address / NOTARY_ADDRESS is not an address: '<value>'` (`--notary-address / NOTARY_ADDRESS` for `download`). An empty value counts as not set.
+`notary verify --address` (or `NOTARY_ADDRESS`) and `download --notary-address` remove spaces around the address. A value that is not `0x` followed by 40 hexadecimal digits fails with exit code 1 and `ERROR: --address / NOTARY_ADDRESS is not an address: '<value>'` (`--notary-address / NOTARY_ADDRESS` for `download`). `notary verify` checks the address before it reads the file and before it asks the gateway; only the check that the `--file` path exists runs earlier (exit code 2 for a missing file). `download` checks the address when it verifies the signature, after it fetches the document, and does not check it with `--no-verify`. An empty value counts as not set.
 
 #### Verification on download
 
