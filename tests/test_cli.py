@@ -14493,14 +14493,16 @@ class TestNotaryVerifyAddressCheck:
 
     @pytest.fixture(autouse=True)
     def _setup(self, monkeypatch):
-        pytest.importorskip("eth_account")
         monkeypatch.delenv("NOTARY_ADDRESS", raising=False)
 
     def _addr(self):
+        # Only the tests that sign need eth_account (not in the testing extra)
+        pytest.importorskip("eth_account")
         from eth_account import Account
         return Account.from_key(self.KEY).address
 
     def _verify(self, mocker, tmp_path, *args, gateway_notary=None):
+        pytest.importorskip("eth_account")
         from eth_account import Account
         from swarm_provenance_cli.models import NotaryInfoResponse
         record = _raw_record(RAW_NESTED, signatures=[_gateway_sign(RAW_NESTED, Account.from_key(self.KEY))])
@@ -14576,7 +14578,7 @@ class TestNotaryVerifyAddressCheck:
         mock_client = mocker.MagicMock()
         mock_client.download_data.return_value = json.dumps(_raw_record(RAW_NESTED)).encode("utf-8")
         mock_client.get_notary_info.return_value = NotaryInfoResponse(
-            enabled=True, available=True, address=self._addr(), message=None)
+            enabled=True, available=True, address="0x" + "ab" * 20, message=None)
         mocker.patch("swarm_provenance_cli.cli.GatewayClient", return_value=mock_client)
 
         try:

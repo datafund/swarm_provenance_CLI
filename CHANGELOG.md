@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
-- `notary verify --address` and `NOTARY_ADDRESS` are checked as `download --notary-address` is. Spaces around the address are removed, so a padded address now verifies; before, it failed with a signer mismatch, or, for the other Datafund notary, with a message asking to set the address that was already set. A value that is not a `0x` address now fails with the new error `ERROR: --address / NOTARY_ADDRESS is not an address: '<value>'` and exit code 1, before the file is read and before the gateway is asked; before, it failed later with a signer mismatch, also with exit code 1. `download` uses the same check and its output does not change (#334)
+- `notary verify --address` and `NOTARY_ADDRESS` are checked as `download --notary-address` is. Spaces around the address are removed, so a padded address now verifies; before, it failed with a signer mismatch, or, for the other Datafund notary, with a message asking to set the address that was already set. A value that is not a `0x` address now fails with the new error `ERROR: --address / NOTARY_ADDRESS is not an address: `, followed by the stripped value as Python prints it (`repr`), and exit code 1, before the file is read and before the gateway is asked; before, it was not checked, and a signed file failed with a signer mismatch, also with exit code 1. `download` uses the same check and its output does not change (#334)
 
 ## [0.15.0] - 2026-12-15
 
