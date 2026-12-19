@@ -14218,8 +14218,73 @@ class TestDownloadRawFlag:
         assert result.exit_code == 0, result.output
         check.assert_called_once()
         assert check.call_args.args[1:] == (DUMMY_SWARM_REF, self.MCP_BODY)
+        assert "Reference: ✓ content matches" in result.output
         assert "checked against the Swarm reference, chunk by chunk" in result.output
+        # The reference check passed, so the headline names only what was skipped
+        assert "No content hash and no notary signature were checked (--raw)." in result.output
+        assert "Nothing was verified" not in result.output
         assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == self.MCP_BODY
+
+    def test_raw_on_local_backend_without_reference_check_says_nothing_verified(self, mocker, tmp_path):
+        """With --no-verify-reference, --raw checks nothing and says so."""
+        mocker.patch("swarm_provenance_cli.cli.swarm_client.download_data_from_swarm", return_value=self.MCP_BODY)
+        check = mocker.patch("swarm_provenance_cli.core.swarm_verify.verify_content")
+
+        result = runner.invoke(
+            app, ["--backend", "local", "download", DUMMY_SWARM_REF, "--output-dir", str(tmp_path),
+                  "--raw", "--no-verify-reference"]
+        )
+
+        assert result.exit_code == 0, result.output
+        check.assert_not_called()
+        assert "Nothing was verified" in result.output
+        assert "No content hash and no notary signature were checked" not in result.output
+        assert "your Bee node is trusted" in result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == self.MCP_BODY
+
+    BINARY_BODY = b"\xff\xfe\x00binary\x80"
+
+    def test_binary_without_raw_keeps_error_and_names_raw(self, mocker, tmp_path):
+        """Content that is not UTF-8 keeps its error and exit code 1, saves nothing, and names --raw."""
+        result = self._download(mocker, tmp_path, self.BINARY_BODY)
+
+        assert result.exit_code == 1
+        assert "Unexpected error parsing metadata" in result.output
+        assert "download --raw" in result.output
+        assert list(tmp_path.iterdir()) == []
+
+    def test_raw_saves_binary_unchanged(self, mocker, tmp_path):
+        """--raw saves content that is not UTF-8 byte for byte."""
+        result = self._download(mocker, tmp_path, self.BINARY_BODY, "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == self.BINARY_BODY
+        assert "Nothing was verified" in result.output
+
+    def test_raw_saves_empty_content(self, mocker, tmp_path):
+        """--raw saves empty content as an empty file."""
+        result = self._download(mocker, tmp_path, b"", "--raw")
+
+        assert result.exit_code == 0, result.output
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == b""
+
+    @pytest.mark.parametrize("use_env", [False, True])
+    def test_raw_ignores_notary_address(self, mocker, tmp_path, monkeypatch, use_env):
+        """--raw checks no signature, so --notary-address and NOTARY_ADDRESS have no effect."""
+        body = json.dumps({"data": {"a": 1}, "signatures": [{"type": "notary"}]}).encode()
+        verify = mocker.patch("swarm_provenance_cli.cli._verify_download_signature")
+        address = "0x" + "2" * 40
+        if use_env:
+            monkeypatch.setenv("NOTARY_ADDRESS", address)
+            args = ("--raw",)
+        else:
+            args = ("--raw", "--notary-address", address)
+
+        result = self._download(mocker, tmp_path, body, *args)
+
+        assert result.exit_code == 0, result.output
+        verify.assert_not_called()
+        assert (tmp_path / f"{DUMMY_SWARM_REF}.data").read_bytes() == body
 
     def test_raw_on_local_backend_reference_mismatch_saves_nothing(self, mocker, tmp_path):
         """A failed reference check with --raw exits 1 and saves nothing."""

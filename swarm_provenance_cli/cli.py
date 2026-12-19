@@ -1888,8 +1888,9 @@ def download(
     raw: Annotated[bool, typer.Option(
         "--raw",
         help="Save the fetched content unchanged as <hash>.data, without reading it as a provenance record. "
-             "Checks no content hash and no signature. For content stored without a wrapper, such as by the "
-             "MCP server's upload_data.",
+             "Checks no content hash and no signature, and ignores --notary-address and NOTARY_ADDRESS; "
+             "on the local backend the reference check still runs. For content stored without a wrapper, "
+             "such as by the MCP server's upload_data.",
     )] = False,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output for debugging.")] = False
 ):
@@ -2008,11 +2009,14 @@ def download(
             typer.secho(f"ERROR: Failed to save the content: {e}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1)
         typer.echo(f"Content saved unchanged (--raw) to: {data_filepath}")
-        typer.secho("Nothing was verified: --raw checks no content hash and no notary signature.",
-                    fg=typer.colors.YELLOW)
         if reference_verified:
+            # The reference check passed: only the record checks were skipped
+            typer.secho("No content hash and no notary signature were checked (--raw).",
+                        fg=typer.colors.YELLOW)
             typer.echo("The content was checked against the Swarm reference, chunk by chunk.")
         else:
+            typer.secho("Nothing was verified: --raw checks no content hash and no notary signature.",
+                        fg=typer.colors.YELLOW)
             served_by = "the gateway that served it" if use_gateway else "your Bee node"
             typer.echo(f"Note: the content is not checked against the Swarm reference itself; {served_by} "
                        "is trusted for that.")
@@ -2048,6 +2052,11 @@ def download(
         raise typer.Exit(code=1)
     except Exception as e: # Catch other unexpected errors
         typer.secho(f"ERROR: Unexpected error parsing metadata: {e}", fg=typer.colors.RED, err=True)
+        if isinstance(e, UnicodeDecodeError):
+            # Not UTF-8 text, so not a record: binary content stored without
+            # the wrapper is downloadable only with --raw (#317)
+            typer.echo("    If this content was stored without a provenance wrapper (for example by the MCP "
+                       "server's upload_data), run download --raw to save it unchanged, without verification.")
         raise typer.Exit(code=1)
 
 
