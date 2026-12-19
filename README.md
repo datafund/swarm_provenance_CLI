@@ -403,9 +403,9 @@ swarm-prov-upload chain delegate <address> --authorize
 swarm-prov-upload chain delegate <address> --revoke
 
 # Protect: composite workflow (transform + restrict original)
-# Equivalent to: verify ACTIVE → optionally anchor → transform → restrict
+# Equivalent to: check original ACTIVE and new hash not registered → transform → restrict
+# The transform registers the new hash: do not anchor it first (the contract refuses it)
 swarm-prov-upload chain protect <original_hash> <new_hash> --description "Removed PII"
-swarm-prov-upload chain protect <orig> <new> --anchor-new --description "Redacted"  # anchor new hash first
 
 # Link a Swarm reference to an anchored data hash (set-once: it cannot be changed later)
 swarm-prov-upload chain set-storage-ref <data_hash> <swarm_reference>
@@ -431,7 +431,7 @@ For a step-by-step walkthrough of `chain transform` and `chain get --follow`, se
 
 > **`chain get --follow` fails closed**: if any read fails during the walk, the command prints an error and exits with code 1 instead of printing a partial chain. In `--json` output, each record has a `parents` list (`null` for records at the depth limit). The fail-closed walk and the `parents` list are new in v0.13.0. The table labels each record by its relation to the queried record, as far as the links the walk read show (`Queried`, `Parent`, `Child`, `Co-source of [k]` and others) and lists its links with their descriptions; `--json` adds `count`, the number of records, and keeps `depth` as a deprecated alias of it. `chain get <hash> --json` without `--follow` also fills `parents` (after v0.14.0, [#316](https://github.com/datafund/swarm_provenance_CLI/issues/316)). See [Reading the --follow table](docs/chain-workflows.md#reading-the---follow-table).
 
-> **`chain protect` vs separate commands**: `chain protect` combines verify + anchor + transform + restrict into one command. If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined (exit code 3 is new in v0.13.0). The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
+> **`chain protect` vs separate commands**: `chain protect` combines verify + transform + restrict into one command. The verify step reads only: it checks that the original is ACTIVE and that the new hash is not registered yet, because the transformation registers the new hash and the contract refuses one that is already registered. The `--anchor-new` and `--type` options are deprecated and do nothing (#288). If the restrict step fails, the command lists the steps that were recorded (the transform transaction), prints the error and the command to restrict the original manually, and exits 1, or 3 when the restrict transaction may still be mined (exit code 3 is new in v0.13.0). The JSON output then has `partial_failure: true` and `failed_step: "restrict"`. Use `chain transform --restrict-original` for the two-step version without the pre-flight ACTIVE check.
 
 ### Global flags
 

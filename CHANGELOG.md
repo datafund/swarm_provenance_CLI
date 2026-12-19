@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Behaviour change:** `chain protect` no longer anchors the new hash. The contract's `recordTransformation` registers the new hash itself and refuses a new hash that is already registered ("New data hash already exists"), so with `--anchor-new` the transformation step always failed after the anchor transaction. `chain protect` now checks, with reads only, that the new hash is not registered before it sends anything. If it is registered, the command exits 1 at the `verify` step (`--json`: `failed_step: "verify"`, error `already_registered` with `data_hash`), and nothing is sent. A failed read of the new hash is reported at the `verify` step too (text: `Failed to check the new hash`). `--anchor-new` and `--type` are deprecated: they are hidden from the help, do nothing and print a warning to stderr, and will be removed in a later release. The new hash gets the data type of the original. The `--json` output of `chain protect` no longer has an `anchor` key (#288)
+
+### Documentation
+- `docs/chain-workflows.md`, README, `CLAUDE.md` and the skill no longer anchor the new hash before or after `chain transform`, `chain merge` or `chain protect`, and the merge example no longer merges twice into the same new hash. The protect diagram, the manual steps and the error recovery table match the new steps (#288)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

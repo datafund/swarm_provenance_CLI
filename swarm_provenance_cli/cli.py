@@ -3714,14 +3714,13 @@ def _print_completed_steps(steps: dict) -> None:
 
 # Steps of the composite commands (`chain protect`, `chain transform
 # --restrict-original`), in order. `protect` first checks the original hash
-# (failed_step "verify"), which writes nothing and has no result. "anchor" appears in the JSON output only
-# when it was recorded; "transform" and "restrict" always appear (null when
-# not recorded).
-_COMPOSITE_STEPS = ("anchor", "transform", "restrict")
+# and that the new hash is not registered (failed_step "verify"), which
+# writes nothing and has no result. "transform" and "restrict" always appear
+# in the JSON output (null when not recorded).
+_COMPOSITE_STEPS = ("transform", "restrict")
 
 _COMPOSITE_STEP_LABELS = {
     "verify": "Failed to check the original hash",
-    "anchor": "Failed to anchor new hash",
     "transform": "Failed to record transformation",
     "restrict": "Failed to restrict original",
 }
@@ -3731,10 +3730,7 @@ def _composite_json(steps: dict) -> dict:
     """JSON for the steps of a composite command, with partial_failure false."""
     output = {}
     for name in _COMPOSITE_STEPS:
-        if name in steps:
-            output[name] = steps[name].model_dump()
-        elif name != "anchor":
-            output[name] = None
+        output[name] = steps[name].model_dump() if name in steps else None
     output["partial_failure"] = False
     return output
 
@@ -3770,6 +3766,7 @@ def _composite_step_failed(
     output_json: bool = False,
     hint: Optional[str] = None,
     error_json: Optional[dict] = None,
+    label: Optional[str] = None,
 ) -> NoReturn:
     """Report a failed step of a composite command and exit.
 
@@ -3784,6 +3781,8 @@ def _composite_step_failed(
     (true only if an earlier step was recorded), "failed_step", and either
     "unconfirmed" (the write was sent but is not confirmed as recorded) or
     "error" (any other failure; `error_json` replaces the default object).
+
+    `label` replaces the step's label in text output.
 
     `hint` is printed after the error in text output. When the step's write
     may have happened (not verified, or outcome unknown), it is prefixed
@@ -3802,7 +3801,7 @@ def _composite_step_failed(
         raise typer.Exit(code=_unconfirmed_exit_code(e))
 
     _print_completed_steps(steps)
-    label = _COMPOSITE_STEP_LABELS[step]
+    label = label or _COMPOSITE_STEP_LABELS[step]
     if unconfirmed:
         _handle_not_recorded(e, label=label)
     elif isinstance(e, exceptions.InsufficientFundsError):
@@ -4989,8 +4988,8 @@ def chain_protect(
     original_hash: Annotated[str, typer.Argument(help="Data hash of the original data to protect.")],
     new_hash: Annotated[str, typer.Argument(help="Data hash of the replacement/transformed data.")],
     description: Annotated[str, typer.Option("--description", "-d", help="Description of the transformation.")] = "",
-    anchor_new: Annotated[bool, typer.Option("--anchor-new", help="Anchor the new hash if not already registered.")] = False,
-    data_type: Annotated[str, typer.Option("--type", "-t", help="Data type for anchoring new hash.")] = "swarm-provenance",
+    anchor_new: Annotated[bool, typer.Option("--anchor-new", hidden=True, help="Deprecated: does nothing (#288).")] = False,
+    data_type: Annotated[Optional[str], typer.Option("--type", "-t", hidden=True, help="Deprecated: does nothing (#288).")] = None,
     gas: Annotated[Optional[int], typer.Option("--gas", min=config.MIN_GAS_LIMIT, help=_GAS_HELP)] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output.")] = False,
     output_json: Annotated[bool, typer.Option("--json", help="Output as JSON.")] = False,
@@ -4999,11 +4998,30 @@ def chain_protect(
     Protect original data by replacing it with a new version.
 
     This composite command:
-    1. Verifies original is registered and ACTIVE
-    2. Optionally anchors the new hash (--anchor-new)
-    3. Records the transformation (original -> new)
-    4. Sets original status to RESTRICTED
+    1. Verifies that the original is registered and ACTIVE, and that the
+       new hash is not registered (read only, nothing is sent)
+    2. Records the transformation (original -> new), which registers the
+       new hash with the original's data type
+    3. Sets original status to RESTRICTED
+
+    Do not anchor the new hash first: the contract refuses a transformation
+    whose new hash is already registered.
     """
+    # Deprecated options (#288): the contract registers the new hash in the
+    # transformation and refuses a new hash that is already registered, so
+    # anchoring it first can never work. To be removed in a later release.
+    if anchor_new:
+        typer.secho(
+            "WARNING: --anchor-new is deprecated and does nothing. The transformation registers "
+            "the new hash itself. It will be removed in a later release.",
+            fg=typer.colors.YELLOW, err=True,
+        )
+    if data_type is not None:
+        typer.secho(
+            "WARNING: --type is deprecated and does nothing. The new hash gets the data type of "
+            "the original hash. It will be removed in a later release.",
+            fg=typer.colors.YELLOW, err=True,
+        )
     if gas is not None:
         _chain_config["gas_limit"] = gas
     try:
@@ -5044,22 +5062,30 @@ def chain_protect(
         )
         raise typer.Exit(code=1)
 
-    # Step 2: Optionally anchor new hash
-    if anchor_new:
-        try:
-            anchor_result = client.anchor(new_hash, data_type=data_type, verbose=verbose)
-            results["anchor"] = anchor_result
-            if not output_json:
-                typer.secho(f"New hash anchored.", fg=typer.colors.GREEN)
-        except exceptions.DataAlreadyRegisteredError:
-            # Already anchored is fine for protect — continue with transform
-            if not output_json:
-                typer.secho(f"New hash already anchored, continuing.", fg=typer.colors.YELLOW)
-        except exceptions.ChainError as e:
-            _print_chain_traceback(e, verbose)
-            _composite_step_failed(e, "anchor", results, output_json=output_json)
+    # Step 1 (continued): the new hash must not be registered. The contract's
+    # recordTransformation registers it and reverts with "New data hash
+    # already exists" otherwise (#288). Read only: nothing is sent.
+    try:
+        new_registered = client.verify(new_hash, verbose=verbose)
+    except exceptions.ChainError as e:
+        _print_chain_traceback(e, verbose)
+        _composite_step_failed(e, "verify", results, output_json=output_json,
+                               label="Failed to check the new hash")
+    if new_registered:
+        message = (
+            f"New hash is already registered on-chain: {new_hash}. The transformation registers "
+            "the new hash itself, and the contract refuses a new hash that is already registered."
+        )
+        if output_json:
+            _composite_step_failed(
+                exceptions.ChainValidationError(message), "verify", results, output_json=True,
+                error_json={"error": "already_registered", "message": message, "data_hash": new_hash},
+            )
+        typer.secho(f"ERROR: {message}", fg=typer.colors.RED, err=True)
+        typer.echo("  Nothing was sent. Use the hash of the new data, which must not be anchored yet.", err=True)
+        raise typer.Exit(code=1)
 
-    # Step 3: Record transformation
+    # Step 2: Record transformation
     try:
         transform_result = client.transform(original_hash, new_hash, description=description, verbose=verbose)
         results["transform"] = transform_result
@@ -5068,7 +5094,7 @@ def chain_protect(
     except exceptions.ChainError as e:
         _composite_step_failed(e, "transform", results, output_json=output_json)
 
-    # Step 4: Restrict original
+    # Step 3: Restrict original
     try:
         status_result = client.set_status(original_hash, status=1, verbose=verbose)
         results["restrict"] = status_result
