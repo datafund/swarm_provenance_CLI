@@ -181,10 +181,10 @@ def test_health_of_a_healthy_gateway_does_not_print_the_secret(requests_mock):
 def test_upload_with_a_stamp_purchase_does_not_print_the_secret(requests_mock, tmp_path):
     stamp = {"batchID": STAMP, "usable": True, "exists": True, "depth": 17, "amount": "1000000000",
              "bucketDepth": 16, "blockNumber": 1, "immutableFlag": False, "batchTTL": 3600, "utilization": 0}
-    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/stamps/$"), status_code=201,
+    requests_mock.post(re.compile(r".*gw\.example\.org/prefix/api/v1/stamps/\?key=abc$"), status_code=201,
                        json={"batchID": STAMP, "message": "ok"})
-    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=stamp)
-    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/data/.*"),
+    requests_mock.get(re.compile(rf".*gw\.example\.org/prefix/api/v1/stamps/{STAMP}\?key=abc$"), json=stamp)
+    requests_mock.post(re.compile(r".*gw\.example\.org/prefix/api/v1/data/\?.*&key=abc$"),
                        json={"reference": REFERENCE, "message": "ok"})
 
     result = _invoke(["upload", "--file", str(_data_file(tmp_path)), "--stamp-interval", "0", "-v"])
@@ -371,8 +371,8 @@ def test_a_402_message_that_echoes_the_path_is_redacted(requests_mock, tmp_path,
 
 
 def test_an_owner_access_refusal_that_echoes_the_path_is_redacted(requests_mock, tmp_path):
-    requests_mock.get(re.compile(rf".*gw\.example\.org/api/v1/stamps/{STAMP}$"), json=USABLE_STAMP)
-    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/data/.*"), status_code=403, json={
+    requests_mock.get(re.compile(rf".*gw\.example\.org/prefix/api/v1/stamps/{STAMP}\?key=abc$"), json=USABLE_STAMP)
+    requests_mock.post(re.compile(r".*gw\.example\.org/prefix/api/v1/data/\?.*&key=abc$"), status_code=403, json={
         "detail": {"code": "STAMP_OWNERSHIP_DENIED", "message": f"stamp owned by {SIGNER}; {ECHOED}"}})
 
     result = _invoke(["upload", "--file", str(_data_file(tmp_path)), "--stamp-id", STAMP,
@@ -481,7 +481,7 @@ def test_the_402_debug_body_does_not_show_the_resource_url(requests_mock, mocker
              "resource": "https://gw.example.org/prefix/api/v1/stamps/?key=abc", "description": "Stamp purchase",
              "payTo": "0x1234567890AbcdEF1234567890aBcDeF12345678", "maxTimeoutSeconds": 300,
              "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e"}
-    requests_mock.post(re.compile(r".*gw\.example\.org/api/v1/stamps/$"), status_code=402,
+    requests_mock.post(re.compile(r".*gw\.example\.org/prefix/api/v1/stamps/\?key=abc$"), status_code=402,
                        json={"x402Version": 1, "accepts": [offer], "error": "Payment required"})
     client = GatewayClient(base_url=SECRET_GW, x402_enabled=True, x402_auto_pay=False)
     # No key: the x402 client is a stub that stops right after the debug lines
@@ -509,12 +509,12 @@ def _long_message():
 
 
 @pytest.mark.parametrize("args, endpoint", [
-    (["wallet", "-v"], r"/api/v1/wallet$"),
+    (["wallet", "-v"], r"/api/v1/wallet\?key=abc$"),
     (["stamps", "list", "-v"], r"/api/v1/stamps/(\?.*)?$"),
 ], ids=["wallet", "stamps list"])
 def test_a_long_gateway_message_is_redacted_before_it_is_cut(requests_mock, args, endpoint):
-    # The client joins API paths to the gateway path: match them anywhere below the host
-    requests_mock.get(re.compile(r".*gw\.example\.org/.*" + endpoint.lstrip("/")), status_code=500,
+    # Requests go under the full gateway path, with its query (#314)
+    requests_mock.get(re.compile(r".*gw\.example\.org/prefix/sk9abc12zzsecretpart/" + endpoint.lstrip("/")), status_code=500,
                       json={"detail": {"code": "INTERNAL", "message": _long_message()}})
 
     result = _invoke(args, gateway_url=LONG_SECRET_GW)
@@ -527,7 +527,7 @@ def test_a_long_gateway_message_is_redacted_before_it_is_cut(requests_mock, args
 
 def test_a_long_notary_message_is_redacted_before_the_cli_cuts_it(requests_mock):
     message = "e" * 180 + " GET /prefix/sk9abc12zzsecretpart/api/v1/notary?key=abc"
-    requests_mock.get(re.compile(r".*gw\.example\.org/.*api/v1/notary/info$"),
+    requests_mock.get(re.compile(r".*gw\.example\.org/prefix/sk9abc12zzsecretpart/api/v1/notary/info\?key=abc$"),
                       json={"enabled": True, "available": True, "address": SIGNER, "message": message})
 
     result = _invoke(["notary", "info"], gateway_url=LONG_SECRET_GW)

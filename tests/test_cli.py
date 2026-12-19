@@ -2131,15 +2131,16 @@ class TestSignedUploadConfirmation:
         from swarm_provenance_cli.cli import _gateway_option
         assert _gateway_option(url) == option
 
-    # The client joins API paths to the host, so the mocks answer on scheme, credentials and host
+    # Requests go under the full gateway path and carry its query (#314). The
+    # mocks answer on the path; requests_mock matches the query as a subset.
     SECRET_GW = "https://user:secret@gw.example.org/prefix?key=abc"
-    SECRET_GW_HOST = "https://user:secret@gw.example.org"
+    SECRET_GW_PATH = "https://user:secret@gw.example.org/prefix"
 
     @pytest.mark.parametrize("signed", [True, False], ids=["verified", "warning"])
     def test_a_gateway_url_with_credentials_is_never_printed(self, requests_mock, tmp_path, signed):
         stored = self._stored_record(self.NOTARY_KEY) if signed else None
         result = self._signed_upload(requests_mock, tmp_path, stored, "--gateway-url", self.SECRET_GW,
-                                     gw=self.SECRET_GW_HOST)
+                                     gw=self.SECRET_GW_PATH)
 
         assert result.exit_code == 0, result.output
         assert ("Signature added" in result.output) is signed

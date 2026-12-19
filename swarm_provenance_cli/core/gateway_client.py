@@ -21,7 +21,7 @@ import warnings
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import Callable, List, Optional, Tuple, Union
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote_plus, urljoin, urlparse
 
 from ..exceptions import (
     GatewayHTTPError,
@@ -146,6 +146,44 @@ def is_insecure_gateway_url(url: str) -> bool:
     """True for a plain-http URL that is not on this machine (loopback)."""
     parsed = urlparse(url)
     return parsed.scheme == "http" and not _is_loopback_host(parsed.hostname or "")
+
+
+def gateway_request_url(base_url: str, path: str, params=None) -> str:
+    """The URL of a request to the gateway at ``base_url`` (#314).
+
+    The gateway URL's scheme, user info, host, port and path, then ``path``,
+    whether or not the gateway path ends in a slash. The query is the query
+    of ``path`` (if any), then ``params``, encoded exactly as ``requests``
+    encodes ``params=``, then the gateway URL's query parameters as written.
+    When both have a parameter of the same name (compared percent-decoded),
+    the request's value is sent and the gateway's is left out. A fragment is
+    dropped. For a gateway URL without a query this is the URL that
+    ``urljoin(base_url + "/", path)`` with ``params=`` gave before.
+
+    Send the result without ``params=``: requests would add them again.
+    """
+    base = base_url.partition("#")[0]
+    prefix, _, gateway_query = base.partition("?")
+    # An API path may carry its own query: it comes first, as with params=
+    api_path, _, path_query = path.partition("?")
+    url = prefix.rstrip("/") + "/" + api_path.lstrip("/")
+    # The function PreparedRequest.prepare_url uses for params=, so the
+    # encoding is the same (tests/test_gateway_request_url.py pins it)
+    params_query = requests.models.RequestEncodingMixin._encode_params(params) if params else ""
+    if isinstance(params_query, bytes):
+        params_query = params_query.decode("utf-8")
+    own_query = "&".join(part for part in (path_query, params_query) if part)
+    own_names = {unquote_plus(pair.partition("=")[0]) for pair in own_query.split("&") if pair}
+    kept = [pair for pair in gateway_query.split("&")
+            if pair and unquote_plus(pair.partition("=")[0]) not in own_names]
+    query = "&".join(part for part in [own_query, *kept] if part)
+    return f"{url}?{query}" if query else url
+
+
+def _strip_path_slashes(url: str) -> str:
+    """``url`` without trailing slashes on its path; the query and fragment are kept as written (#314)."""
+    cut = min((i for i in (url.find("?"), url.find("#")) if i >= 0), default=len(url))
+    return url[:cut].rstrip("/") + url[cut:]
 
 
 def _sanitize_gateway_text(text: Optional[str], limit: int = 80) -> Optional[str]:
@@ -470,7 +508,8 @@ class GatewayClient:
             InsecureGatewayWarning: If x402 is enabled and the gateway URL is
                                     plain http on a non-loopback host.
         """
-        self.base_url = (base_url or os.getenv("PROVENANCE_GATEWAY_URL", self.DEFAULT_URL)).rstrip("/")
+        # Only the path loses its trailing slashes: a query value may end in one (#314)
+        self.base_url = _strip_path_slashes(base_url or os.getenv("PROVENANCE_GATEWAY_URL", self.DEFAULT_URL))
         self.api_key = api_key or os.getenv("PROVENANCE_GATEWAY_API_KEY")
         self.free_tier = free_tier
 
@@ -546,9 +585,13 @@ class GatewayClient:
             return None
         return _sanitize_gateway_text(self._redact(text), limit=limit)
 
-    def _make_url(self, path: str) -> str:
-        """Construct full URL from path."""
-        return urljoin(self.base_url + "/", path.lstrip("/"))
+    def _make_url(self, path: str, params=None) -> str:
+        """The URL of a request to ``path`` with ``params`` (see gateway_request_url).
+
+        Every request to the gateway is sent to this URL, without ``params=``.
+        Without ``params``, it is the URL shown in the debug ``URL:`` lines.
+        """
+        return gateway_request_url(self.base_url, path, params)
 
     def _should_auto_pay(self, amount_usd) -> bool:
         """Check if amount (USD, float or Decimal) is within the exact auto-pay limit."""
@@ -1633,7 +1676,8 @@ class GatewayClient:
             print(f"URL: GET {self._redact(url)}" + (f" (wallet={wallet})" if wallet else ""))
 
         try:
-            response = requests.get(url, headers=self._get_headers(), params=params, timeout=30)
+            response = requests.get(self._make_url("/api/v1/stamps/", params), headers=self._get_headers(),
+                                    timeout=30)
             if verbose:
                 print(f"DEBUG: List stamps status: {response.status_code}")
             self._raise_for_gateway_error(response)
@@ -1967,6 +2011,9 @@ class GatewayClient:
         another stamp, no longer fresh, or would go over plain http to a host
         that is not this machine. Redirects are not followed, so the proof
         reaches only this client's gateway.
+
+        ``url`` is the full request URL, with ``params`` already in its query
+        (GatewayClient._make_url); ``params`` is read only for the stamp ID.
         """
         from ..exceptions import OwnerProofError
         from .owner_proof import OWNER_PROOF_REUSE_MARGIN_SECONDS, OwnerProof
@@ -1993,7 +2040,7 @@ class GatewayClient:
             # the like there, so the proof is never sent in cleartext to a proxy.
             # https keeps the environment (CA bundle; a proxy sees only a tunnel).
             session.trust_env = urlparse(self.base_url).scheme != "http"
-            response = session.request("POST", url, params=params, files=files, headers=headers,
+            response = session.request("POST", url, files=files, headers=headers,
                                        timeout=self.PAID_REQUEST_TIMEOUT, allow_redirects=False)
         response.x402_payment = None
         if 300 <= response.status_code < 400:
@@ -2052,6 +2099,7 @@ class GatewayClient:
         """
         url = self._make_url("/api/v1/data/")
         params = {"stamp_id": stamp_id.lower(), "content_type": content_type}
+        request_url = self._make_url("/api/v1/data/", params)
 
         if verbose:
             print(f"--- DEBUG: Upload Data ---")
@@ -2070,13 +2118,13 @@ class GatewayClient:
 
             if owner_proof is not None:
                 # Free tier with the proof; never paid (#202)
-                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+                response = self._send_owner_proof_upload(request_url, params, files, headers, owner_proof,
+                                                           verbose)
             else:
                 # Use _make_paid_request for x402 support
                 response = self._make_paid_request(
                     "POST",
-                    url,
-                    params=params,
+                    request_url,
                     files=files,
                     headers=headers,
                     timeout=self.PAID_REQUEST_TIMEOUT,
@@ -2563,6 +2611,7 @@ class GatewayClient:
             "sign": sign,
             "content_type": "application/json",  # Always JSON for signed documents
         }
+        request_url = self._make_url("/api/v1/data/", params)
 
         if verbose:
             print(f"--- DEBUG: Upload Data with Signing ---")
@@ -2581,13 +2630,13 @@ class GatewayClient:
 
             if owner_proof is not None:
                 # Free tier with the proof; never paid (#202)
-                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+                response = self._send_owner_proof_upload(request_url, params, files, headers, owner_proof,
+                                                           verbose)
             else:
                 # Use _make_paid_request for x402 support
                 response = self._make_paid_request(
                     "POST",
-                    url,
-                    params=params,
+                    request_url,
                     files=files,
                     headers=headers,
                     timeout=self.PAID_REQUEST_TIMEOUT,
@@ -2687,6 +2736,7 @@ class GatewayClient:
             params["include_timing"] = "true"
         if redundancy is not None:
             params["redundancy"] = str(redundancy)
+        request_url = self._make_url("/api/v1/data/manifest", params)
 
         if verbose:
             print(f"--- DEBUG: Upload Manifest ---")
@@ -2710,12 +2760,12 @@ class GatewayClient:
 
             if owner_proof is not None:
                 # Free tier with the proof; never paid (#202)
-                response = self._send_owner_proof_upload(url, params, files, headers, owner_proof, verbose)
+                response = self._send_owner_proof_upload(request_url, params, files, headers, owner_proof,
+                                                           verbose)
             else:
                 response = self._make_paid_request(
                     "POST",
-                    url,
-                    params=params,
+                    request_url,
                     files=files,
                     headers=headers,
                     timeout=self.PAID_REQUEST_TIMEOUT,
