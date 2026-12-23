@@ -19,6 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Secrets
 - Never commit keys, `.env*` files or per-developer editor settings (`.claude/settings.local.json` is ignored). CI's secret scan (gitleaks, `.gitleaks.toml`) fails the build on a finding.
+- CI's secret scan also scans the commits a push or pull request adds, with `scripts/secret_scan_commits.py` (#357). It scans a merge commit against its first parent. It fails when gitleaks scans fewer commits than the range has commits with text changes, including 0. gitleaks cannot count a commit with no text to scan (an empty commit, or one that only deletes files, renames files or changes binary files), so those commits are not expected in the count; the job log lists them by SHA. Test the script with `pytest tests/test_secret_scan_commits.py`.
 - A false positive (for example, a variable *named* like a key) is allowed with a trailing `# gitleaks:allow` comment on that line, never by weakening the rules.
 
 ### Commit messages
