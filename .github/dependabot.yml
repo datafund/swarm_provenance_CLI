@@ -1,0 +1,40 @@
+# Dependabot opens weekly pull requests against development (#359):
+# - github-actions: the action pins in .github/workflows/. For a pin to a
+#   commit SHA, it updates the SHA and the version comment together.
+# - uv: uv.lock and the version ranges in pyproject.toml. The pip ecosystem
+#   would not update uv.lock, so the Lock check job would fail on its pull
+#   requests.
+# Minor and patch updates come in one grouped pull request per ecosystem;
+# each major update comes in a pull request of its own.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    # Feature work merges into development; main is updated by release PRs.
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    # The published package uses the ranges in pyproject.toml, so they are
+    # what users get. "widen" never raises a lower bound: an update inside a
+    # range changes only uv.lock, and a release above an upper bound (for
+    # example web3 9 with "web3>=7.0.0,<9") widens that bound in a pull
+    # request for a maintainer to review. CI then tests the new release
+    # before anyone accepts it. "increase" would raise the lower bounds and
+    # drop versions that users may have; "lockfile-only" would never show a
+    # new major release. The uv ecosystem supports versioning-strategy:
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy
+    versioning-strategy: "widen"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

@@ -1,0 +1,57 @@
+# Installs the package from the version ranges in pyproject.toml, as
+# `pip install swarm-provenance-cli[...]` does for a user, and runs the unit
+# tests (#359). CI tests the versions in uv.lock; this job finds an upstream
+# release inside the ranges that breaks the package before users install it.
+# A failed run is the report: the "Show the installed versions" step lists
+# what pip installed.
+#
+# GitHub turns off scheduled workflows in a public repository after 60 days
+# without activity in it. Turn it on again under Actions > Range install.
+#
+# Every action is pinned to a full commit SHA; the comment names its release.
+name: Range install
+
+on:
+  schedule:
+    # Mondays at 05:23 UTC
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The same runner and matrix as the test job in ci.yml
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        extras: ["testing", "x402,blockchain,testing"]
+    name: Python ${{ matrix.python-version }} (${{ matrix.extras }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # Not from uv.lock: pip resolves the newest versions that the ranges in
+      # pyproject.toml allow.
+      - name: Install from the declared version ranges
+        env:
+          EXTRAS: ${{ matrix.extras }}
+        run: |
+          set -euo pipefail
+          python -m pip install -e ".[${EXTRAS}]"
+          python -m pip check
+
+      - name: Show the installed versions
+        run: python -m pip freeze --exclude-editable
+
+      # Unit tests only: anything marked `integration` talks to real services.
+      - name: Run unit tests
+        run: python -m pytest tests/ --ignore=tests/test_integration.py -m "not integration" -v

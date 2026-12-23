@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Dependabot opens weekly pull requests against `development` for the GitHub Actions pins and for `uv.lock`, with minor and patch updates grouped into one pull request per ecosystem. For Python dependencies it uses the `widen` strategy: it never raises a lower bound in `pyproject.toml`, and it widens an upper bound only in a pull request of its own. The new workflow `Range install` (`.github/workflows/range-install.yml`) runs every week and on demand. It installs the package with pip from the version ranges in `pyproject.toml`, not from `uv.lock`, on Python 3.9 to 3.13 with the same extras as CI, and runs the unit tests, so an upstream release that breaks the package fails it before users install that release. It has read-only permissions and uses no secrets (#359)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added
