@@ -1,9 +1,11 @@
-# Installs the package from the version ranges in pyproject.toml, as
-# `pip install swarm-provenance-cli[...]` does for a user, and runs the unit
-# tests (#359). CI tests the versions in uv.lock; this job finds an upstream
-# release inside the ranges that breaks the package before users install it.
-# A failed run is the report: the "Show the installed versions" step lists
-# what pip installed.
+# Installs the package from the version ranges in pyproject.toml and runs
+# the unit tests (#359). pip resolves the same ranges as a user's
+# `pip install swarm-provenance-cli[...]`, but installs this checkout in
+# editable mode, not the built wheel. CI tests the versions in uv.lock; this
+# job finds an upstream release inside the ranges that breaks the package
+# before users install it. A failure shows as a red run, and GitHub notifies
+# the user who created the schedule or last changed its cron line. The
+# "Show the installed versions" step lists what pip installed.
 #
 # GitHub turns off scheduled workflows in a public repository after 60 days
 # without activity in it. Turn it on again under Actions > Range install.
@@ -24,6 +26,7 @@ jobs:
   test:
     # The same runner and matrix as the test job in ci.yml
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -47,10 +50,13 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install -e ".[${EXTRAS}]"
-          python -m pip check
 
+      # Before pip check, so that the list is in the log when the check fails
       - name: Show the installed versions
         run: python -m pip freeze --exclude-editable
+
+      - name: Check the installed requirements
+        run: python -m pip check
 
       # Unit tests only: anything marked `integration` talks to real services.
       - name: Run unit tests

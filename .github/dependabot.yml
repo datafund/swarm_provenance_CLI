@@ -5,7 +5,8 @@
 #   would not update uv.lock, so the Lock check job would fail on its pull
 #   requests.
 # Minor and patch updates come in one grouped pull request per ecosystem;
-# each major update comes in a pull request of its own.
+# each major update comes in a pull request of its own. The uv entry ignores
+# the releases above the deliberate caps on click and typer (see below).
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -25,15 +26,30 @@ updates:
     schedule:
       interval: "weekly"
     # The published package uses the ranges in pyproject.toml, so they are
-    # what users get. "widen" never raises a lower bound: an update inside a
-    # range changes only uv.lock, and a release above an upper bound (for
-    # example web3 9 with "web3>=7.0.0,<9") widens that bound in a pull
-    # request for a maintainer to review. CI then tests the new release
-    # before anyone accepts it. "increase" would raise the lower bounds and
-    # drop versions that users may have; "lockfile-only" would never show a
-    # new major release. The uv ecosystem supports versioning-strategy:
+    # what users get. With "widen", Dependabot does not raise the lower
+    # bounds of the dependencies and extras: an update inside a range
+    # changes only uv.lock. A release above an upper bound widens that
+    # bound. When the release is a new major version (for example web3 9
+    # with "web3>=7.0.0,<9"), that change comes in a pull request of its
+    # own for a maintainer to review, and CI tests the new release first.
+    # A pull request that widens web3 must also change WEB3_REQUIREMENT in
+    # swarm_provenance_cli/_requirements.py, or
+    # tests/test_packaging.py::test_install_hints_match_the_extras fails.
+    # The exact pins of the release dependency group (build, twine) move to
+    # the new version. "increase" would raise the lower bounds and drop
+    # versions that users may have; "lockfile-only" would never show a new
+    # major release. The uv ecosystem supports versioning-strategy:
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy
     versioning-strategy: "widen"
+    # Caps below the next major version would be widened inside the grouped
+    # minor-and-patch pull request, so these rules hold them. click 8.2 and
+    # typer 0.23 (which needs click 8.2) break the CliRunner-based tests
+    # (#132). Remove a rule when its cap in pyproject.toml is lifted.
+    ignore:
+      - dependency-name: "click"
+        versions: [">=8.2"]
+      - dependency-name: "typer"
+        versions: [">=0.23"]
     groups:
       minor-and-patch:
         patterns: ["*"]
