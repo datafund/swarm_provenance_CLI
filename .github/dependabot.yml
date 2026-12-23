@@ -5,8 +5,11 @@
 #   would not update uv.lock, so the Lock check job would fail on its pull
 #   requests.
 # Minor and patch updates come in one grouped pull request per ecosystem;
-# each major update comes in a pull request of its own. The uv entry ignores
-# the releases above the deliberate caps on click and typer (see below).
+# each major update comes in a pull request of its own. When the newest
+# release of a dependency is a new major version, Dependabot leaves that
+# dependency out of the minor-and-patch group and opens a pull request of its
+# own for it. The uv entry ignores the releases above the deliberate caps on
+# click and typer (see below).
 version: 2
 updates:
   - package-ecosystem: "github-actions"

@@ -82,31 +82,73 @@ def _ignored(entry):
     return {name: re.findall(r'"([^"]*)"', versions) for name, versions in rules}
 
 
-def _caps_below_a_major():
-    """{name: cap} for each dependency in pyproject.toml capped below its next major.
+REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*([<>=!~][^;]*)(?:;.*)?")
 
-    A cap such as "<9" (web3) stops at a major version, so its widening is a
-    major update that Dependabot does not group. A cap such as "<8.2.0" can
-    be crossed by a minor update inside the grouped pull request.
+
+def _numbers(version):
+    parts = [int(p) for p in re.match(r"\d+(?:\.\d+)*", version).group(0).split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return parts
+
+
+def _caps_below_a_major(text):
+    """{name: Dependabot ignore range} for each cap in TEXT below a major version.
+
+    TEXT is pyproject.toml; every quoted requirement string in it is read,
+    with or without extras, a lower bound or an environment marker. A cap
+    such as "<9" (web3) stops at a major version, so its widening is a major
+    update that Dependabot does not group. "<8.2.0", "<0.23", "<=8.1.8" and
+    "~=1.4.2" can be crossed by a minor or patch update inside the grouped
+    pull request, so each needs an ignore rule. Exact pins ("==") are not
+    caps: Dependabot moves them to the new version.
     """
-    text = (ROOT / "pyproject.toml").read_text()
     caps = {}
-    for name, cap in re.findall(r'(?m)^\s*"([A-Za-z][\w.-]*)[^"]*?,\s*<\s*([\d.]+)"', text):
-        parts = [int(p) for p in cap.split(".")]
-        while len(parts) > 1 and parts[-1] == 0:
-            parts.pop()
-        # "<9" or "<9.0": a major boundary; a 0.x cap such as "<0.23" is not one
-        if len(parts) == 1 and parts[0] > 0:
+    for string in re.findall(r'"([^"\n]*)"', text):
+        match = REQUIREMENT.fullmatch(string)
+        if not match:
             continue
-        caps[name.lower()] = ".".join(str(p) for p in parts)
+        name, specifiers = match.group(1).lower(), match.group(2)
+        for spec in (part.strip() for part in specifiers.split(",")):
+            op, version = re.match(r"(<=|<|~=|==|!=|>=|>|===)?\s*(.*)", spec).groups()
+            if op == "<":
+                parts = _numbers(version)
+                # "<9" or "<9.0" is a major boundary; a 0.x cap such as "<0.23" is not
+                if len(parts) == 1 and parts[0] > 0:
+                    continue
+                caps[name] = ">=" + ".".join(map(str, parts))
+            elif op == "<=":
+                caps[name] = ">" + version
+            elif op == "~=":
+                parts = [int(p) for p in version.split(".")]
+                # "~=1.4" means "<2" (a major boundary); "~=1.4.2" means "<1.5"
+                if len(parts) >= 3:
+                    caps[name] = ">=" + ".".join(map(str, parts[:-2] + [parts[-2] + 1]))
     return caps
 
 
+@pytest.mark.parametrize("text, expected", [
+    ('"web3>=7.0.0,<9"', {}),
+    ('"web3<9.0"', {}),
+    ('"click>=8.1.0,<8.2.0", # comment', {"click": ">=8.2"}),
+    ('"typer<0.23"', {"typer": ">=0.23"}),
+    ('"pkg <= 2.1.8"', {"pkg": ">2.1.8"}),
+    ('"pkg[extra]>=1,<1.5; python_version < \'3.10\'"', {"pkg": ">=1.5"}),
+    ('"pkg~=1.4"', {}),
+    ('"pkg~=1.4.2"', {"pkg": ">=1.5"}),
+    ('"build==1.6.1"', {}),
+    ('requires-python = ">=3.9"', {}),
+    ('markers = ["integration: marks tests"]', {}),
+])
+def test_the_cap_finder_reads_every_requirement_form(text, expected):
+    assert _caps_below_a_major(text) == expected
+
+
 def test_dependabot_holds_the_caps_below_a_major(entries):
-    caps = _caps_below_a_major()
+    caps = _caps_below_a_major((ROOT / "pyproject.toml").read_text())
     # The deliberate caps from #132; web3 "<9" is a major cap and needs no rule
-    assert caps == {"click": "8.2", "typer": "0.23"}
-    assert _ignored(entries["uv"]) == {name: [f">={cap}"] for name, cap in caps.items()}
+    assert caps == {"click": ">=8.2", "typer": ">=0.23"}
+    assert _ignored(entries["uv"]) == {name: [rule] for name, rule in caps.items()}
     assert "ignore:" not in entries["github-actions"]
 
 

@@ -7,6 +7,12 @@
 # the user who created the schedule or last changed its cron line. The
 # "Show the installed versions" step lists what pip installed.
 #
+# GitHub runs a scheduled workflow, and accepts a manual run, only when the
+# workflow file is on the default branch (main). Until the file reaches
+# main with a release, this workflow does not run. After that, every
+# scheduled run tests main, not development; a manual run tests the branch
+# it is started on.
+#
 # GitHub turns off scheduled workflows in a public repository after 60 days
 # without activity in it. Turn it on again under Actions > Range install.
 #
