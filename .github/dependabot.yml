@@ -1,4 +1,7 @@
-# Dependabot opens weekly pull requests against development (#359):
+# Dependabot opens weekly pull requests against development (#359). GitHub
+# reads this file only from the default branch (main), so Dependabot starts
+# after a release brings it to main, not when it merges into development.
+# It updates:
 # - github-actions: the action pins in .github/workflows/. For a pin to a
 #   commit SHA, it updates the SHA and the version comment together.
 # - uv: uv.lock and the version ranges in pyproject.toml. The pip ecosystem
@@ -42,7 +45,7 @@ updates:
     # the new version. "increase" would raise the lower bounds and drop
     # versions that users may have; "lockfile-only" would never show a new
     # major release. The uv ecosystem supports versioning-strategy:
-    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy--
     versioning-strategy: "widen"
     # Caps below the next major version would be widened inside the grouped
     # minor-and-patch pull request, so these rules hold them. click 8.2 and
