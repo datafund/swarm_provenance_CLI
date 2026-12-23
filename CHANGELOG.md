@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+- CI's manual `Integration tests` job. It never ran, and the repository secrets it needed, `TEST_WALLET_KEY` and `GATEWAY_URL`, did not exist. The live checks against the gateway run nightly in `datafund/provenance-smasher`. `tests/test_integration.py` and the live example demos still run locally, as `README.md` describes (#358)
+- The TestPyPI path of the `Publish` workflow: the `testpypi` input of a manual run and the `Publish to TestPyPI` job. Its GitHub environment, `testpypi`, did not exist, and GitHub would have created it without protection on first use. A manual run now only builds and checks the packages. A release to PyPI is unchanged. `docs/releasing.md` no longer describes TestPyPI (#358)
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

@@ -5,9 +5,7 @@
 # setup: docs/releasing.md.
 #
 # - A pushed tag vX.Y.Z on a commit that is on main publishes to PyPI.
-# - A manual run builds and checks the packages. With "testpypi" checked it
-#   also publishes them to TestPyPI (environment `testpypi`); it never
-#   publishes to PyPI.
+# - A manual run only builds and checks the packages; it never publishes.
 #
 # The check that the tag is on main guards against mistakes, not against a
 # person with write access: PyPI binds only the workflow file name and the
@@ -23,11 +21,6 @@ on:
   push:
     tags: ["v*.*.*"]
   workflow_dispatch:
-    inputs:
-      testpypi:
-        description: "Publish the build to TestPyPI (a dry run; PyPI is never used)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -133,26 +126,3 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-
-  publish-testpypi:
-    name: Publish to TestPyPI
-    needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.testpypi
-    runs-on: ubuntu-24.04
-    environment:
-      name: testpypi
-      url: https://test.pypi.org/project/swarm-provenance-cli/
-    permissions:
-      id-token: write # trusted publishing; nothing else is needed
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          repository-url: https://test.pypi.org/legacy/
-          # TestPyPI keeps every version: a second dry run of the same
-          # version skips the files that are already there.
-          skip-existing: true
