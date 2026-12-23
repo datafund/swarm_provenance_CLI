@@ -312,7 +312,7 @@ The **Publish** workflow has two jobs.
      - no forbidden file is there: any path with a part that starts with `.env` (only `.env.example` is allowed), a file whose name ends in `.key`, or any path with a `.claude` or `tests` part.
 2. **Publish to PyPI** then waits for approval. It runs in the GitHub environment `pypi`, which has required reviewers.
 
-The `pypi` environment also allows administrators to bypass its protection rules (on 2026-12-01). So a repository admin can start the upload without a reviewer's approval, with **Start all waiting jobs** on the run page. Use the normal approval. To remove this option, see [One-time setup](#one-time-setup), step 3.
+The `pypi` environment also allows administrators to bypass its protection rules (on 2026-12-01). So a repository admin can start the upload without a reviewer's approval, with **Start all waiting jobs** on the run page. Use the normal approval. To remove this option, see [One-time setup](#one-time-setup), step 2.
 
 **To approve the upload:**
 

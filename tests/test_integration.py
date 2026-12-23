@@ -50,7 +50,7 @@ def local_bee_url():
 
 
 # The gateway these tests use, chosen once (#258): INTEGRATION_GATEWAY_URL,
-# else PROVENANCE_GATEWAY_URL (the variable CI sets), else staging.
+# else PROVENANCE_GATEWAY_URL, else staging.
 # INTEGRATION_GATEWAY_URL comes first because PROVENANCE_GATEWAY_URL is also
 # the app's setting and is often set for local development. A production URL
 # without ALLOW_PRODUCTION_TESTS=1 is refused: GATEWAY_URL is None, nothing
