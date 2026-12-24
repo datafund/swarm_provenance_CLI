@@ -101,7 +101,7 @@ def test_install_by_name_is_the_published_project():
     assert re.search(r'(?m)^name\s*=\s*"swarm-provenance-cli"\s*$', project)
     workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text()
     assert "https://pypi.org/project/swarm-provenance-cli/" in workflow
-    assert "https://test.pypi.org/project/swarm-provenance-cli/" in workflow
+    assert "test.pypi.org" not in workflow  # the TestPyPI path was removed (#358)
     assert "swarm-provenance-" + "uploader" not in workflow
 
 

@@ -338,11 +338,16 @@ def test_pypi_job_uses_the_pypi_environment_and_oidc_only(workflow):
     assert "password" not in workflow and "secrets." not in workflow
 
 
-def test_testpypi_job_runs_only_on_manual_request(workflow):
-    job = _job(workflow, "publish-testpypi")
-    assert re.search(r"(?m)^    if: github\.event_name == 'workflow_dispatch' && inputs\.testpypi$", job)
-    assert re.search(r"(?m)^      name: testpypi$", job)
-    assert "repository-url: https://test.pypi.org/legacy/" in job
+def test_only_the_pypi_job_publishes(workflow):
+    """The TestPyPI path is gone (#358): a manual run only builds and checks."""
+    jobs = re.findall(r"(?m)^  ([\w-]+):\n", workflow.split("\njobs:\n", 1)[1])
+    assert jobs == ["build", "publish"]
+    assert re.search(r"(?m)^  workflow_dispatch:\s*$", workflow)
+    assert "inputs" not in workflow
+    assert "testpypi" not in workflow.lower()
+    assert "test.pypi.org" not in workflow
+    assert workflow.count("id-token: write") == 1
+    assert workflow.count("pypa/gh-action-pypi-publish@") == 1
 
 
 def test_build_job_checks_before_upload(workflow):
@@ -385,6 +390,18 @@ def test_ci_checks_the_package_on_pull_requests(ci_workflow):
     assert "--tag" not in job
     for action in re.findall(r"(?m)^\s*-?\s*uses:\s*(\S+)", job):
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", action), action
+
+
+def test_ci_has_no_live_integration_job(ci_workflow):
+    """CI runs no live tests (#358); the live checks against the gateway run
+    nightly in datafund/provenance-smasher."""
+    jobs = re.findall(r"(?m)^  ([\w-]+):\n", ci_workflow.split("\njobs:\n", 1)[1])
+    assert "integration" not in jobs
+    assert "secrets.TEST_WALLET_KEY" not in ci_workflow
+    assert "secrets.GATEWAY_URL" not in ci_workflow
+    assert "PROVENANCE_WALLET_KEY" not in ci_workflow
+    assert "RUN_LIVE_TESTS" not in ci_workflow
+    assert "tests/test_integration.py tests/" not in ci_workflow
 
 
 def test_ci_passed_requires_the_package_check(ci_workflow):

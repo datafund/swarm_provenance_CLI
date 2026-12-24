@@ -297,7 +297,7 @@ Only a repository admin can push the tag. The **Release tags** ruleset blocks ev
 
 ## 7. Approve the upload to PyPI
 
-The **Publish** workflow has three jobs. For a tag, two of them run. The third, **Publish to TestPyPI**, shows as skipped in the run graph. That is expected: it runs only for a manual dry run.
+The **Publish** workflow has two jobs.
 
 1. **Build and check** runs at once. It stops the release, and nothing is uploaded, when any of these checks fails:
    - The tagged commit is on `main`: it is the latest commit of `main` or an earlier one.
@@ -312,7 +312,7 @@ The **Publish** workflow has three jobs. For a tag, two of them run. The third, 
      - no forbidden file is there: any path with a part that starts with `.env` (only `.env.example` is allowed), a file whose name ends in `.key`, or any path with a `.claude` or `tests` part.
 2. **Publish to PyPI** then waits for approval. It runs in the GitHub environment `pypi`, which has required reviewers.
 
-The `pypi` environment also allows administrators to bypass its protection rules (on 2026-12-01). So a repository admin can start the upload without a reviewer's approval, with **Start all waiting jobs** on the run page. Use the normal approval. To remove this option, see [One-time setup](#one-time-setup), step 3.
+The `pypi` environment also allows administrators to bypass its protection rules (on 2026-12-01). So a repository admin can start the upload without a reviewer's approval, with **Start all waiting jobs** on the run page. Use the normal approval. To remove this option, see [One-time setup](#one-time-setup), step 2.
 
 **To approve the upload:**
 
@@ -447,7 +447,7 @@ The **Publish to PyPI** job stays in **Waiting**. Nothing is uploaded until a re
 
 ### A pending publisher does not reserve the name on PyPI
 
-A pending publisher on PyPI is a trusted publisher for a project that does not exist yet. It does not reserve the project name. Until the first successful upload creates the project, anyone can register that name. `swarm-provenance-cli` exists on PyPI since 0.13.0, so this matters only for a new project name or for TestPyPI.
+A pending publisher on PyPI is a trusted publisher for a project that does not exist yet. It does not reserve the project name. Until the first successful upload creates the project, anyone can register that name. `swarm-provenance-cli` exists on PyPI since 0.13.0, so this matters only for a new project name.
 
 ### A partial upload
 
@@ -458,38 +458,21 @@ The upload sends the wheel and the sdist one after the other. If the job fails a
 3. If one file is missing and the run is less than 7 days old, open the run and click **Re-run jobs** > **Re-run failed jobs** at the top right. Do not use **Re-run all jobs**: it builds the packages again, and a new build can differ from the file that is already on PyPI. **Re-run failed jobs** uploads the same two files again. PyPI accepts a file that is identical to the one it has and adds the missing one. After you approve the re-run (step 7), check the files again.
 4. After 7 days, the built files are gone: the build job keeps them as a workflow artifact for 7 days (`retention-days: 7` in `publish.yml`). Release a new patch version instead, with a full upload. Consider yanking the incomplete version (see [The tag and the version differ](#the-tag-and-the-version-differ)).
 
-### A dry run on TestPyPI
+### A dry run
 
-TestPyPI (`https://test.pypi.org/`) is a separate copy of PyPI for tests. A manual run of the **Publish** workflow builds and checks the packages, and can upload them to TestPyPI. A manual run never uploads to PyPI.
-
-To start one:
-
-1. On GitHub, open **Actions** > **Publish**.
-2. Click **Run workflow**, on the right above the list of runs.
-3. Choose the branch, for example `development`.
-4. Select **Publish the build to TestPyPI (a dry run; PyPI is never used)**.
-5. Click the green **Run workflow** button.
-
-Or, in a terminal:
+A manual run of the **Publish** workflow only builds and checks the packages. It never uploads them. To start one, open **Actions** > **Publish** on GitHub, click **Run workflow**, choose a branch, for example `development`, and click the green **Run workflow** button. Or, in a terminal:
 
 ```bash
-gh workflow run publish.yml --repo datafund/swarm_provenance_CLI --ref development -f testpypi=true
+gh workflow run publish.yml --repo datafund/swarm_provenance_CLI --ref development
 ```
 
-Without the TestPyPI check box (or with `-f testpypi=false`), the run only builds and checks the packages. That works without any setup.
-
-The upload to TestPyPI needs two things that are set up once:
-
-- A GitHub environment named `testpypi`. On 2026-12-01 the repository had only the `pypi` environment.
-- A pending publisher on TestPyPI, with the environment name `testpypi`. See [One-time setup](#one-time-setup), step 2.
-
-TestPyPI keeps every version too. A second dry run of the same version skips the files that are already there.
+CI's **Package check** job runs the same checks on every pull request.
 
 ## One-time setup
 
 This setup was done for 0.13.0. You need it again only for a new repository, a new PyPI project, or a change of maintainers.
 
-The workflow file name `publish.yml` and the environment names `pypi` and `testpypi` are part of the trust configuration on PyPI. If you rename any of them, publishing stops until you update PyPI.
+The workflow file name `publish.yml` and the environment name `pypi` are part of the trust configuration on PyPI. If you rename either of them, publishing stops until you update PyPI.
 
 1. On PyPI, as the account that will own the project: Your account > **Publishing** > **Add a new pending publisher** > **GitHub**, with:
    - PyPI Project Name: `swarm-provenance-cli`
@@ -499,14 +482,12 @@ The workflow file name `publish.yml` and the environment names `pypi` and `testp
    - Environment name: `pypi`
 
    The first successful upload creates the project. A pending publisher does not reserve the name until then.
-2. For dry runs, add the same pending publisher on TestPyPI (test.pypi.org, a separate account), with the environment name `testpypi`.
-3. On GitHub: **Settings** > **Environments** > **New environment** `pypi`.
+2. On GitHub: **Settings** > **Environments** > **New environment** `pypi`.
    - Add required reviewers: the maintainers who approve releases.
    - With two or more maintainers, also select **Prevent self-review**, so the person who pushed the tag cannot approve the release alone.
    - Optional: clear **Allow administrators to bypass configured protection rules**. While it is selected, as it was on 2026-12-01, a repository admin can start the upload without an approval.
    - Under **Deployment branches and tags**, select **Selected branches and tags**, then add a tag rule for `v*`. This is the environment's rule: only a run for a tag that matches `v*` can deploy to `pypi`. It is separate from the workflow's own trigger in `publish.yml`, `tags: ["v*.*.*"]`, which decides which pushed tags start the workflow at all.
-   - Create `testpypi` too, without the tag rule, because a manual run starts from a branch. Reviewers are optional there.
-   - Neither environment needs secrets. Trusted publishing uses OIDC (OpenID Connect): GitHub gives the job a short-lived identity token, and PyPI accepts it in place of an API token.
-4. Recommended: a tag ruleset. **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New tag ruleset**, for tags that match `v*`. Restrict creation, update and deletion, and add only the maintainers to the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval. The ruleset in use is named **Release tags**, and its bypass list is the repository admin role.
+   - The environment needs no secrets. Trusted publishing uses OIDC (OpenID Connect): GitHub gives the job a short-lived identity token, and PyPI accepts it in place of an API token.
+3. Recommended: a tag ruleset. **Settings** > **Rules** > **Rulesets** > **New ruleset** > **New tag ruleset**, for tags that match `v*`. Restrict creation, update and deletion, and add only the maintainers to the bypass list. Without it, anyone with write access can push a `v*` tag and start a release that waits for approval. The ruleset in use is named **Release tags**, and its bypass list is the repository admin role.
 
 The check that the tag is on `main` catches mistakes. It is not a security boundary: PyPI trusts only the workflow file name and the environment, so a person with write access could tag a commit on another branch whose `publish.yml` skips the check. The required reviewers and the tag ruleset are what control a release. While the `pypi` environment allows administrators to bypass its rules, a repository admin can also start the upload without a reviewer.
