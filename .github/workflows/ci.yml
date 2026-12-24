@@ -271,27 +271,3 @@ jobs:
           test "${{ needs.package.result }}" = "success"
           test "${{ needs.lock-check.result }}" = "success"
           test "${{ needs.audit.result }}" = "success"
-
-  integration:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
-    name: Integration tests
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      # Not from uv.lock: this manual job also needs pytest-timeout, which
-      # the lock does not hold. The unit test jobs above use the lock (#308).
-      - name: Install dependencies
-        run: pip install -e ".[x402,blockchain,testing]" pytest-timeout
-
-      - name: Run integration tests
-        env:
-          PROVENANCE_WALLET_KEY: ${{ secrets.TEST_WALLET_KEY }}
-          PROVENANCE_GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
-          RUN_LIVE_TESTS: "1"
-        run: pytest tests/test_integration.py tests/test_examples.py -m integration -v -rs --timeout=300

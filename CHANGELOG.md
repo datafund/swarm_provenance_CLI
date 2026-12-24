@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+- CI's manual `Integration tests` job. It never ran, and the repository secrets it needed, `TEST_WALLET_KEY` and `GATEWAY_URL`, did not exist. The live checks against the gateway run nightly in `datafund/provenance-smasher`. `tests/test_integration.py` and the live example demos still run locally, as `README.md` describes (#358)
+- The TestPyPI path of the `Publish` workflow: the `testpypi` input of a manual run and the `Publish to TestPyPI` job. Its GitHub environment, `testpypi`, did not exist, and GitHub would have created it without protection on first use. A manual run now only builds and checks the packages. A release to PyPI is unchanged. `docs/releasing.md` no longer describes TestPyPI (#358)
+
 ### Fixed
 - CI's secret scan no longer reports "0 commits scanned" for a pull request of merge commits. `git log -p` shows no changes for a merge commit, so gitleaks had nothing to count on a pull request such as #337 (main into development, 4 merge commits). The scan of the new commits now runs `scripts/secret_scan_commits.py`. For a pull request, the script takes the range from the merge ref that GitHub checks out (its first parent up to the pull request's head), and falls back to the base and head commits of the event. gitleaks scans each merge commit against its first parent (`--diff-merges=first-parent`), so changes made while resolving a merge are scanned too. The job prints `gitleaks scanned X of N commits` and fails when X is less than N, including 0, and when a pull request's range has no commits. N is the number of commits in the range with text changes: gitleaks cannot count an empty commit or one that only deletes files, renames files or changes binary files, so those commits are not expected, and the log lists them by SHA. `tests/test_secret_scan_commits.py` checks the range and the count on test repositories (#357)
 

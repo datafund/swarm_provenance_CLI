@@ -4,8 +4,7 @@ tests/test_integration.py and the live demos in tests/test_examples.py use
 the gateway that ``select_test_gateway_url()`` returns:
 
 1. ``INTEGRATION_GATEWAY_URL``, if it is set and not empty.
-2. Else ``PROVENANCE_GATEWAY_URL`` (the variable that CI sets), if it is set
-   and not empty.
+2. Else ``PROVENANCE_GATEWAY_URL``, if it is set and not empty.
 3. Else the staging gateway, https://provenance-gateway.dev.datafund.io.
 
 A production gateway URL is refused unless ``ALLOW_PRODUCTION_TESTS=1`` is
