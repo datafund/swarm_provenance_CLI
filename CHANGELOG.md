@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Dependabot opens weekly pull requests against `development` for the GitHub Actions pins and for `uv.lock`. GitHub reads `.github/dependabot.yml` only from `main`, so Dependabot starts with the release that brings this file to `main`. Minor and patch updates are grouped into one pull request per ecosystem. For Python dependencies it uses the `widen` strategy: it does not raise the lower bounds of the package's dependencies and extras, and it widens an upper bound in a pull request of its own when a new major version is released. Ignore rules hold the caps on click (`<8.2.0`) and typer (`<0.23`) from #132. The new workflow `Range install` (`.github/workflows/range-install.yml`) runs every week and on demand. It installs the package with pip from the version ranges in `pyproject.toml`, not from `uv.lock`, on Python 3.9 to 3.13 with the same extras as CI, and runs the unit tests, so it finds an upstream release that breaks the package within a week. GitHub runs it only from `main`, so it tests `main` on its schedule. It has read-only permissions and uses no secrets (#359)
+
 ### Removed
 - CI's manual `Integration tests` job. It never ran, and the repository secrets it needed, `TEST_WALLET_KEY` and `GATEWAY_URL`, did not exist. The live checks against the gateway run nightly in `datafund/provenance-smasher`. `tests/test_integration.py` and the live example demos still run locally, as `README.md` describes (#358)
 - The TestPyPI path of the `Publish` workflow: the `testpypi` input of a manual run and the `Publish to TestPyPI` job. Its GitHub environment, `testpypi`, did not exist, and GitHub would have created it without protection on first use. A manual run now only builds and checks the packages. A release to PyPI is unchanged. `docs/releasing.md` no longer describes TestPyPI (#358)

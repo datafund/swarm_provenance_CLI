@@ -1,0 +1,62 @@
+# Dependabot opens weekly pull requests against development (#359). GitHub
+# reads this file only from the default branch (main), so Dependabot starts
+# after a release brings it to main, not when it merges into development.
+# It updates:
+# - github-actions: the action pins in .github/workflows/. For a pin to a
+#   commit SHA, it updates the SHA and the version comment together.
+# - uv: uv.lock and the version ranges in pyproject.toml. The pip ecosystem
+#   would not update uv.lock, so the Lock check job would fail on its pull
+#   requests.
+# Minor and patch updates come in one grouped pull request per ecosystem;
+# each major update comes in a pull request of its own. When the newest
+# release of a dependency is a new major version, Dependabot leaves that
+# dependency out of the minor-and-patch group and opens a pull request of its
+# own for it. The uv entry ignores the releases above the deliberate caps on
+# click and typer (see below).
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    # Feature work merges into development; main is updated by release PRs.
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "development"
+    schedule:
+      interval: "weekly"
+    # The published package uses the ranges in pyproject.toml, so they are
+    # what users get. With "widen", Dependabot does not raise the lower
+    # bounds of the dependencies and extras: an update inside a range
+    # changes only uv.lock. A release above an upper bound widens that
+    # bound. When the release is a new major version (for example web3 9
+    # with "web3>=7.0.0,<9"), that change comes in a pull request of its
+    # own for a maintainer to review, and CI tests the new release first.
+    # A pull request that widens web3 must also change WEB3_REQUIREMENT in
+    # swarm_provenance_cli/_requirements.py, or
+    # tests/test_packaging.py::test_install_hints_match_the_extras fails.
+    # The exact pins of the release dependency group (build, twine) move to
+    # the new version. "increase" would raise the lower bounds and drop
+    # versions that users may have; "lockfile-only" would never show a new
+    # major release. The uv ecosystem supports versioning-strategy:
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#versioning-strategy--
+    versioning-strategy: "widen"
+    # Caps below the next major version would be widened inside the grouped
+    # minor-and-patch pull request, so these rules hold them. click 8.2 and
+    # typer 0.23 (which needs click 8.2) break the CliRunner-based tests
+    # (#132). Remove a rule when its cap in pyproject.toml is lifted.
+    ignore:
+      - dependency-name: "click"
+        versions: [">=8.2"]
+      - dependency-name: "typer"
+        versions: [">=0.23"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
